@@ -1,0 +1,12 @@
+{
+  "name": "@mora/mobile",
+  "version": "0.1.0-alpha.0",
+  "private": true,
+  "scripts": {
+    "start": "echo \"Expo SDK 57 mobile shell will be bootstrapped via npx expo install in Phase 1 Step 4\"",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@mora/core": "workspace:*"
+  }
+}

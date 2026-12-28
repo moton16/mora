@@ -1,0 +1,43 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+build/
+coverage/
+.turbo/
+.vite/
+*.tsbuildinfo
+
+# Expo / Android / Tauri / Rust
+.expo/
+apps/mobile/android/
+apps/mobile/ios/
+apps/desktop/src-tauri/target/
+
+# Python / Offline Dict Build Artifacts
+__pycache__/
+*.pyc
+.venv/
+scripts/build-dict/output/
+scripts/build-dict/enrich-queue/
+*.mpack
+*.db
+*.db-wal
+*.db-shm
+
+# Local Env & Secrets
+.env
+.env.*
+!.env.example
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+*.log
+
+# Docs — 默认忽略本地过程文档，仅白名单放行常驻开发者文档
+docs/*
+!docs/DEVELOPER.md
+!docs/dev_changelog/
+!docs/dev_changelog/**
+!docs/reference/
+!docs/reference/**

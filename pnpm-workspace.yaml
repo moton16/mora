@@ -1,0 +1,12 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+
+# pnpm 11: keep layout and cache paths in pnpm-workspace.yaml (not .npmrc)
+nodeLinker: hoisted
+hoistingLimits: none
+storeDir: F:\mora-cache\pnpm-store
+cacheDir: F:\mora-cache\pnpm-cache
+
+allowBuilds:
+  esbuild: true
