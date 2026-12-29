@@ -97,6 +97,7 @@ export interface ExtendedSyncStoreAdapter extends LocalStoreAdapter {
   ): Promise<void>;
   getKnownDirs?(): Promise<Set<string>>;
   saveKnownDir?(dirPath: string): Promise<void>;
+  materializeRemoteEntities?(events: readonly SyncEventEnvelope[]): Promise<void>;
 }
 
 export interface SyncRunOutcome {
@@ -449,6 +450,7 @@ export class SyncEngine {
 
     let totalPulled = 0;
     const dirtyWordIds = new Set<GlobalWordId>();
+    const allPulledEvents: SyncEventEnvelope[] = [];
 
     for (const [remoteDevId, devState] of Object.entries(manifest.devices ?? {})) {
       if (remoteDevId === this.deviceId) continue;
@@ -490,6 +492,9 @@ export class SyncEngine {
         if (events.length > 0) {
           const { inserted, dirtyWordIds: dirty } = await this.store.insertIncomingEvents(events);
           totalPulled += inserted;
+          if (inserted > 0) {
+            allPulledEvents.push(...events);
+          }
           for (const w of dirty) dirtyWordIds.add(w);
           for (const ev of events) {
             if (ev.seq > maxEventSeq) maxEventSeq = ev.seq;
@@ -510,6 +515,10 @@ export class SyncEngine {
 
     if (dirtyWordIds.size > 0) {
       await this.recomputeDirtyCards(Array.from(dirtyWordIds));
+    }
+
+    if (allPulledEvents.length > 0 && this.store.materializeRemoteEntities) {
+      await this.store.materializeRemoteEntities(allPulledEvents);
     }
 
     await this.store.saveCursor({
@@ -587,6 +596,7 @@ export class SyncEngine {
     let lastHlc = selfCursor.last_hlc;
 
     const segmentsToPublish: Array<{
+      segment_id: string;
       seg_seq: number;
       remote_path: string;
       events: SyncEventEnvelope[];
@@ -605,6 +615,7 @@ export class SyncEngine {
       if (evs.length === 0) continue;
       const gzBytes = await this.gzip.compress(serializeEventsJsonl(evs));
       segmentsToPublish.push({
+        segment_id: f.segment_id,
         seg_seq: f.seg_seq,
         remote_path: f.remote_path,
         events: evs,
@@ -656,6 +667,7 @@ export class SyncEngine {
       );
 
       segmentsToPublish.push({
+        segment_id: segmentId,
         seg_seq: nextSegSeq,
         remote_path: remotePath,
         events: sorted,
@@ -731,6 +743,12 @@ export class SyncEngine {
     });
     if (putHeadRes.status < 200 || putHeadRes.status >= 300) {
       throw new Error(`PUT ${headPath} failed with HTTP ${putHeadRes.status}`);
+    }
+
+    if (this.store.updateFrozenSegmentStatus) {
+      for (const seg of segmentsToPublish) {
+        await this.store.updateFrozenSegmentStatus(seg.segment_id, 'head_updated', nowMs);
+      }
     }
 
     // 5. Update manifest.json with If-Match + 412 merge retry

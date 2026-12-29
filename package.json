@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev:desktop": "pnpm --filter @mora/desktop dev",
+    "dev:desktop:tauri": "pnpm --filter @mora/desktop tauri:dev",
     "dev:mobile": "pnpm --filter @mora/mobile start",
     "build": "turbo run build",
     "test": "vitest run",

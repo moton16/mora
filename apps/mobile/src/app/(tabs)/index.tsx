@@ -1,4 +1,6 @@
+import { buildStudyCalendar } from '@mora/core/fsrs';
 import { useRouter } from 'expo-router';
+import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { WEEKLY_CADENCE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
@@ -33,9 +35,21 @@ export default function HomeScreen() {
         ? '今天复习略多，新词已适当减少'
         : `预计还需 ${etaMinutes} 分钟`;
 
-  const cadence = WEEKLY_CADENCE.map((pt) =>
-    pt.isToday ? { ...pt, count: Math.max(pt.count, completed) } : pt,
+  const calendar = useMemo(
+    () => buildStudyCalendar(study.reviewLogs, { nowMs: Date.now(), weeks: 12 }),
+    [study.reviewLogs],
   );
+
+  const cadence =
+    study.reviewLogs.length > 0
+      ? calendar.last7Days.map((pt) => ({
+          day: pt.dayLabel,
+          count: pt.isToday ? Math.max(pt.count, completed) : pt.count,
+          isToday: pt.isToday,
+        }))
+      : WEEKLY_CADENCE.map((pt) =>
+          pt.isToday ? { ...pt, count: Math.max(pt.count, completed) } : pt,
+        );
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
 
   const openLearn = () => {
@@ -89,7 +103,7 @@ export default function HomeScreen() {
             {statusLine}
           </Text>
 
-          <View style={styles.cadenceRow}>
+          <Pressable onPress={() => router.push('/stats')} style={styles.cadenceRow}>
             {cadence.map((pt) => (
               <View key={pt.day} style={styles.cadenceCol}>
                 <View style={styles.cadenceTrack}>
@@ -117,7 +131,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
             ))}
-          </View>
+          </Pressable>
         </View>
 
         <View style={{ flex: 0.78 }} />
@@ -223,14 +237,17 @@ export default function HomeScreen() {
         </View>
 
         <View style={layout.tier === 'expanded' ? styles.bentoRow : styles.stackCol}>
-          <View
+          <Pressable
+            onPress={() => router.push('/stats')}
             style={[
               styles.bentoCard,
               layout.tier === 'expanded' && { flex: 1.32 },
               { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
             ]}
           >
-            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>今日进度</Text>
+            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>
+              今日进度 · 查看统计
+            </Text>
             <View style={styles.counterRow}>
               <Text style={[styles.counterDone, { color: theme.colors.textPrimary }]}>
                 {completed}
@@ -253,7 +270,7 @@ export default function HomeScreen() {
             <Text style={[styles.statusLine, { color: theme.colors.textSecondary }]}>
               {statusLine}
             </Text>
-          </View>
+          </Pressable>
 
           <View
             style={[

@@ -66,13 +66,18 @@ export function WordAuxCard({
       <section className="mora-surface-card mora-example-card" aria-label="双语例句">
         {(word.examples && word.examples.length > 0
           ? word.examples
-          : [{ en: word.exampleEn, zh: word.exampleZh }]
+          : [{ id: word.exampleId ?? undefined, en: word.exampleEn, zh: word.exampleZh }]
         ).map((ex, idx) => (
           <button
             key={ex.en}
             type="button"
             className={`mora-example-item ${idx > 0 ? 'has-divider' : ''}`}
-            onClick={() => speakWordSample(ex.en, 'us')}
+            onClick={() =>
+              speakWordSample(ex.en, 'us', {
+                targetType: 'example',
+                targetId: ex.id ?? null,
+              })
+            }
             title="点击朗读例句"
           >
             <p className="mora-example-en">
@@ -93,69 +98,83 @@ export function WordAuxCard({
         <div className="mora-aux-body">
           {activeTab === 'colloc' && (
             <div className="mora-colloc-list">
-              {word.collocations.map((item) => (
-                <div key={item.phrase} className="mora-colloc-row">
-                  <span className="mora-colloc-en">{item.phrase}</span>
-                  <span className="mora-colloc-zh">{item.zh}</span>
-                </div>
-              ))}
+              {word.collocations.length > 0 ? (
+                word.collocations.map((item) => (
+                  <div key={item.phrase} className="mora-colloc-row">
+                    <span className="mora-colloc-en">{item.phrase}</span>
+                    <span className="mora-colloc-zh">{item.zh}</span>
+                  </div>
+                ))
+              ) : (
+                <p className="mora-empty-hint">暂无常用搭配</p>
+              )}
             </div>
           )}
 
           {activeTab === 'derive' && (
             <div className="mora-derive-list">
-              {word.derivations.map((rel) => {
-                const status = derivationStatuses[rel.id] ?? rel.status;
-                const isMastered = status === 'mastered';
-                return (
-                  <div key={rel.id} className="mora-derive-row">
-                    <span className={`mora-status-dot is-${status}`} aria-hidden="true" />
-                    <div className="mora-derive-main">
-                      <span className="mora-derive-word">{rel.word}</span>
-                      <span className="mora-derive-pos">{rel.pos}</span>
-                      <span className="mora-derive-zh">{rel.zh}</span>
+              {word.derivations.length > 0 ? (
+                word.derivations.map((rel) => {
+                  const status = derivationStatuses[rel.id] ?? rel.status;
+                  const isMastered = status === 'mastered';
+                  return (
+                    <div key={rel.id} className="mora-derive-row">
+                      <span className={`mora-status-dot is-${status}`} aria-hidden="true" />
+                      <div className="mora-derive-main">
+                        <span className="mora-derive-word">{rel.word}</span>
+                        <span className="mora-derive-pos">{rel.pos}</span>
+                        <span className="mora-derive-zh">{rel.zh}</span>
+                      </div>
+                      <button
+                        type="button"
+                        className={`mora-inline-master ${isMastered ? 'is-done' : ''}`}
+                        onClick={() => onToggleMasterDerivation(rel.id)}
+                      >
+                        {isMastered ? (
+                          <>
+                            <Check size={12} strokeWidth={2} />
+                            <span>已熟</span>
+                          </>
+                        ) : (
+                          <span>标熟</span>
+                        )}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      className={`mora-inline-master ${isMastered ? 'is-done' : ''}`}
-                      onClick={() => onToggleMasterDerivation(rel.id)}
-                    >
-                      {isMastered ? (
-                        <>
-                          <Check size={12} strokeWidth={2} />
-                          <span>已熟</span>
-                        </>
-                      ) : (
-                        <span>标熟</span>
-                      )}
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                })
+              ) : (
+                <p className="mora-empty-hint">暂无关联派生词</p>
+              )}
             </div>
           )}
 
           {activeTab === 'root' && (
             <div className="mora-root-body">
-              <div className="mora-root-chips">
-                {word.etymology.morphemes.map((part) => (
-                  <span key={part} className="mora-root-chip">
-                    {part}
-                  </span>
-                ))}
-              </div>
-              <p className="mora-root-chain">{word.etymology.chain}</p>
+              {word.etymology.morphemes.length > 0 && (
+                <div className="mora-root-chips">
+                  {word.etymology.morphemes.map((part) => (
+                    <span key={part} className="mora-root-chip">
+                      {part}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <p className="mora-root-chain">{word.etymology.chain || '暂无词根拆解'}</p>
             </div>
           )}
 
           {activeTab === 'confusion' && (
             <div className="mora-confusion-list">
-              {word.confusions.map((item) => (
-                <div key={item.word} className="mora-confusion-row">
-                  <span className="mora-confusion-word">{item.word}</span>
-                  <p className="mora-confusion-diff">{item.diff}</p>
-                </div>
-              ))}
+              {word.confusions.length > 0 ? (
+                word.confusions.map((item) => (
+                  <div key={item.word} className="mora-confusion-row">
+                    <span className="mora-confusion-word">{item.word}</span>
+                    <p className="mora-confusion-diff">{item.diff}</p>
+                  </div>
+                ))
+              ) : (
+                <p className="mora-empty-hint">暂无易混词辨析</p>
+              )}
             </div>
           )}
 

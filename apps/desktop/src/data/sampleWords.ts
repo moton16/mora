@@ -31,6 +31,49 @@ export const WEEKLY_CADENCE: readonly DailyCadencePoint[] = [
   { day: '今', count: 34, isToday: true },
 ] as const;
 
+export function buildSamplePreviewReviewLogs(
+  nowMs: number,
+  todayCompleted: number,
+): Array<{ reviewed_at: number; mode: 'learn' | 'review' }> {
+  const dayMs = 86_400_000;
+  const logs: Array<{ reviewed_at: number; mode: 'learn' | 'review' }> = [];
+  // Deterministic 84-day preview activity pattern so Web preview has a calm, realistic calendar
+  for (let daysAgo = 83; daysAgo >= 1; daysAgo--) {
+    // Keep last 18 days active for a realistic streak; earlier days have natural rest gaps
+    if (daysAgo > 18 && (daysAgo % 5 === 0 || daysAgo % 11 === 0)) continue;
+    const count =
+      daysAgo === 1
+        ? 80
+        : daysAgo === 2
+          ? 54
+          : daysAgo === 3
+            ? 96
+            : daysAgo === 4
+              ? 72
+              : daysAgo === 5
+                ? 88
+                : daysAgo === 6
+                  ? 64
+                  : 18 + ((daysAgo * 23) % 68);
+    const baseTs = nowMs - daysAgo * dayMs;
+    const learnPart = Math.min(20, Math.round(count * 0.25));
+    for (let i = 0; i < count; i++) {
+      logs.push({
+        reviewed_at: baseTs - i * 1000,
+        mode: i < learnPart ? 'learn' : 'review',
+      });
+    }
+  }
+  const todayLearn = Math.min(12, Math.round(todayCompleted * 0.3));
+  for (let i = 0; i < todayCompleted; i++) {
+    logs.push({
+      reviewed_at: nowMs - i * 1000,
+      mode: i < todayLearn ? 'learn' : 'review',
+    });
+  }
+  return logs;
+}
+
 export const WORD_BOOKS: readonly WordBookOption[] = [
   { id: 'kaoyan-cet6', name: '考研 · 六级核心词', learned: 1420, total: 6500 },
   { id: 'cet6-high', name: '六级高频词', learned: 680, total: 2400 },
@@ -38,7 +81,8 @@ export const WORD_BOOKS: readonly WordBookOption[] = [
 ] as const;
 
 export interface PreviewWordCard {
-  id: `b:${number}`;
+  id: `b:${number}` | `c:${string}`;
+  numericId?: number;
   word: string;
   syllables: string;
   phoneticUs: string;
@@ -49,9 +93,10 @@ export interface PreviewWordCard {
   correctOptionId: string;
   defs: { pos: string; zh: string; isKey?: boolean }[];
   distractors: { id: string; pos: string; zh: string }[];
+  exampleId?: number | null;
   exampleEn: string;
   exampleZh: string;
-  examples?: { en: string; zh: string }[];
+  examples?: { id?: number; en: string; zh: string }[];
   etymology: {
     origin: string;
     morphemes: string[];

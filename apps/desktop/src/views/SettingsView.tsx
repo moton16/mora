@@ -1,7 +1,23 @@
 import { auditThemeContrast, exportThemeJson } from '@mora/core/theme';
-import { ArrowLeft, Check, ChevronRight, Copy, Upload } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Cloud,
+  Copy,
+  RefreshCw,
+  ShieldCheck,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { SAMPLE_CUSTOM_THEME_JSON } from '../data/sampleWords.ts';
+import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
+import {
+  DEFAULT_WEBDAV_URL,
+  type DesktopSyncMode,
+  formatSyncStatusSummary,
+} from '../sync/desktopSyncService.ts';
 import { WALLPAPER_PRESETS } from '../theme/applyTheme.ts';
 import {
   computeActiveGlassSolution,
@@ -18,6 +34,13 @@ const PACE_OPTIONS: readonly { id: MemoryPace; label: string }[] = [
 ] as const;
 
 const GROUP_OPTIONS = [10, 15, 20] as const;
+
+const SYNC_MODE_OPTIONS: readonly { id: DesktopSyncMode; label: string }[] = [
+  { id: 'auto', label: '自动' },
+  { id: 'manual', label: '仅手动' },
+] as const;
+
+type SettingsSubPage = 'root' | 'theme' | 'sync';
 
 export function SettingsView() {
   const themes = useMoraUiStore((s) => s.themes);
@@ -43,7 +66,9 @@ export function SettingsView() {
   const setMemoryPace = useMoraUiStore((s) => s.setMemoryPace);
   const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
 
-  const [advancedOpen, setAdvancedOpen] = useState(false);
+  const study = useMoraStudyStore();
+
+  const [subPage, setSubPage] = useState<SettingsSubPage>('root');
   const [jsonInput, setJsonInput] = useState(SAMPLE_CUSTOM_THEME_JSON);
   const [importFeedback, setImportFeedback] = useState<{
     kind: 'ok' | 'error';
@@ -51,12 +76,31 @@ export function SettingsView() {
   } | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Cloud sync form state
+  const [syncEnabled, setSyncEnabled] = useState(study.syncConfig.enabled);
+  const [syncUrl, setSyncUrl] = useState(study.syncConfig.baseUrl || DEFAULT_WEBDAV_URL);
+  const [syncUser, setSyncUser] = useState(study.syncConfig.username);
+  const [syncPassword, setSyncPassword] = useState('');
+  const [syncMode, setSyncMode] = useState<DesktopSyncMode>(study.syncConfig.syncMode);
+  const [syncFeedback, setSyncFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
+  const [testingConn, setTestingConn] = useState(false);
+
+  useEffect(() => {
+    setSyncEnabled(study.syncConfig.enabled);
+    setSyncUrl(study.syncConfig.baseUrl || DEFAULT_WEBDAV_URL);
+    setSyncUser(study.syncConfig.username);
+    setSyncMode(study.syncConfig.syncMode);
+  }, [study.syncConfig]);
+
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
   const audit = useMemo(() => auditThemeContrast(activeTheme), [activeTheme]);
   const glassSolution = useMemo(
     () => computeActiveGlassSolution(activeTheme, activeWallpaper, manualGlassAlpha),
     [activeTheme, activeWallpaper, manualGlassAlpha],
   );
+  const syncSummary = useMemo(() => formatSyncStatusSummary(study.syncStatus), [study.syncStatus]);
 
   const handleImport = () => {
     const res = importCustomTheme(jsonInput);
@@ -85,14 +129,232 @@ export function SettingsView() {
     }
   };
 
-  if (advancedOpen) {
+  const handleSaveSync = async () => {
+    setSyncFeedback(null);
+    try {
+      await study.saveSyncConfig({
+        enabled: syncEnabled,
+        baseUrl: syncUrl,
+        username: syncUser,
+        syncMode,
+        password: syncPassword.trim() ? syncPassword : undefined,
+      });
+      setSyncPassword('');
+      setSyncFeedback({ kind: 'ok', text: '同步配置已保存，密码仅保存在系统凭据库中。' });
+    } catch (err) {
+      setSyncFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '保存失败，请稍后重试',
+      });
+    }
+  };
+
+  const handleTestSync = async () => {
+    setTestingConn(true);
+    setSyncFeedback(null);
+    try {
+      const res = await study.testSyncConnection({
+        baseUrl: syncUrl,
+        username: syncUser,
+        passwordOverride: syncPassword.trim() || undefined,
+      });
+      setSyncFeedback({ kind: res.ok ? 'ok' : 'error', text: res.message });
+    } finally {
+      setTestingConn(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    setSyncFeedback(null);
+    const res = await study.runSyncNow('both');
+    if (!res) {
+      setSyncFeedback({ kind: 'error', text: '请在桌面端应用中执行云同步' });
+      return;
+    }
+    if (!res.ok) {
+      setSyncFeedback({ kind: 'error', text: '本次同步未完成，请检查网络或密码是否正确' });
+    } else if (res.deferred) {
+      setSyncFeedback({ kind: 'ok', text: '同步暂缓中，本地记录已安全保存' });
+    } else {
+      setSyncFeedback({
+        kind: 'ok',
+        text: `同步完成：拉取 ${res.pulled_events} 条，上传 ${res.pushed_events} 条`,
+      });
+    }
+  };
+
+  if (subPage === 'sync') {
     return (
       <div className="mora-page-container">
         <header className="mora-page-header is-subpage">
           <button
             type="button"
             className="mora-icon-btn"
-            onClick={() => setAdvancedOpen(false)}
+            onClick={() => setSubPage('root')}
+            aria-label="返回设置"
+          >
+            <ArrowLeft size={18} strokeWidth={1.7} />
+          </button>
+          <h1 className="mora-page-title">云同步</h1>
+        </header>
+
+        <div className="mora-settings-stack">
+          <section className="mora-surface-card mora-sync-status-card" aria-label="同步状态">
+            <div className="mora-sync-status-head">
+              <div className="mora-sync-status-title-row">
+                <Cloud
+                  size={17}
+                  strokeWidth={1.7}
+                  className={`mora-sync-icon is-${syncSummary.tone}`}
+                />
+                <strong>{syncSummary.headline}</strong>
+              </div>
+              <button
+                type="button"
+                className="mora-subtle-btn"
+                disabled={study.syncBusy || !study.syncConfig.enabled}
+                onClick={() => void handleSyncNow()}
+              >
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.7}
+                  className={study.syncBusy ? 'is-spin' : ''}
+                />
+                <span>{study.syncBusy ? '同步中…' : '立即同步'}</span>
+              </button>
+            </div>
+            <p className="mora-sync-status-detail">{syncSummary.detail}</p>
+          </section>
+
+          <section className="mora-surface-card mora-grouped-list" aria-label="同步开关与频率">
+            <div className="mora-setting-row">
+              <span className="mora-row-label">启用云同步</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={syncEnabled}
+                className={`mora-switch ${syncEnabled ? 'is-on' : ''}`}
+                onClick={() => setSyncEnabled((v) => !v)}
+              >
+                <span className="mora-switch-thumb" />
+              </button>
+            </div>
+
+            <div className="mora-setting-row">
+              <span className="mora-row-label">同步方式</span>
+              <div className="mora-seg-control">
+                {SYNC_MODE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={syncMode === opt.id ? 'is-active' : ''}
+                    onClick={() => setSyncMode(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </section>
+
+          <section className="mora-surface-card mora-adv-section" aria-label="服务器与账号">
+            <div className="mora-adv-head">
+              <strong>同步服务器（坚果云 / 兼容网盘）</strong>
+              <span className="mora-sync-secure-tag">
+                <ShieldCheck size={13} strokeWidth={1.8} />
+                <span>系统凭据加密存储</span>
+              </span>
+            </div>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">服务器地址</span>
+              <input
+                type="url"
+                className="mora-text-input"
+                value={syncUrl}
+                onChange={(e) => setSyncUrl(e.target.value)}
+                placeholder={DEFAULT_WEBDAV_URL}
+              />
+            </label>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">账号（邮箱）</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={syncUser}
+                onChange={(e) => setSyncUser(e.target.value)}
+                placeholder="name@example.com"
+              />
+            </label>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">应用专用密码</span>
+              <input
+                type="password"
+                className="mora-text-input"
+                value={syncPassword}
+                onChange={(e) => setSyncPassword(e.target.value)}
+                placeholder={
+                  study.syncConfig.hasStoredPassword
+                    ? '已安全保存，如需更换请输入新密码'
+                    : '请输入坚果云应用密码'
+                }
+              />
+            </label>
+
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-subtle-btn"
+                disabled={testingConn}
+                onClick={() => void handleTestSync()}
+              >
+                <span>{testingConn ? '测试中…' : '测试连接'}</span>
+              </button>
+
+              {study.syncConfig.hasStoredPassword && (
+                <button
+                  type="button"
+                  className="mora-subtle-btn"
+                  onClick={() => {
+                    void study.clearSyncPassword();
+                    setSyncFeedback({ kind: 'ok', text: '已清除保存的密码' });
+                  }}
+                >
+                  <Trash2 size={13} strokeWidth={1.7} />
+                  <span>清除密码</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                className="mora-primary-btn"
+                onClick={() => void handleSaveSync()}
+              >
+                <span>保存设置</span>
+              </button>
+            </div>
+
+            {syncFeedback && (
+              <div className={`mora-import-feedback is-${syncFeedback.kind}`}>
+                <div>{syncFeedback.text}</div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  if (subPage === 'theme') {
+    return (
+      <div className="mora-page-container">
+        <header className="mora-page-header is-subpage">
+          <button
+            type="button"
+            className="mora-icon-btn"
+            onClick={() => setSubPage('root')}
             aria-label="返回设置"
           >
             <ArrowLeft size={18} strokeWidth={1.7} />
@@ -360,13 +622,46 @@ export function SettingsView() {
           </div>
         </section>
 
+        {study.runtimeMode === 'tauri-db' && (
+          <section className="mora-surface-card mora-grouped-list" aria-label="离线资源">
+            <div className="mora-setting-row">
+              <span className="mora-row-label">本地词典</span>
+              <span className="mora-list-meta">
+                {study.wordsDb
+                  ? `${study.wordbooks[0]?.total.toLocaleString() ?? 6559} 词已就绪`
+                  : '未检测到离线词典'}
+              </span>
+            </div>
+            <div className="mora-setting-row">
+              <span className="mora-row-label">离线语音包</span>
+              <span className="mora-list-meta">
+                {study.audioPacks.length > 0
+                  ? study.audioPacks
+                      .map((p) => `${p.packId}（${p.entryCount.toLocaleString()} 条）`)
+                      .join('、')
+                  : '使用系统朗读'}
+              </span>
+            </div>
+          </section>
+        )}
+
         <section className="mora-surface-card mora-grouped-list" aria-label="更多设置">
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('sync')}>
+            <span>云同步</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">
+                {study.syncConfig.enabled ? '已开启' : '未开启'}
+              </span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
           <button type="button" className="mora-list-row" onClick={() => setShowHotkeysModal(true)}>
             <span>键盘快捷键</span>
             <ChevronRight size={15} strokeWidth={1.65} className="mora-list-meta" />
           </button>
 
-          <button type="button" className="mora-list-row" onClick={() => setAdvancedOpen(true)}>
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('theme')}>
             <span>自定义主题包</span>
             <span className="mora-list-row-right">
               <span className="mora-list-meta">导入 / 校验</span>

@@ -3,6 +3,7 @@ import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 
 interface WordDisplayProps {
   word: string;
+  wordNumericId?: number;
   syllables: string;
   phoneticUs: string;
   phoneticUk: string;
@@ -16,6 +17,7 @@ interface WordDisplayProps {
 
 export function WordDisplay({
   word,
+  wordNumericId,
   syllables,
   phoneticUs,
   phoneticUk,
@@ -34,7 +36,9 @@ export function WordDisplay({
         <button
           type="button"
           className="mora-blind-audio-btn"
-          onClick={() => speakWordSample(word, accentMode)}
+          onClick={() =>
+            speakWordSample(word, accentMode, { targetType: 'word', targetId: wordNumericId })
+          }
         >
           <Volume2 size={22} strokeWidth={1.7} />
           <span>点击重播发音</span>
@@ -85,7 +89,9 @@ export function WordDisplay({
         <button
           type="button"
           className="mora-phonetic-play"
-          onClick={() => speakWordSample(word, accentMode)}
+          onClick={() =>
+            speakWordSample(word, accentMode, { targetType: 'word', targetId: wordNumericId })
+          }
           title="播放发音"
         >
           <Volume2 size={14} strokeWidth={1.7} />

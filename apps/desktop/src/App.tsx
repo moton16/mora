@@ -13,6 +13,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from './components/BrandMark.tsx';
 import { useMoraStudyStore } from './engine/useMoraStudyStore.ts';
 import { useMoraHotkeys } from './hotkeys/useMoraHotkeys.ts';
+import { isTauriRuntime } from './platform/tauriBridge.ts';
 import { applyThemeToCssVars } from './theme/applyTheme.ts';
 import {
   computeActiveGlassSolution,
@@ -27,6 +28,7 @@ import { HomeView } from './views/HomeView.tsx';
 import { LearnView } from './views/LearnView.tsx';
 import { ReviewView } from './views/ReviewView.tsx';
 import { SettingsView } from './views/SettingsView.tsx';
+import { StatsView } from './views/StatsView.tsx';
 
 const HOTKEY_ROWS = [
   ['1 / 2 / 3', '复习：忘记了 / 模糊 / 认识（新学 2–3 阶：1 不认识 / 3 认识）'],
@@ -59,13 +61,21 @@ export function App() {
   const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
   const loadState = useMoraUiStore((s) => s.loadState);
   const memoryPace = useMoraUiStore((s) => s.memoryPace);
+  const groupSize = useMoraUiStore((s) => s.groupSize);
   const fontStyle = useMoraUiStore((s) => s.fontStyle);
   const wordSize = useMoraUiStore((s) => s.wordSize);
   const syncStudyPreferences = useMoraStudyStore((s) => s.syncPreferences);
+  const bootstrapDesktop = useMoraStudyStore((s) => s.bootstrapDesktop);
+  const realArticles = useMoraStudyStore((s) => s.articles);
+  const isNativeDesktop = isTauriRuntime();
 
   useEffect(() => {
-    syncStudyPreferences(loadState, memoryPace);
-  }, [loadState, memoryPace, syncStudyPreferences]);
+    void bootstrapDesktop();
+  }, [bootstrapDesktop]);
+
+  useEffect(() => {
+    syncStudyPreferences(loadState, memoryPace, groupSize);
+  }, [loadState, memoryPace, groupSize, syncStudyPreferences]);
 
   const setThemeById = useMoraUiStore((s) => s.setThemeById);
   const cycleTheme = useMoraUiStore((s) => s.cycleTheme);
@@ -133,6 +143,8 @@ export function App() {
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
   const isStudyRoute = route === 'learn' || route === 'review';
   const isCompact = layout.tier === 'compact';
+  const hasUnreadDot =
+    realArticles.length > 0 ? realArticles.some((a) => !a.isRead) : unreadArticle;
 
   const navTab =
     route === 'content' ? 'content' : route === 'settings' ? 'settings' : ('home' as const);
@@ -188,7 +200,7 @@ export function App() {
                 >
                   <span className="mora-nav-icon-wrap">
                     <BookOpen size={19} strokeWidth={1.65} />
-                    {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+                    {hasUnreadDot && <span className="mora-calm-dot" aria-hidden="true" />}
                   </span>
                   <span>内容</span>
                 </button>
@@ -210,6 +222,7 @@ export function App() {
             {route === 'review' && <ReviewView isCompact={isCompact} />}
             {route === 'content' && <ContentInboxView />}
             {route === 'settings' && <SettingsView />}
+            {route === 'stats' && <StatsView />}
           </div>
 
           {!isStudyRoute && !layout.hasRail && (
@@ -229,7 +242,7 @@ export function App() {
               >
                 <span className="mora-nav-icon-wrap">
                   <BookOpen size={20} strokeWidth={1.65} />
-                  {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+                  {hasUnreadDot && <span className="mora-calm-dot" aria-hidden="true" />}
                 </span>
                 <span>内容</span>
               </button>
@@ -246,84 +259,87 @@ export function App() {
         </div>
       </div>
 
-      {/* Clear, compact floating viewport & theme switcher */}
-      <div className="mora-preview-dock-wrap">
-        {showPreviewDock && (
-          <div className="mora-preview-popover" role="dialog" aria-label="主题与模拟词量">
-            <div className="mora-preview-pop-head">
-              <span>主题与词量模拟</span>
-              <button
-                type="button"
-                className="mora-icon-btn"
-                onClick={() => setShowPreviewDock(false)}
-                aria-label="关闭面板"
-              >
-                <X size={15} strokeWidth={1.7} />
-              </button>
-            </div>
+      {/* Compact floating viewport & theme switcher (Web preview only; hidden in native Tauri window) */}
+      {!isNativeDesktop && (
+        <div className="mora-preview-dock-wrap">
+          {showPreviewDock && (
+            <div className="mora-preview-popover" role="dialog" aria-label="主题与模拟词量">
+              <div className="mora-preview-pop-head">
+                <span>主题与词量模拟</span>
+                <button
+                  type="button"
+                  className="mora-icon-btn"
+                  onClick={() => setShowPreviewDock(false)}
+                  aria-label="关闭面板"
+                >
+                  <X size={15} strokeWidth={1.7} />
+                </button>
+              </div>
 
-            <div className="mora-preview-section">
-              <span className="mora-preview-label">主题</span>
-              <div className="mora-preview-pills">
-                {themes.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    className={`mora-preview-pill ${activeTheme.id === t.id ? 'is-active' : ''}`}
-                    onClick={() => setThemeById(t.id)}
-                  >
-                    {t.name}
-                  </button>
-                ))}
+              <div className="mora-preview-section">
+                <span className="mora-preview-label">主题</span>
+                <div className="mora-preview-pills">
+                  {themes.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      className={`mora-preview-pill ${activeTheme.id === t.id ? 'is-active' : ''}`}
+                      onClick={() => setThemeById(t.id)}
+                    >
+                      {t.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mora-preview-section">
+                <span className="mora-preview-label">首页词量状态</span>
+                <div className="mora-preview-pills">
+                  {LOAD_SCENARIOS.map((sc) => (
+                    <button
+                      key={sc.id}
+                      type="button"
+                      className={`mora-preview-pill ${loadState === sc.id ? 'is-active' : ''}`}
+                      onClick={() => setLoadState(sc.id)}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
+          )}
 
-            <div className="mora-preview-section">
-              <span className="mora-preview-label">首页词量状态</span>
-              <div className="mora-preview-pills">
-                {LOAD_SCENARIOS.map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    className={`mora-preview-pill ${loadState === sc.id ? 'is-active' : ''}`}
-                    onClick={() => setLoadState(sc.id)}
-                  >
-                    {sc.label}
-                  </button>
-                ))}
-              </div>
-            </div>
+          <div className="mora-preview-bar" role="toolbar" aria-label="切换预览设备">
+            {VIEWPORT_PRESETS.map((vp) => {
+              const Icon =
+                vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
+              return (
+                <button
+                  key={vp.id}
+                  type="button"
+                  className={`mora-preview-bar-btn ${viewportId === vp.id ? 'is-active' : ''}`}
+                  onClick={() => setViewportId(vp.id)}
+                  title={vp.label}
+                >
+                  <Icon size={13} strokeWidth={1.7} />
+                  <span>{vp.shortLabel}</span>
+                </button>
+              );
+            })}
+            <span className="mora-preview-bar-sep" aria-hidden="true" />
+            <button
+              type="button"
+              className={`mora-preview-bar-btn ${showPreviewDock ? 'is-active' : ''}`}
+              onClick={() => setShowPreviewDock(!showPreviewDock)}
+              title="主题与词量模拟"
+              aria-label="主题与词量模拟"
+            >
+              <SlidersHorizontal size={13} strokeWidth={1.7} />
+            </button>
           </div>
-        )}
-
-        <div className="mora-preview-bar" role="toolbar" aria-label="切换预览设备">
-          {VIEWPORT_PRESETS.map((vp) => {
-            const Icon = vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
-            return (
-              <button
-                key={vp.id}
-                type="button"
-                className={`mora-preview-bar-btn ${viewportId === vp.id ? 'is-active' : ''}`}
-                onClick={() => setViewportId(vp.id)}
-                title={vp.label}
-              >
-                <Icon size={13} strokeWidth={1.7} />
-                <span>{vp.shortLabel}</span>
-              </button>
-            );
-          })}
-          <span className="mora-preview-bar-sep" aria-hidden="true" />
-          <button
-            type="button"
-            className={`mora-preview-bar-btn ${showPreviewDock ? 'is-active' : ''}`}
-            onClick={() => setShowPreviewDock(!showPreviewDock)}
-            title="主题与词量模拟"
-            aria-label="主题与词量模拟"
-          >
-            <SlidersHorizontal size={13} strokeWidth={1.7} />
-          </button>
         </div>
-      </div>
+      )}
 
       {showHotkeysModal && (
         <div className="mora-modal-backdrop">

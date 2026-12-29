@@ -12,7 +12,7 @@ import { WORD_BOOKS } from '../data/sampleWords.ts';
 import { WALLPAPER_PRESETS, type WallpaperPreset } from './applyTheme.ts';
 
 export type ViewportPresetId = 'compact' | 'medium' | 'tablet' | 'desktop';
-export type ActiveRoute = 'home' | 'learn' | 'review' | 'content' | 'settings';
+export type ActiveRoute = 'home' | 'learn' | 'review' | 'content' | 'settings' | 'stats';
 export type LoadState = 'normal' | 'busy' | 'backlog';
 export type MemoryPace = 'relaxed' | 'balanced' | 'solid';
 

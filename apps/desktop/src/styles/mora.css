@@ -2787,3 +2787,525 @@ input:focus-visible {
   white-space: nowrap;
   box-shadow: var(--mora-shadow-float);
 }
+
+/* ==================== Interactive Home Drill-in & Empty States ==================== */
+.mora-home-streak.is-clickable {
+  padding: 4px 10px;
+  border-radius: 999px;
+  transition:
+    background var(--mora-duration-fast) ease,
+    color var(--mora-duration-fast) ease;
+}
+
+.mora-home-streak.is-clickable:hover {
+  background: var(--mora-bg-elevated);
+  color: var(--mora-accent);
+}
+
+.mora-mini-cadence.is-clickable,
+.mora-today-cadence.is-clickable {
+  border-radius: 12px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  transition: background var(--mora-duration-fast) ease;
+}
+
+.mora-mini-cadence.is-clickable:hover,
+.mora-today-cadence.is-clickable:hover {
+  background: var(--mora-bg-elevated);
+}
+
+.mora-cadence-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.mora-empty-hint {
+  margin: 0;
+  padding: 8px 0;
+  font-size: 13.5px;
+  color: var(--mora-text-muted);
+}
+
+/* ==================== Stats View (Calendar & 14-day Forecast) ==================== */
+.mora-stats-stack {
+  width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-bottom: 32px;
+}
+
+.mora-stats-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.mora-tier--compact .mora-stats-kpi-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.mora-stats-kpi {
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mora-stats-kpi-label {
+  font-size: 12.5px;
+  color: var(--mora-text-muted);
+  font-weight: 500;
+}
+
+.mora-stats-kpi-val {
+  font-size: 24px;
+  line-height: 1.15;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--mora-text-primary);
+}
+
+.mora-stats-kpi-unit {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--mora-text-muted);
+}
+
+.mora-stats-card {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.mora-stats-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mora-stats-card-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--mora-text-primary);
+}
+
+.mora-stats-card-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-stats-selection {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-stats-selection strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mora-text-primary);
+}
+
+.mora-cal-wrap {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.mora-cal-weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 4px;
+  padding: 2px 0;
+  flex-shrink: 0;
+}
+
+.mora-cal-weekday-label {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--mora-text-muted);
+  display: flex;
+  align-items: center;
+}
+
+.mora-cal-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.mora-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(14px, 1fr));
+  gap: 5px;
+  min-width: 240px;
+}
+
+.mora-tier--compact .mora-cal-grid {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 3px;
+  min-width: 0;
+}
+
+.mora-cal-col {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.mora-tier--compact .mora-cal-col {
+  gap: 3px;
+}
+
+.mora-cal-cell {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  min-width: 13px;
+  max-width: 22px;
+  border-radius: 4px;
+  background: var(--mora-bg-elevated);
+  transition:
+    transform var(--mora-duration-fast) ease,
+    opacity var(--mora-duration-fast) ease;
+}
+
+.mora-tier--compact .mora-cal-cell {
+  min-width: 0;
+  border-radius: 3px;
+}
+
+.mora-cal-cell.is-l0 {
+  background: var(--mora-bg-elevated);
+}
+
+.mora-cal-cell.is-l1 {
+  background: color-mix(in srgb, var(--mora-accent) 26%, var(--mora-bg-elevated));
+}
+
+.mora-cal-cell.is-l2 {
+  background: color-mix(in srgb, var(--mora-accent) 50%, var(--mora-bg-elevated));
+}
+
+.mora-cal-cell.is-l3 {
+  background: color-mix(in srgb, var(--mora-accent) 76%, var(--mora-bg-elevated));
+}
+
+.mora-cal-cell.is-l4 {
+  background: var(--mora-accent);
+}
+
+.mora-cal-cell.is-pad {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.mora-cal-cell.is-today {
+  box-shadow: inset 0 0 0 1.5px var(--mora-text-primary);
+}
+
+.mora-cal-cell.is-selected:not(.is-pad) {
+  transform: scale(1.1);
+}
+
+.mora-cal-cell.is-legend {
+  width: 12px;
+  height: 12px;
+  min-width: 12px;
+  pointer-events: none;
+}
+
+.mora-cal-legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--mora-text-muted);
+}
+
+/* 14-day Forecast Chart */
+.mora-forecast-chart-wrap {
+  position: relative;
+  padding-top: 22px;
+}
+
+.mora-forecast-cap-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px dashed var(--mora-border-subtle);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mora-forecast-cap-tag {
+  position: absolute;
+  right: 2px;
+  top: 0;
+  font-size: 11px;
+  line-height: 1.2;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-forecast-bars {
+  display: grid;
+  grid-template-columns: repeat(14, minmax(0, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+
+.mora-tier--compact .mora-forecast-bars {
+  gap: 3px;
+}
+
+.mora-forecast-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border-radius: 8px;
+  transition: background var(--mora-duration-fast) ease;
+}
+
+.mora-forecast-col:hover,
+.mora-forecast-col.is-selected {
+  background: var(--mora-bg-elevated);
+}
+
+.mora-forecast-num {
+  font-size: 11px;
+  line-height: 1;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-forecast-col.is-selected .mora-forecast-num,
+.mora-forecast-col.is-today .mora-forecast-num {
+  color: var(--mora-text-primary);
+  font-weight: 500;
+}
+
+.mora-forecast-track {
+  width: 100%;
+  height: 124px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.mora-forecast-stack {
+  width: 10px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.mora-tier--compact .mora-forecast-stack {
+  width: 7px;
+}
+
+.mora-forecast-seg {
+  width: 100%;
+  border-radius: 999px;
+  transition: height var(--mora-duration-base) ease;
+}
+
+.mora-forecast-seg.is-review.is-green {
+  background: var(--mora-accent);
+}
+
+.mora-forecast-seg.is-review.is-yellow {
+  background: var(--mora-hard);
+}
+
+.mora-forecast-seg.is-review.is-red {
+  background: var(--mora-again);
+}
+
+.mora-forecast-seg.is-new {
+  background: var(--mora-new);
+  opacity: 0.72;
+}
+
+.mora-forecast-day {
+  font-size: 11px;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.mora-tier--compact .mora-forecast-day {
+  font-size: 10px;
+}
+
+.mora-forecast-col.is-today .mora-forecast-day {
+  color: var(--mora-accent);
+  font-weight: 600;
+}
+
+.mora-forecast-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid var(--mora-border-subtle);
+}
+
+.mora-forecast-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.mora-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--mora-text-muted);
+}
+
+.mora-legend-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+}
+
+.mora-legend-dot.is-review {
+  background: var(--mora-accent);
+}
+
+.mora-legend-dot.is-new {
+  background: var(--mora-new);
+}
+
+.mora-forecast-detail {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12.5px;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-forecast-detail span {
+  white-space: nowrap;
+}
+
+.mora-forecast-detail strong {
+  font-weight: 500;
+  color: var(--mora-text-primary);
+  white-space: nowrap;
+}
+
+/* ==================== Cloud Sync Settings Subpage ==================== */
+.mora-sync-status-card {
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mora-sync-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mora-sync-status-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+}
+
+.mora-sync-icon.is-ok {
+  color: var(--mora-good);
+}
+
+.mora-sync-icon.is-warn {
+  color: var(--mora-hard);
+}
+
+.mora-sync-icon.is-idle {
+  color: var(--mora-text-muted);
+}
+
+.mora-sync-status-detail {
+  margin: 0;
+  font-size: 13px;
+  color: var(--mora-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mora-sync-secure-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--mora-good);
+}
+
+.mora-form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mora-form-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--mora-text-secondary);
+}
+
+.mora-text-input {
+  width: 100%;
+  padding: 10px 12px;
+  border-radius: var(--mora-radius-btn);
+  border: 1px solid var(--mora-border-subtle);
+  background: var(--mora-bg-elevated);
+  color: var(--mora-text-primary);
+  font-size: 14px;
+}
+
+.mora-sync-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+@keyframes mora-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.is-spin {
+  animation: mora-spin 0.9s linear infinite;
+}

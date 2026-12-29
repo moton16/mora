@@ -1,4 +1,6 @@
+import type { MpackTargetType } from '@mora/core/mpack';
 import { useEffect } from 'react';
+import { playDesktopAudio } from '../platform/audioPlayer.ts';
 
 export interface HotkeyHandlers {
   onDigit?: (digit: 1 | 2 | 3 | 4) => void;
@@ -91,15 +93,15 @@ export function useMoraHotkeys(handlers: HotkeyHandlers, modalLocked = false): v
   }, [handlers, modalLocked]);
 }
 
-export function speakWordSample(text: string, accent: 'us' | 'uk'): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text);
-    utter.lang = accent === 'uk' ? 'en-GB' : 'en-US';
-    utter.rate = 0.94;
-    window.speechSynthesis.speak(utter);
-  } catch {
-    // Graceful no-op when headless or speech engine unavailable
-  }
+export function speakWordSample(
+  text: string,
+  accent: 'us' | 'uk',
+  opts?: { targetType?: MpackTargetType; targetId?: number | null },
+): void {
+  void playDesktopAudio({
+    text,
+    accent,
+    targetType: opts?.targetType,
+    targetId: opts?.targetId,
+  });
 }

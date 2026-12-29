@@ -5,7 +5,7 @@ import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
 import { WordDisplay } from '../components/WordDisplay.tsx';
 import {
-  findSampleWordById,
+  findStudyWordById,
   getLiveCardMemoryStats,
   useMoraStudyStore,
 } from '../engine/useMoraStudyStore.ts';
@@ -53,8 +53,8 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
   const currentItem = getCurrentLearnWord(learnSession);
   const current = currentItem
-    ? findSampleWordById(currentItem.wordId)
-    : findSampleWordById('b:1042');
+    ? findStudyWordById(studyState.wordsById, currentItem.wordId)
+    : findStudyWordById(studyState.wordsById, 'b:1042');
   const liveStats = getLiveCardMemoryStats(studyState, current);
   const liveWord = useMemo(
     () => ({
@@ -163,8 +163,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
           handleContinue();
         }
       },
-      onQ: () => speakWordSample(current.word, 'us'),
-      onW: () => speakWordSample(current.word, 'uk'),
+      onQ: () =>
+        speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId }),
+      onW: () =>
+        speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId }),
       onE: () => {
         if (learnSession.status === 'active' && stage === 2 && !revealed) {
           dispatchLearn({ type: 'SHOW_ZH_HINT' });
@@ -193,6 +195,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
       revealed,
       stageChoices,
       current.word,
+      current.numericId,
       handlePickOption,
       handleStageJudgment,
       handleContinue,
@@ -383,6 +386,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
         <div className={`mora-study-canvas ${revealed ? 'is-revealed' : 'is-front'}`}>
           <WordDisplay
             word={current.word}
+            wordNumericId={current.numericId}
             syllables={current.syllables}
             phoneticUs={current.phoneticUs}
             phoneticUk={current.phoneticUk}
@@ -415,7 +419,12 @@ export function LearnView({ isCompact }: LearnViewProps) {
               <button
                 type="button"
                 className="mora-surface-card mora-sentence-prompt-card mora-sentence-prompt-btn"
-                onClick={() => speakWordSample(current.exampleEn, 'us')}
+                onClick={() =>
+                  speakWordSample(current.exampleEn, 'us', {
+                    targetType: 'example',
+                    targetId: current.exampleId ?? null,
+                  })
+                }
                 title="点击朗读例句"
               >
                 <p className="mora-example-en">

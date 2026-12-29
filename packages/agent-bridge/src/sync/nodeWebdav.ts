@@ -349,6 +349,17 @@ export class NodeLocalStoreAdapter implements ExtendedSyncStoreAdapter {
     await this.db.atomicBatch(stmts);
   }
 
+  async updateFrozenSegmentStatus(
+    segmentId: string,
+    status: OutboxFrozenSegment['status'],
+    updatedAt: number,
+  ): Promise<void> {
+    await this.db.execute(
+      `UPDATE sync_outbox_segments SET status = ?, updated_at = ? WHERE segment_id = ?;`,
+      [status, updatedAt, segmentId],
+    );
+  }
+
   async getCursor(deviceId: DeviceId): Promise<SyncCursor | null> {
     const row = await this.db.queryOne<{
       device_id: string;

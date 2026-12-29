@@ -1,3 +1,4 @@
+import { buildStudyCalendar } from '@mora/core/fsrs';
 import type { BreakpointTier } from '@mora/core/layout';
 import {
   ArrowUpRight,
@@ -9,13 +10,8 @@ import {
   Plus,
   Volume2,
 } from 'lucide-react';
-import { useState } from 'react';
-import {
-  SAMPLE_CONSOLIDATION_ARTICLE,
-  SAMPLE_WORDS,
-  WEEKLY_CADENCE,
-  WORD_BOOKS,
-} from '../data/sampleWords.ts';
+import { useMemo, useState } from 'react';
+import { SAMPLE_CONSOLIDATION_ARTICLE } from '../data/sampleWords.ts';
 import { computeHomeSummary, useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
@@ -24,19 +20,30 @@ interface HomeViewProps {
   tier: BreakpointTier;
 }
 
+const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
+
+function stripMarkdownForExcerpt(md: string): string {
+  return md
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[#*_`>~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 148);
+}
+
 export function HomeView({ tier }: HomeViewProps) {
-  const activeBookId = useMoraUiStore((s) => s.activeBookId);
-  const setActiveBookId = useMoraUiStore((s) => s.setActiveBookId);
   const extraNewCount = useMoraUiStore((s) => s.extraNewCount);
   const addExtraNew = useMoraUiStore((s) => s.addExtraNew);
-  const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
+  const unreadArticleUi = useMoraUiStore((s) => s.unreadArticle);
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const setRoute = useMoraUiStore((s) => s.setRoute);
+  const setActiveBookIdUi = useMoraUiStore((s) => s.setActiveBookId);
 
   const studyState = useMoraStudyStore();
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
 
-  const currentBook = WORD_BOOKS.find((b) => b.id === activeBookId) ?? WORD_BOOKS[0];
+  const wordbooks = studyState.wordbooks;
+  const currentBook = wordbooks.find((b) => b.id === studyState.activeBookId) ?? wordbooks[0];
   const summary = computeHomeSummary(studyState, extraNewCount);
   const effectiveNew = summary.newCount;
   const dailyTotal = summary.dailyTotal;
@@ -50,16 +57,56 @@ export function HomeView({ tier }: HomeViewProps) {
   };
   const showSoftOverride = summary.canSoftOverrideNew;
 
-  const bookLearned = currentBook?.learned ?? 1420;
-  const bookTotal = currentBook?.total ?? 6500;
+  const bookLearned = currentBook?.learned ?? 0;
+  const bookTotal = currentBook?.total ?? 6559;
   const bookPct = Math.min(100, Math.round((bookLearned / Math.max(1, bookTotal)) * 100));
   const bookRemain = Math.max(0, bookTotal - bookLearned);
 
-  const cadence = WEEKLY_CADENCE.map((pt) =>
-    pt.isToday ? { ...pt, count: summary.completedToday } : pt,
+  const calendar = useMemo(
+    () => buildStudyCalendar(studyState.reviewLogs, { nowMs: studyState.anchorNowMs, weeks: 12 }),
+    [studyState.reviewLogs, studyState.anchorNowMs],
+  );
+
+  const cadence = calendar.last7Days.map((pt) =>
+    pt.isToday
+      ? { day: pt.dayLabel, count: summary.completedToday, isToday: true }
+      : { day: pt.dayLabel, count: pt.count, isToday: false },
   );
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
-  const trickyWords = SAMPLE_WORDS.slice(0, 3);
+
+  const trickyWords = useMemo(() => {
+    const byLapses = [...studyState.words].sort((a, b) => {
+      const ca = studyState.cardsById[a.id];
+      const cb = studyState.cardsById[b.id];
+      return (cb?.lapses ?? 0) - (ca?.lapses ?? 0) || (ca?.stability ?? 99) - (cb?.stability ?? 99);
+    });
+    return byLapses.slice(0, 3);
+  }, [studyState.words, studyState.cardsById]);
+
+  const latestArticle = studyState.articles[0] ?? null;
+  const hasUnreadArticle = latestArticle ? !latestArticle.isRead : unreadArticleUi;
+  const articleTitle = latestArticle?.title ?? SAMPLE_CONSOLIDATION_ARTICLE.title;
+  const articleExcerpt = latestArticle
+    ? stripMarkdownForExcerpt(latestArticle.contentMd)
+    : 'Most lasting knowledge arrives like river silt: each quiet morning session leaves a thin deposit that reshapes the valley over a winter.';
+  const articleTagWords = useMemo(() => {
+    if (!latestArticle) return ['deposit', 'ubiquitous', 'compose', 'subtle'];
+    return latestArticle.targetWordIds
+      .slice(0, 4)
+      .map((id) => studyState.wordsById[id]?.word)
+      .filter((w): w is string => Boolean(w));
+  }, [latestArticle, studyState.wordsById]);
+
+  const todayDateLabel = useMemo(() => {
+    const d = new Date(studyState.anchorNowMs);
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日 · ${WEEKDAY_NAMES[d.getDay()] ?? ''}`;
+  }, [studyState.anchorNowMs]);
+
+  const handleSelectBook = (id: string) => {
+    setActiveBookIdUi(id);
+    void studyState.selectWordbook(id);
+    setBookMenuOpen(false);
+  };
 
   const handleOpenLearn = () => {
     if (studyState.learnSession.status !== 'active') {
@@ -91,15 +138,12 @@ export function HomeView({ tier }: HomeViewProps) {
 
             {bookMenuOpen && (
               <div className="mora-popover-menu">
-                {WORD_BOOKS.map((book) => (
+                {wordbooks.map((book) => (
                   <button
                     key={book.id}
                     type="button"
                     className={`mora-popover-item ${book.id === currentBook?.id ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setActiveBookId(book.id);
-                      setBookMenuOpen(false);
-                    }}
+                    onClick={() => handleSelectBook(book.id)}
                   >
                     <span>{book.name}</span>
                     <span className="mora-popover-meta">
@@ -111,7 +155,14 @@ export function HomeView({ tier }: HomeViewProps) {
             )}
           </div>
 
-          <span className="mora-home-streak">连续 19 天</span>
+          <button
+            type="button"
+            className="mora-home-streak is-clickable"
+            onClick={() => setRoute('stats')}
+            title="查看学习统计与负荷预测"
+          >
+            连续 {calendar.streakDays} 天
+          </button>
         </header>
 
         <div className="mora-compact-spacer-top" aria-hidden="true" />
@@ -128,7 +179,12 @@ export function HomeView({ tier }: HomeViewProps) {
           </div>
           <p className="mora-home-status">{base.statusLine}</p>
 
-          <div className="mora-mini-cadence" role="img" aria-label="近 7 日节拍">
+          <button
+            type="button"
+            className="mora-mini-cadence is-clickable"
+            onClick={() => setRoute('stats')}
+            aria-label="近 7 日节拍，点击查看详细统计"
+          >
             {cadence.map((pt) => (
               <div
                 key={pt.day}
@@ -148,7 +204,7 @@ export function HomeView({ tier }: HomeViewProps) {
                 </span>
               </div>
             ))}
-          </div>
+          </button>
         </section>
 
         <div className="mora-compact-spacer-mid" aria-hidden="true" />
@@ -207,10 +263,8 @@ export function HomeView({ tier }: HomeViewProps) {
             className="mora-home-article-strip"
             onClick={() => setRoute('content')}
           >
-            {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
-            <span className="mora-home-article-text">
-              巩固短文 · {SAMPLE_CONSOLIDATION_ARTICLE.title}
-            </span>
+            {hasUnreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+            <span className="mora-home-article-text">巩固短文 · {articleTitle}</span>
             <ChevronRight size={15} strokeWidth={1.7} />
           </button>
         </section>
@@ -235,15 +289,12 @@ export function HomeView({ tier }: HomeViewProps) {
 
             {bookMenuOpen && (
               <div className="mora-popover-menu">
-                {WORD_BOOKS.map((book) => (
+                {wordbooks.map((book) => (
                   <button
                     key={book.id}
                     type="button"
                     className={`mora-popover-item ${book.id === currentBook?.id ? 'is-active' : ''}`}
-                    onClick={() => {
-                      setActiveBookId(book.id);
-                      setBookMenuOpen(false);
-                    }}
+                    onClick={() => handleSelectBook(book.id)}
                   >
                     <span>{book.name}</span>
                     <span className="mora-popover-meta">
@@ -256,16 +307,23 @@ export function HomeView({ tier }: HomeViewProps) {
           </div>
 
           <div className="mora-home-meta-right">
-            <span>12 月 28 日 · 周一</span>
+            <span>{todayDateLabel}</span>
             <span className="mora-meta-sep" aria-hidden="true">
               ·
             </span>
-            <span className="mora-home-streak">连续 19 天</span>
+            <button
+              type="button"
+              className="mora-home-streak is-clickable"
+              onClick={() => setRoute('stats')}
+              title="查看学习统计与负荷预测"
+            >
+              连续 {calendar.streakDays} 天
+            </button>
           </div>
         </header>
 
         <div className="mora-home-bento">
-          {/* Row 1 Left: Today Progress & 7-day Rhythm */}
+          {/* Row 1 Left: Today Progress & 7-day Rhythm (drills into StatsView) */}
           <section className="mora-surface-card mora-today-card" aria-label="今日进度">
             <div className="mora-today-left">
               <span className="mora-section-eyebrow">今日进度</span>
@@ -280,8 +338,16 @@ export function HomeView({ tier }: HomeViewProps) {
               <p className="mora-home-status">{base.statusLine}</p>
             </div>
 
-            <div className="mora-today-cadence" role="img" aria-label="近 7 日节拍">
-              <span className="mora-cadence-caption">近 7 日</span>
+            <button
+              type="button"
+              className="mora-today-cadence is-clickable"
+              onClick={() => setRoute('stats')}
+              title="查看学习统计与 14 天负荷预测"
+              aria-label="近 7 日节拍，点击查看详细统计"
+            >
+              <span className="mora-cadence-caption">
+                近 7 日 <ChevronRight size={12} strokeWidth={1.7} />
+              </span>
               <div className="mora-cadence-bars">
                 {cadence.map((pt) => (
                   <div
@@ -303,7 +369,7 @@ export function HomeView({ tier }: HomeViewProps) {
                   </div>
                 ))}
               </div>
-            </div>
+            </button>
           </section>
 
           {/* Row 1 Right: Current Wordbook */}
@@ -337,7 +403,7 @@ export function HomeView({ tier }: HomeViewProps) {
             </div>
           </section>
 
-          {/* Row 2 Left: Learn & Review Primary Action Cards (Compact, Natural Height) */}
+          {/* Row 2 Left: Learn & Review Primary Action Cards */}
           <section className="mora-home-action-grid" aria-label="开始学习">
             <div className={`mora-action-tile ${effectiveNew === 0 ? 'is-paused' : ''}`}>
               <button type="button" className="mora-action-tile-main" onClick={handleOpenLearn}>
@@ -386,7 +452,7 @@ export function HomeView({ tier }: HomeViewProps) {
             </div>
           </section>
 
-          {/* Row 2 Right: Walkman & Dictation Quick Pair (Aligned height with Learn/Review) */}
+          {/* Row 2 Right: Walkman & Dictation Quick Pair */}
           <section className="mora-quick-tools-grid" aria-label="音频与听写">
             <button
               type="button"
@@ -398,7 +464,7 @@ export function HomeView({ tier }: HomeViewProps) {
               </span>
               <div className="mora-quick-tool-text">
                 <span className="mora-quick-tool-name">随身听</span>
-                <span className="mora-quick-tool-sub">回顾 34 词</span>
+                <span className="mora-quick-tool-sub">回顾 {base.completed} 词</span>
               </div>
             </button>
 
@@ -425,22 +491,20 @@ export function HomeView({ tier }: HomeViewProps) {
           >
             <div className="mora-card-top-row">
               <span className="mora-teaser-kicker">
-                {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+                {hasUnreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
                 <span>巩固短文</span>
               </span>
               <ChevronRight size={15} strokeWidth={1.7} className="mora-list-meta" />
             </div>
-            <div className="mora-teaser-title">{SAMPLE_CONSOLIDATION_ARTICLE.title}</div>
-            <p className="mora-teaser-excerpt">
-              Most lasting knowledge arrives like river silt: each quiet morning session leaves a
-              thin deposit that reshapes the valley over a winter.
-            </p>
-            <div className="mora-teaser-tags">
-              <span>deposit</span>
-              <span>ubiquitous</span>
-              <span>compose</span>
-              <span>subtle</span>
-            </div>
+            <div className="mora-teaser-title">{articleTitle}</div>
+            <p className="mora-teaser-excerpt">{articleExcerpt}</p>
+            {articleTagWords.length > 0 && (
+              <div className="mora-teaser-tags">
+                {articleTagWords.map((w) => (
+                  <span key={w}>{w}</span>
+                ))}
+              </div>
+            )}
           </button>
 
           {/* Row 3 Right: Recent Tricky Words Quick Glance */}
@@ -463,7 +527,12 @@ export function HomeView({ tier }: HomeViewProps) {
                   <button
                     type="button"
                     className="mora-icon-btn"
-                    onClick={() => speakWordSample(item.word, accentMode)}
+                    onClick={() =>
+                      speakWordSample(item.word, accentMode, {
+                        targetType: 'word',
+                        targetId: item.numericId,
+                      })
+                    }
                     title={`播放 ${item.word}`}
                     aria-label={`播放 ${item.word}`}
                   >

@@ -1,3 +1,4 @@
+import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MoraAudio } from '../../../modules/mora-native/src/index.ts';
@@ -7,6 +8,7 @@ import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
 
 export default function ContentScreen() {
   const theme = useMoraTheme();
+  const router = useRouter();
   const study = useMobileStudyStore();
   const [walkmanPlaying, setWalkmanPlaying] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -102,6 +104,22 @@ export default function ContentScreen() {
           </Text>
         </View>
       )}
+
+      <Pressable
+        onPress={() => router.push('/stats')}
+        style={[
+          styles.sectionCard,
+          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+        ]}
+      >
+        <Text style={[styles.sectionEyebrow, { color: theme.colors.textMuted }]}>学习统计</Text>
+        <Text style={[styles.articleTitle, { color: theme.colors.textPrimary }]}>
+          学习日历与未来 14 天负荷预测
+        </Text>
+        <Text style={[styles.toolSub, { color: theme.colors.textSecondary }]}>
+          查看近 12 周打卡记录与每日预计复习量
+        </Text>
+      </Pressable>
 
       <View
         style={[

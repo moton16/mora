@@ -1,6 +1,7 @@
 import {
   buildDailyReviewQueue,
   buildRevertedMap,
+  buildStudyCalendar,
   CARD_STATE,
   chooseLoadAwareFuzz,
   createLearnSession,
@@ -11,6 +12,7 @@ import {
   type DailyQueuePlan,
   type DbExecutor,
   DEFAULT_SCHEDULER_SETTINGS,
+  type DeviceId,
   generateUuidV7,
   HlcClock,
   type LearnChoiceOption,
@@ -20,6 +22,7 @@ import {
   makeBuiltinWordId,
   parseHlc,
   REVIEW_RATING,
+  type ReviewLogRecord,
   type ReviewRating,
   type ReviewSessionAction,
   type ReviewSessionState,
@@ -28,9 +31,12 @@ import {
   reduceReviewSession,
   SYNC_PROTOCOL_VERSION,
   type SyncEventEnvelope,
+  type SyncRunOutcome,
+  type SyncStatus,
   selectSpreadNewWords,
 } from '@mora/core';
 import { File, Paths } from 'expo-file-system';
+import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { type InstalledMpackInfo, MoraAudio } from '../../modules/mora-native/src/index.ts';
 import { playWordOrExampleAudio } from '../audio/audioResolver.ts';
@@ -40,19 +46,32 @@ import {
   STARTER_WORDS,
 } from '../data/starterWords.ts';
 import { ExpoDbExecutor } from '../db/expoDbExecutor.ts';
+import {
+  DEFAULT_MOBILE_WEBDAV_URL,
+  type MobileSyncConfig,
+  type MobileSyncMode,
+  MobileSyncService,
+  type MobileTestConnectionResult,
+} from '../sync/mobileSyncService.ts';
 
 export type MemoryPace = 'relaxed' | 'balanced' | 'solid';
 
-const MOBILE_DEVICE_ID = 'mob-a1b2c3d4' as const;
+const DEFAULT_MOBILE_DEVICE_ID = 'mob-a1b2c3d4' as const;
 const DAILY_REVIEW_CAP = 80;
 const DAILY_NEW_GOAL = 20;
 
-const clock = new HlcClock(MOBILE_DEVICE_ID);
+let clock = new HlcClock(DEFAULT_MOBILE_DEVICE_ID);
+let activeMobileSync: MobileSyncService | null = null;
+let appStateSub: { remove(): void } | null = null;
 
-function paceToDr(pace: MemoryPace): number {
+export function paceToDesiredRetention(pace: MemoryPace): number {
   if (pace === 'relaxed') return 0.85;
   if (pace === 'solid') return 0.9;
   return 0.87;
+}
+
+function paceToDr(pace: MemoryPace): number {
+  return paceToDesiredRetention(pace);
 }
 
 interface RawWordRow {
@@ -271,6 +290,7 @@ function buildFutureLoadMap(cards: readonly MoraFsrsCard[], nowMs: number): Map<
 
 interface MobileStudyState {
   initialized: boolean;
+  deviceId: DeviceId;
   wordsSource: 'starter' | 'words.db';
   wordsTotalInDb: number;
   installedPacks: InstalledMpackInfo[];
@@ -279,6 +299,7 @@ interface MobileStudyState {
 
   words: MobileWordCard[];
   cardsById: Record<string, MoraFsrsCard>;
+  reviewLogs: ReviewLogRecord[];
   events: SyncEventEnvelope[];
   hlcSeq: number;
   completedToday: number;
@@ -288,11 +309,16 @@ interface MobileStudyState {
   showSyllablesOnReveal: boolean;
   sessionSeed: number;
 
+  syncConfig: MobileSyncConfig;
+  syncStatus: SyncStatus | null;
+  syncBusy: boolean;
+
   learnSession: LearnSessionState;
   reviewSession: ReviewSessionState;
   toast: string | null;
 
   bootstrap: () => Promise<void>;
+  reloadFromUserDb: () => Promise<void>;
   setMemoryPace: (pace: MemoryPace) => void;
   toggleAccentMode: () => void;
   toggleSyllablesOnReveal: () => void;
@@ -303,6 +329,20 @@ interface MobileStudyState {
   dispatchReview: (action: ReviewSessionAction) => Promise<void>;
   speakWord: (word: MobileWordCard, accent?: 'us' | 'uk') => Promise<void>;
   speakExample: (word: MobileWordCard, example?: MobileWordExample) => Promise<void>;
+  saveSyncConfig: (input: {
+    enabled: boolean;
+    baseUrl: string;
+    username: string;
+    syncMode: MobileSyncMode;
+    password?: string;
+  }) => Promise<void>;
+  clearSyncPassword: () => Promise<void>;
+  testSyncConnection: (input: {
+    baseUrl: string;
+    username: string;
+    passwordOverride?: string;
+  }) => Promise<MobileTestConnectionResult>;
+  runSyncNow: (direction?: 'both' | 'pull' | 'push') => Promise<SyncRunOutcome | null>;
   clearToast: () => void;
 }
 
@@ -332,6 +372,7 @@ const initialCards = seedStarterCards(initialNow);
 
 export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
   initialized: false,
+  deviceId: DEFAULT_MOBILE_DEVICE_ID,
   wordsSource: 'starter',
   wordsTotalInDb: STARTER_WORDS.length,
   installedPacks: [],
@@ -340,6 +381,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
 
   words: [...STARTER_WORDS],
   cardsById: initialCards,
+  reviewLogs: [],
   events: [],
   hlcSeq: 0,
   completedToday: 0,
@@ -348,6 +390,16 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
   accentMode: 'us',
   showSyllablesOnReveal: true,
   sessionSeed: 1,
+
+  syncConfig: {
+    enabled: false,
+    baseUrl: DEFAULT_MOBILE_WEBDAV_URL,
+    username: '',
+    syncMode: 'auto',
+    hasStoredPassword: false,
+  },
+  syncStatus: null,
+  syncBusy: false,
 
   learnSession: buildLearnSessionForWords(STARTER_WORDS, {}, 1),
   reviewSession: createReviewSession(
@@ -365,16 +417,60 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     let wordsSource: 'starter' | 'words.db' = 'starter';
     let wordsTotalInDb = STARTER_WORDS.length;
     let cardsById: Record<string, MoraFsrsCard> = seedStarterCards(nowMs);
+    let reviewLogs: ReviewLogRecord[] = [];
+    let completedToday = 0;
+    let deviceId: DeviceId = DEFAULT_MOBILE_DEVICE_ID;
     let hlcSeq = 0;
 
     try {
       userDb = await ExpoDbExecutor.open('user.db', 'user');
+
+      // Load or persist stable mobile device_id
+      const savedDev = await userDb.queryOne<{ value_json: string }>(
+        `SELECT value_json FROM user_settings WHERE key = 'mobile_device_id' AND deleted_at IS NULL;`,
+      );
+      if (savedDev?.value_json) {
+        try {
+          const parsed = JSON.parse(savedDev.value_json);
+          if (typeof parsed === 'string' && parsed.length >= 6) deviceId = parsed;
+        } catch {
+          // keep default
+        }
+      } else {
+        const rand = Math.floor(Math.random() * 0xffffffff)
+          .toString(16)
+          .padStart(8, '0');
+        deviceId = `mob-${rand}`;
+        await userDb
+          .execute(
+            `INSERT OR REPLACE INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
+             VALUES ('mobile_device_id', ?, '', ?, NULL);`,
+            [JSON.stringify(deviceId), nowMs],
+          )
+          .catch(() => undefined);
+      }
+
       const existingCards = await userDb.query<MoraFsrsCard>('SELECT * FROM fsrs_cards;');
-      const seqRow = await userDb.queryOne<{ max_seq: number | null }>(
-        'SELECT MAX(seq) AS max_seq FROM sync_events WHERE device_id = ?;',
-        [MOBILE_DEVICE_ID],
+      const seqRow = await userDb.queryOne<{ max_seq: number | null; max_hlc: string | null }>(
+        'SELECT MAX(seq) AS max_seq, MAX(hlc) AS max_hlc FROM sync_events WHERE device_id = ?;',
+        [deviceId],
+      );
+      const globalHlc = await userDb.queryOne<{ max_hlc: string | null }>(
+        'SELECT MAX(hlc) AS max_hlc FROM sync_events;',
       );
       hlcSeq = Number(seqRow?.max_seq ?? 0);
+      const seedHlc =
+        globalHlc?.max_hlc && (!seqRow?.max_hlc || globalHlc.max_hlc > seqRow.max_hlc)
+          ? globalHlc.max_hlc
+          : (seqRow?.max_hlc ?? null);
+      clock = new HlcClock(deviceId, seedHlc);
+
+      const cutoffMs = nowMs - 150 * DAY_MS;
+      reviewLogs = await userDb.query<ReviewLogRecord>(
+        'SELECT reviewed_at, mode, rating FROM review_logs WHERE reviewed_at >= ? ORDER BY reviewed_at ASC;',
+        [cutoffMs],
+      );
+      completedToday = buildStudyCalendar(reviewLogs, { nowMs, weeks: 12 }).todayCompleted;
 
       if (existingCards.length > 0) {
         cardsById = {};
@@ -404,6 +500,30 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       wordsDb = null;
     }
 
+    let syncConfig = get().syncConfig;
+    let syncStatus: SyncStatus | null = null;
+    if (userDb) {
+      activeMobileSync?.dispose();
+      activeMobileSync = new MobileSyncService({
+        userDb,
+        deviceId,
+        onRemoteDataPulled: async () => {
+          await get().reloadFromUserDb();
+        },
+      });
+      syncConfig = await activeMobileSync.loadConfig();
+      syncStatus = await activeMobileSync.getStatus();
+
+      appStateSub?.remove();
+      appStateSub = AppState.addEventListener('change', (state) => {
+        activeMobileSync?.handleAppStateChange(state);
+      });
+      // Kick off a cooldown-protected foreground pull shortly after launch
+      setTimeout(() => {
+        activeMobileSync?.handleAppStateChange('active');
+      }, 2500);
+    }
+
     const installedPacks = await MoraAudio.listInstalledPacks().catch(() => []);
     const learnSession = buildLearnSessionForWords(words, cardsById, 2);
     const engine = createMoraFsrs6Engine({ desiredRetention: paceToDr(get().memoryPace) });
@@ -416,6 +536,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
 
     set({
       initialized: true,
+      deviceId,
       wordsSource,
       wordsTotalInDb,
       installedPacks,
@@ -423,12 +544,41 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       wordsDb,
       words,
       cardsById,
+      reviewLogs,
+      completedToday,
       hlcSeq,
+      syncConfig,
+      syncStatus,
       learnSession,
       reviewSession: createReviewSession(
         reviewIds.length > 0 ? reviewIds : words.slice(0, 10).map((w) => w.id),
         { requeueAgainInSession: true, requeueOffset: 2, nowMs },
       ),
+    });
+  },
+
+  reloadFromUserDb: async () => {
+    const s = get();
+    if (!s.userDb) return;
+    const nowMs = Date.now();
+    const existingCards = await s.userDb.query<MoraFsrsCard>('SELECT * FROM fsrs_cards;');
+    const cardsById: Record<string, MoraFsrsCard> = {};
+    for (const c of existingCards) cardsById[c.word_id] = c;
+
+    const cutoffMs = nowMs - 150 * DAY_MS;
+    const reviewLogs = await s.userDb.query<ReviewLogRecord>(
+      'SELECT reviewed_at, mode, rating FROM review_logs WHERE reviewed_at >= ? ORDER BY reviewed_at ASC;',
+      [cutoffMs],
+    );
+    const completedToday = buildStudyCalendar(reviewLogs, { nowMs, weeks: 12 }).todayCompleted;
+    const syncStatus = activeMobileSync ? await activeMobileSync.getStatus() : s.syncStatus;
+
+    set({
+      cardsById: existingCards.length > 0 ? cardsById : s.cardsById,
+      reviewLogs,
+      completedToday,
+      syncStatus,
+      toast: '已同步最新学习记录',
     });
   },
 
@@ -470,9 +620,11 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     const nowMs = Date.now();
     const { state: nextSession, effects } = reduceLearnSession(s.learnSession, action);
     let cardsById = s.cardsById;
+    let reviewLogs = s.reviewLogs;
     let events = s.events;
     let hlcSeq = s.hlcSeq;
     let completedToday = s.completedToday;
+    let wroteDb = false;
     let toast: string | null = action.type === 'OOPS_FORGOT' ? '已记为未掌握，稍后重练' : null;
     const engine = createMoraFsrs6Engine({ desiredRetention: paceToDr(s.memoryPace) });
 
@@ -491,7 +643,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         const env: SyncEventEnvelope = {
           v: SYNC_PROTOCOL_VERSION,
           event_id: generateUuidV7(nowMs),
-          device_id: MOBILE_DEVICE_ID,
+          device_id: s.deviceId,
           seq: hlcSeq,
           type: 'review.logged',
           entity_type: 'card',
@@ -511,6 +663,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           anchorCard: base,
         });
         cardsById = { ...cardsById, [eff.wordId]: reduced };
+        reviewLogs = [...reviewLogs, { reviewed_at: nowMs, mode: 'learn', rating: eff.rating }];
         completedToday += 1;
         const label = s.words.find((w) => w.id === eff.wordId)?.word ?? eff.wordId;
         toast = `已学会「${label}」`;
@@ -520,6 +673,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           mode: 'learn',
           fuzzOffsetDays: fuzz.fuzzOffsetDays,
         });
+        wroteDb = true;
       } else if (eff.type === 'card_mastered' || eff.type === 'card_unmastered') {
         const base = cardsById[eff.wordId] ?? createNewFsrsCard(eff.wordId);
         hlcSeq += 1;
@@ -527,7 +681,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         const env: SyncEventEnvelope = {
           v: SYNC_PROTOCOL_VERSION,
           event_id: generateUuidV7(nowMs),
-          device_id: MOBILE_DEVICE_ID,
+          device_id: s.deviceId,
           seq: hlcSeq,
           type: eff.type === 'card_mastered' ? 'card.mastered' : 'card.unmastered',
           entity_type: 'card',
@@ -544,10 +698,22 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         cardsById = { ...cardsById, [eff.wordId]: reduced };
         toast = eff.type === 'card_mastered' ? '已标为熟词' : '已撤销标熟';
         await persistCardAndEvent(s.userDb, reduced, env);
+        wroteDb = true;
       }
     }
 
-    set({ learnSession: nextSession, cardsById, events, hlcSeq, completedToday, toast });
+    set({
+      learnSession: nextSession,
+      cardsById,
+      reviewLogs,
+      events,
+      hlcSeq,
+      completedToday,
+      toast,
+    });
+    if (wroteDb) {
+      void activeMobileSync?.notifyLocalWrite();
+    }
   },
 
   dispatchReview: async (action) => {
@@ -555,9 +721,11 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     const nowMs = Date.now();
     const { state: nextSession, effects } = reduceReviewSession(s.reviewSession, action);
     let cardsById = s.cardsById;
+    let reviewLogs = s.reviewLogs;
     let events = s.events;
     let hlcSeq = s.hlcSeq;
     let completedToday = s.completedToday;
+    let wroteDb = false;
     let toast: string | null =
       action.type === 'OOPS_FORGOT' ? '已改为「忘记了」，稍后再次复习' : null;
     const engine = createMoraFsrs6Engine({ desiredRetention: paceToDr(s.memoryPace) });
@@ -579,7 +747,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         const env: SyncEventEnvelope = {
           v: SYNC_PROTOCOL_VERSION,
           event_id: generateUuidV7(nowMs),
-          device_id: MOBILE_DEVICE_ID,
+          device_id: s.deviceId,
           seq: hlcSeq,
           type: 'review.logged',
           entity_type: 'card',
@@ -600,6 +768,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           anchorCard: base,
         });
         cardsById = { ...cardsById, [eff.wordId]: reduced };
+        reviewLogs = [...reviewLogs, { reviewed_at: nowMs, mode: 'review', rating: eff.rating }];
         completedToday += 1;
         await persistCardAndEvent(s.userDb, reduced, env, {
           rating: eff.rating,
@@ -608,6 +777,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           elapsedMs: eff.elapsedMs,
           fuzzOffsetDays: fuzz.fuzzOffsetDays,
         });
+        wroteDb = true;
       } else if (eff.type === 'card_mastered') {
         const base = cardsById[eff.wordId] ?? createNewFsrsCard(eff.wordId);
         hlcSeq += 1;
@@ -615,7 +785,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         const env: SyncEventEnvelope = {
           v: SYNC_PROTOCOL_VERSION,
           event_id: generateUuidV7(nowMs),
-          device_id: MOBILE_DEVICE_ID,
+          device_id: s.deviceId,
           seq: hlcSeq,
           type: 'card.mastered',
           entity_type: 'card',
@@ -632,10 +802,22 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
         cardsById = { ...cardsById, [eff.wordId]: reduced };
         toast = '已标为熟词';
         await persistCardAndEvent(s.userDb, reduced, env);
+        wroteDb = true;
       }
     }
 
-    set({ reviewSession: nextSession, cardsById, events, hlcSeq, completedToday, toast });
+    set({
+      reviewSession: nextSession,
+      cardsById,
+      reviewLogs,
+      events,
+      hlcSeq,
+      completedToday,
+      toast,
+    });
+    if (wroteDb) {
+      void activeMobileSync?.notifyLocalWrite();
+    }
   },
 
   speakWord: async (word, accent) => {
@@ -659,6 +841,59 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       targetType: 'example',
       targetId: targetEx.id ?? undefined,
     });
+  },
+
+  saveSyncConfig: async (input) => {
+    if (!activeMobileSync) {
+      set((s) => ({
+        syncConfig: {
+          ...s.syncConfig,
+          enabled: input.enabled,
+          baseUrl: input.baseUrl.trim() || DEFAULT_MOBILE_WEBDAV_URL,
+          username: input.username.trim(),
+          syncMode: input.syncMode,
+          hasStoredPassword: s.syncConfig.hasStoredPassword || Boolean(input.password?.trim()),
+        },
+        toast: '同步配置已保存',
+      }));
+      return;
+    }
+    const updated = await activeMobileSync.saveConfig(input);
+    const syncStatus = await activeMobileSync.getStatus();
+    set({ syncConfig: updated, syncStatus, toast: '同步配置已加密保存' });
+  },
+
+  clearSyncPassword: async () => {
+    if (!activeMobileSync) return;
+    const updated = await activeMobileSync.clearStoredPassword();
+    const syncStatus = await activeMobileSync.getStatus();
+    set({ syncConfig: updated, syncStatus, toast: '已移除本地保存的密码' });
+  },
+
+  testSyncConnection: async (input) => {
+    if (!activeMobileSync) {
+      return { ok: false, message: '本地数据库初始化完成后即可测试连接' };
+    }
+    return activeMobileSync.testConnection(input);
+  },
+
+  runSyncNow: async (direction = 'both') => {
+    if (!activeMobileSync) return null;
+    set({ syncBusy: true });
+    try {
+      const outcome = await activeMobileSync.syncNow(direction, true);
+      set({
+        syncStatus: outcome.status,
+        toast: outcome.ok
+          ? outcome.deferred
+            ? '当前已暂停自动同步，稍后再试'
+            : `同步完成：拉取 ${outcome.pulled_events} 条，上传 ${outcome.pushed_events} 条`
+          : '同步未完成，请检查网络或密码',
+      });
+      return outcome;
+    } finally {
+      set({ syncBusy: false });
+    }
   },
 
   clearToast: () => set({ toast: null }),
