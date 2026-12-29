@@ -30,6 +30,7 @@ import {
 } from '../data/sampleWords.ts';
 import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
+import { playDesktopUiSound } from '../platform/uiFeedback.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 function formatShortTimestamp(ms: number): string {
@@ -43,6 +44,7 @@ export function ContentInboxView() {
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const markArticleReadUi = useMoraUiStore((s) => s.markArticleRead);
   const setRoute = useMoraUiStore((s) => s.setRoute);
+  const soundEffectsEnabled = useMoraUiStore((s) => s.soundEffectsEnabled);
 
   const study = useMoraStudyStore();
 
@@ -264,12 +266,13 @@ export function ContentInboxView() {
                 type="button"
                 className={`mora-quiz-option ${stateClass}`}
                 disabled={isAnswered}
-                onClick={() =>
+                onClick={() => {
+                  playDesktopUiSound(isCorrectOpt ? 'correct' : 'wrong', soundEffectsEnabled);
                   setQuizAnswers((prev) => ({
                     ...prev,
                     [answerKey]: opt.index,
-                  }))
-                }
+                  }));
+                }}
               >
                 <span className="mora-quiz-label">{opt.label}</span>
                 <span>{renderInline(opt.segments, false)}</span>
@@ -277,8 +280,18 @@ export function ContentInboxView() {
             );
           })}
         </div>
-        {isAnswered && item.explanationSegments.length > 0 && (
-          <p className="mora-quiz-explain">{renderInline(item.explanationSegments, true)}</p>
+        {isAnswered && (
+          <p className="mora-quiz-explain mora-reveal-enter">
+            <span
+              className={`mora-feedback-tag ${picked === item.answerIndex ? 'is-good' : 'is-again'}`}
+              style={{ marginRight: 8 }}
+            >
+              {picked === item.answerIndex
+                ? '回答正确'
+                : `正确答案：${item.options[item.answerIndex]?.label ?? 'A'}`}
+            </span>
+            {item.explanationSegments.length > 0 && renderInline(item.explanationSegments, true)}
+          </p>
         )}
       </div>
     );

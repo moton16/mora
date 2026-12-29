@@ -5,12 +5,16 @@ import {
   reduceDictationSession,
 } from '@mora/core/machine';
 import { useRouter } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { Easing, FadeInUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { DictationCanvasSlot } from '../../modules/mora-native/src/index.ts';
+import { MoraPressable } from '../components/MoraPressable.tsx';
 import type { MobileWordCard } from '../data/starterWords.ts';
+import { makeSoftTint, triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
+import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
 
@@ -42,9 +46,11 @@ function pickDictationWords(
  */
 export default function DictationScreen() {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
+  const completeChimeRef = useRef(false);
 
   const [batchIndex, setBatchIndex] = useState(0);
   const [clearCounter, setClearCounter] = useState(0);
@@ -88,6 +94,19 @@ export default function DictationScreen() {
     }
   }, [session.phase, currentWord, study.speakWord]);
 
+  useEffect(() => {
+    if (session.phase === 'completed' && !completeChimeRef.current) {
+      completeChimeRef.current = true;
+      triggerMobileFeedback('complete');
+    } else if (session.phase !== 'completed') {
+      completeChimeRef.current = false;
+    }
+  }, [session.phase]);
+
+  useEffect(() => {
+    return () => study.stopSpeech();
+  }, [study.stopSpeech]);
+
   const dispatch = (action: Parameters<typeof reduceDictationSession>[1]) => {
     const res = reduceDictationSession(session, action);
     setSession(res.state);
@@ -107,14 +126,24 @@ export default function DictationScreen() {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
         <View style={styles.topBar}>
-          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => router.back()}
+            style={styles.topBtn}
+          >
             <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
-          </Pressable>
+          </MoraPressable>
           <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>听写完成</Text>
           <View style={styles.topSpacer} />
         </View>
 
-        <View style={styles.summaryCenter}>
+        <Animated.View
+          entering={
+            motion.reduced ? undefined : FadeInUp.duration(220).easing(Easing.out(Easing.cubic))
+          }
+          style={styles.summaryCenter}
+        >
           <Text style={[styles.summaryHeadline, { color: theme.colors.textPrimary }]}>
             本组核查完成
           </Text>
@@ -147,10 +176,11 @@ export default function DictationScreen() {
               ? `已将 ${summary.wrongCount} 个待加强词加入近期优先复习`
               : '这组词拼写都很扎实'}
           </Text>
-        </View>
+        </Animated.View>
 
         <View style={styles.bottomBar}>
-          <Pressable
+          <MoraPressable
+            feedback="tap"
             onPress={() => router.back()}
             style={[
               styles.bottomBtn,
@@ -161,8 +191,9 @@ export default function DictationScreen() {
               返回内容
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
-          </Pressable>
-          <Pressable
+          </MoraPressable>
+          <MoraPressable
+            feedback="select"
             onPress={() => setBatchIndex((n) => n + 1)}
             style={[
               styles.bottomBtn,
@@ -173,7 +204,7 @@ export default function DictationScreen() {
               再听一组
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-          </Pressable>
+          </MoraPressable>
         </View>
       </SafeAreaView>
     );
@@ -183,9 +214,17 @@ export default function DictationScreen() {
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
       <View style={styles.topBar}>
         <View style={styles.topGroup}>
-          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => {
+              study.stopSpeech();
+              router.back();
+            }}
+            style={styles.topBtn}
+          >
             <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
-          </Pressable>
+          </MoraPressable>
           <Text style={[styles.progressText, { color: theme.colors.textMuted }]}>
             {isChecking
               ? `对照核查 · ${session.items.length} 词`
@@ -194,20 +233,32 @@ export default function DictationScreen() {
         </View>
 
         <View style={styles.topGroup}>
-          <Pressable onPress={study.toggleAccentMode} style={styles.topBtn}>
+          <MoraPressable
+            feedback="toggle"
+            noRipple
+            onPress={study.toggleAccentMode}
+            style={styles.topBtn}
+          >
             <Text style={[styles.topBtnText, { color: theme.colors.accentPrimary }]}>
               {study.accentMode === 'us' ? '美音' : '英音'}
             </Text>
-          </Pressable>
+          </MoraPressable>
           {!isChecking && (
-            <Pressable onPress={() => setAllowFingerDraw((v) => !v)} style={styles.topBtn}>
+            <MoraPressable
+              feedback="toggle"
+              noRipple
+              onPress={() => setAllowFingerDraw((v) => !v)}
+              style={styles.topBtn}
+            >
               <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>
                 {allowFingerDraw ? '笔/指书写' : '仅手写笔'}
               </Text>
-            </Pressable>
+            </MoraPressable>
           )}
           {!isChecking && (
-            <Pressable
+            <MoraPressable
+              feedback="tap"
+              noRipple
               onPress={() => {
                 setClearCounter((n) => n + 1);
                 setStrokeCount(0);
@@ -215,7 +266,7 @@ export default function DictationScreen() {
               style={styles.topBtn}
             >
               <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>清空</Text>
-            </Pressable>
+            </MoraPressable>
           )}
         </View>
       </View>
@@ -229,7 +280,8 @@ export default function DictationScreen() {
           ]}
         >
           <View style={styles.compactControlTop}>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={speakCurrentWord}
               style={[
                 styles.speakPill,
@@ -239,16 +291,18 @@ export default function DictationScreen() {
               <Text style={[styles.speakPillText, { color: theme.colors.accentPrimary }]}>
                 第 {session.currentIndex + 1} 词 · 重播发音
               </Text>
-            </Pressable>
+            </MoraPressable>
 
-            <Pressable
+            <MoraPressable
+              feedback="soft"
+              noRipple
               onPress={() => dispatch({ type: 'TOGGLE_MEANING_HINT' })}
               style={styles.hintToggleBtn}
             >
               <Text style={[styles.hintToggleText, { color: theme.colors.textSecondary }]}>
                 {session.showMeaningHint ? '隐藏释义' : '提示释义'}
               </Text>
-            </Pressable>
+            </MoraPressable>
           </View>
 
           {session.showMeaningHint && (
@@ -261,7 +315,8 @@ export default function DictationScreen() {
           )}
 
           <View style={styles.compactNavRow}>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               disabled={session.currentIndex === 0}
               onPress={() => dispatch({ type: 'PREV_WORD' })}
               style={[
@@ -274,10 +329,11 @@ export default function DictationScreen() {
               ]}
             >
               <Text style={[styles.stepBtnText, { color: theme.colors.textPrimary }]}>上一词</Text>
-            </Pressable>
+            </MoraPressable>
 
             {session.currentIndex < session.items.length - 1 ? (
-              <Pressable
+              <MoraPressable
+                feedback="tap"
                 onPress={() => dispatch({ type: 'NEXT_WORD' })}
                 style={[
                   styles.stepBtn,
@@ -290,9 +346,10 @@ export default function DictationScreen() {
                 <Text style={[styles.stepBtnText, { color: theme.colors.accentPrimary }]}>
                   下一词
                 </Text>
-              </Pressable>
+              </MoraPressable>
             ) : (
-              <Pressable
+              <MoraPressable
+                feedback="select"
                 onPress={() => dispatch({ type: 'ENTER_CHECK' })}
                 style={[
                   styles.stepBtn,
@@ -305,7 +362,7 @@ export default function DictationScreen() {
                 <Text style={[styles.stepBtnText, { color: theme.colors.statusGood }]}>
                   对照核查
                 </Text>
-              </Pressable>
+              </MoraPressable>
             )}
           </View>
         </View>
@@ -404,7 +461,8 @@ export default function DictationScreen() {
                     #{session.currentIndex + 1}
                   </Text>
 
-                  <Pressable
+                  <MoraPressable
+                    feedback="tap"
                     onPress={speakCurrentWord}
                     style={[
                       styles.sidePrimaryAction,
@@ -417,9 +475,10 @@ export default function DictationScreen() {
                     <Text style={[styles.sideActionText, { color: theme.colors.accentPrimary }]}>
                       重播当前单词
                     </Text>
-                  </Pressable>
+                  </MoraPressable>
 
-                  <Pressable
+                  <MoraPressable
+                    feedback="soft"
                     onPress={() => dispatch({ type: 'TOGGLE_MEANING_HINT' })}
                     style={[
                       styles.sideSecondaryAction,
@@ -432,7 +491,7 @@ export default function DictationScreen() {
                     <Text style={[styles.sideSubActionText, { color: theme.colors.textSecondary }]}>
                       {session.showMeaningHint ? '隐藏中文释义' : '提示中文释义'}
                     </Text>
-                  </Pressable>
+                  </MoraPressable>
 
                   {session.showMeaningHint && (
                     <View
@@ -460,8 +519,10 @@ export default function DictationScreen() {
                     {session.items.map((item, idx) => {
                       const active = idx === session.currentIndex;
                       return (
-                        <Pressable
+                        <MoraPressable
                           key={item.wordId}
+                          feedback="tap"
+                          scaleTo={0.94}
                           onPress={() => dispatch({ type: 'JUMP_WORD', index: idx })}
                           style={[
                             styles.wordDotChip,
@@ -484,7 +545,7 @@ export default function DictationScreen() {
                           >
                             {item.lineNumber}
                           </Text>
-                        </Pressable>
+                        </MoraPressable>
                       );
                     })}
                   </View>
@@ -492,7 +553,8 @@ export default function DictationScreen() {
 
                 <View style={styles.writingSideFoot}>
                   <View style={styles.compactNavRow}>
-                    <Pressable
+                    <MoraPressable
+                      feedback="tap"
                       disabled={session.currentIndex === 0}
                       onPress={() => dispatch({ type: 'PREV_WORD' })}
                       style={[
@@ -507,8 +569,9 @@ export default function DictationScreen() {
                       <Text style={[styles.stepBtnText, { color: theme.colors.textPrimary }]}>
                         上一词
                       </Text>
-                    </Pressable>
-                    <Pressable
+                    </MoraPressable>
+                    <MoraPressable
+                      feedback="tap"
                       disabled={session.currentIndex === session.items.length - 1}
                       onPress={() => dispatch({ type: 'NEXT_WORD' })}
                       style={[
@@ -523,10 +586,11 @@ export default function DictationScreen() {
                       <Text style={[styles.stepBtnText, { color: theme.colors.accentPrimary }]}>
                         下一词
                       </Text>
-                    </Pressable>
+                    </MoraPressable>
                   </View>
 
-                  <Pressable
+                  <MoraPressable
+                    feedback="select"
                     onPress={() => dispatch({ type: 'ENTER_CHECK' })}
                     style={[
                       styles.enterCheckBtn,
@@ -542,7 +606,7 @@ export default function DictationScreen() {
                     <View
                       style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]}
                     />
-                  </Pressable>
+                  </MoraPressable>
                 </View>
               </View>
             ) : (
@@ -567,7 +631,10 @@ export default function DictationScreen() {
                         key={item.wordId}
                         style={[styles.checkRow, { borderBottomColor: theme.colors.borderSubtle }]}
                       >
-                        <Pressable
+                        <MoraPressable
+                          feedback="tap"
+                          noRipple
+                          scaleTo={0.985}
                           onPress={() => void study.speakWord(w)}
                           style={styles.checkWordBlock}
                         >
@@ -587,10 +654,12 @@ export default function DictationScreen() {
                           >
                             {w.defs[0]?.zh ?? ''}
                           </Text>
-                        </Pressable>
+                        </MoraPressable>
 
                         <View style={styles.markBtnPair}>
-                          <Pressable
+                          <MoraPressable
+                            feedback="correct"
+                            scaleTo={0.94}
                             onPress={() =>
                               dispatch({
                                 type: 'MARK_RESULT',
@@ -602,7 +671,11 @@ export default function DictationScreen() {
                               styles.markBtn,
                               {
                                 backgroundColor: isRight
-                                  ? theme.colors.bgCardElevated
+                                  ? makeSoftTint(
+                                      theme.colors.statusGood,
+                                      motion.isDarkSurface,
+                                      0.04,
+                                    )
                                   : theme.colors.bgCanvas,
                                 borderRadius: theme.radius.button,
                               },
@@ -629,9 +702,11 @@ export default function DictationScreen() {
                                 },
                               ]}
                             />
-                          </Pressable>
+                          </MoraPressable>
 
-                          <Pressable
+                          <MoraPressable
+                            feedback="wrong"
+                            scaleTo={0.94}
                             onPress={() =>
                               dispatch({
                                 type: 'MARK_RESULT',
@@ -643,7 +718,11 @@ export default function DictationScreen() {
                               styles.markBtn,
                               {
                                 backgroundColor: isWrong
-                                  ? theme.colors.bgCardElevated
+                                  ? makeSoftTint(
+                                      theme.colors.statusAgain,
+                                      motion.isDarkSurface,
+                                      0.04,
+                                    )
                                   : theme.colors.bgCanvas,
                                 borderRadius: theme.radius.button,
                               },
@@ -672,7 +751,7 @@ export default function DictationScreen() {
                                 },
                               ]}
                             />
-                          </Pressable>
+                          </MoraPressable>
                         </View>
                       </View>
                     );
@@ -687,7 +766,8 @@ export default function DictationScreen() {
       {/* Bottom Action Bar */}
       <View style={styles.bottomBar}>
         {!isChecking ? (
-          <Pressable
+          <MoraPressable
+            feedback="select"
             onPress={() => dispatch({ type: 'ENTER_CHECK' })}
             style={[
               styles.bottomBtn,
@@ -698,10 +778,11 @@ export default function DictationScreen() {
               进入对照核查
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.accentPrimary }]} />
-          </Pressable>
+          </MoraPressable>
         ) : (
           <>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={() => dispatch({ type: 'BACK_TO_WRITE' })}
               style={[
                 styles.bottomBtn,
@@ -712,8 +793,9 @@ export default function DictationScreen() {
                 返回继续写
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback="select"
               onPress={() => dispatch({ type: 'FINISH', nowMs: Date.now() })}
               style={[
                 styles.bottomBtn,
@@ -724,7 +806,7 @@ export default function DictationScreen() {
                 完成核查
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </Pressable>
+            </MoraPressable>
           </>
         )}
       </View>

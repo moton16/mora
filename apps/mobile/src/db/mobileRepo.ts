@@ -505,11 +505,88 @@ export async function hydrateMobileBuiltinWords(
   return result;
 }
 
+export interface MobileWordbookOption {
+  id: string;
+  name: string;
+  learned: number;
+  total: number;
+}
+
+export async function loadMobileWordbooks(
+  wordsDb: DbExecutor | null,
+  userDb: DbExecutor | null,
+  cardsById: Record<string, MoraFsrsCard>,
+): Promise<MobileWordbookOption[]> {
+  const learnedSet = new Set<string>();
+  for (const c of Object.values(cardsById)) {
+    if (c.state !== 0 || c.reps > 0 || c.is_mastered === 1) {
+      learnedSet.add(c.word_id);
+    }
+  }
+
+  const books: MobileWordbookOption[] = [];
+
+  if (wordsDb) {
+    const builtinBooks = await wordsDb.query<{
+      id: string;
+      name: string;
+      total_count: number;
+    }>('SELECT id, name, total_count FROM wordbooks ORDER BY total_count DESC;');
+
+    for (const b of builtinBooks) {
+      let learned = 0;
+      if (learnedSet.size > 0) {
+        const items = await wordsDb.query<{ word_id: number }>(
+          'SELECT word_id FROM wordbook_items WHERE book_id = ?;',
+          [b.id],
+        );
+        for (const item of items) {
+          if (learnedSet.has(makeBuiltinWordId(item.word_id))) learned += 1;
+        }
+      }
+      books.push({
+        id: b.id,
+        name: b.name,
+        learned,
+        total: b.total_count,
+      });
+    }
+  }
+
+  if (userDb) {
+    const userBooks = await userDb.query<{ id: string; name: string; total: number }>(
+      `SELECT w.id, w.name, COUNT(wi.word_id) AS total
+       FROM wordbooks w
+       LEFT JOIN wordbook_items wi ON wi.book_id = w.id AND wi.deleted_at IS NULL
+       WHERE w.deleted_at IS NULL
+       GROUP BY w.id, w.name
+       ORDER BY w.updated_at DESC;`,
+    );
+    for (const ub of userBooks) {
+      if (books.some((b) => b.id === ub.id)) continue;
+      const itemRows = await userDb.query<{ word_id: string }>(
+        'SELECT word_id FROM wordbook_items WHERE book_id = ? AND deleted_at IS NULL;',
+        [ub.id],
+      );
+      const learned = itemRows.filter((i) => learnedSet.has(i.word_id)).length;
+      books.push({
+        id: ub.id,
+        name: ub.name,
+        learned,
+        total: Number(ub.total ?? itemRows.length),
+      });
+    }
+  }
+
+  return books;
+}
+
 export async function loadInitialMobileWords(
   wordsDb: DbExecutor,
   userDb: DbExecutor | null,
   cardsById: Record<string, MoraFsrsCard>,
   limit = 60,
+  bookId = 'kaoyan-cet6',
 ): Promise<MobileWordCard[]> {
   const wantedIds: number[] = [];
   const activeCards = Object.values(cardsById)
@@ -520,15 +597,45 @@ export async function loadInitialMobileWords(
     if (n !== null && !wantedIds.includes(n)) wantedIds.push(n);
   }
 
-  const rows = await wordsDb.query<{ id: number }>(
-    `SELECT id FROM words
-     ORDER BY CASE WHEN frq_rank > 0 THEN frq_rank ELSE 999999 END ASC, id ASC
-     LIMIT ?;`,
-    [limit],
+  const isBuiltinBook = await wordsDb.queryOne<{ id: string }>(
+    'SELECT id FROM wordbooks WHERE id = ?;',
+    [bookId],
   );
-  for (const r of rows) {
-    if (!wantedIds.includes(r.id)) wantedIds.push(r.id);
+  if (isBuiltinBook) {
+    const bookRows = await wordsDb.query<{ word_id: number }>(
+      `SELECT wi.word_id FROM wordbook_items wi
+       INNER JOIN words w ON w.id = wi.word_id
+       WHERE wi.book_id = ?
+       ORDER BY wi.ord ASC, CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END ASC
+       LIMIT ?;`,
+      [bookId, limit],
+    );
+    for (const r of bookRows) {
+      if (!wantedIds.includes(r.word_id)) wantedIds.push(r.word_id);
+    }
+  } else if (userDb) {
+    const userBookItems = await userDb.query<{ word_id: string }>(
+      'SELECT word_id FROM wordbook_items WHERE book_id = ? AND deleted_at IS NULL ORDER BY ord ASC LIMIT ?;',
+      [bookId, limit],
+    );
+    for (const r of userBookItems) {
+      const n = parseBuiltinWordId(r.word_id);
+      if (n !== null && !wantedIds.includes(n)) wantedIds.push(n);
+    }
   }
+
+  if (wantedIds.length === 0) {
+    const rows = await wordsDb.query<{ id: number }>(
+      `SELECT id FROM words
+       ORDER BY CASE WHEN frq_rank > 0 THEN frq_rank ELSE 999999 END ASC, id ASC
+       LIMIT ?;`,
+      [limit],
+    );
+    for (const r of rows) {
+      if (!wantedIds.includes(r.id)) wantedIds.push(r.id);
+    }
+  }
+
   return hydrateMobileBuiltinWords(wordsDb, userDb, wantedIds.slice(0, limit + 30), cardsById);
 }
 

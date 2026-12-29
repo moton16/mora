@@ -1,12 +1,28 @@
 import { REVIEW_RATING } from '@mora/core/fsrs';
 import { getCurrentReviewEntry, isReviewSpoilerAllowed } from '@mora/core/machine';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  LinearTransition,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FloatingScratchpadOverlay } from '../components/FloatingScratchpadOverlay.tsx';
 import { type MobileAuxTabId, MobileWordAuxCard } from '../components/MobileWordAuxCard.tsx';
+import {
+  MoraOutcomeBadge,
+  MoraSpeakPulse,
+  MoraToast,
+  type OutcomeTone,
+} from '../components/MoraMotionParts.tsx';
+import { MoraPressable } from '../components/MoraPressable.tsx';
+import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
+import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { selectLiveMemoryStats, useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
 
@@ -16,20 +32,39 @@ import { useMoraTheme } from '../theme/ThemeProvider.tsx';
  * - Example hint automatically downgrades Good -> Hard in `@mora/core/machine`
  * - Equal-width, equal-weight 3-button rating bar (18x3 accent dash only, no solid green CTA)
  * - Delayed commit with symmetric `下一词 | 记错了` regret channel
- * - Floating overlay right scratchpad drawer (`collapsable={false}`)
+ * - Differentiated tactile/audio feedback + post-reveal rating pill so choices feel unmistakable
  */
 export default function ReviewScreen() {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
   const [scratchOpen, setScratchOpen] = useState(false);
   const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
+  const [speakPulse, setSpeakPulse] = useState(0);
+
+  const autoSpokeKeyRef = useRef<string | null>(null);
+  const completeChimePlayedRef = useRef(false);
 
   const session = study.reviewSession;
   const currentEntry = getCurrentReviewEntry(session);
   const current =
     (currentEntry ? study.words.find((w) => w.id === currentEntry.wordId) : null) ?? study.words[0];
+
+  const doneCount = session.committedWordIds.length + session.masteredWordIds.length;
+  const cardKey = currentEntry ? `${currentEntry.wordId}-${doneCount}` : 'completed';
+
+  useEffect(() => {
+    return () => {
+      study.stopSpeech();
+    };
+  }, [study.stopSpeech]);
+
+  useEffect(() => {
+    if (!cardKey) return;
+    setAuxTab('colloc');
+  }, [cardKey]);
 
   useEffect(() => {
     if (!study.toast) return;
@@ -37,19 +72,63 @@ export default function ReviewScreen() {
     return () => clearTimeout(t);
   }, [study.toast, study.clearToast]);
 
+  const revealed = isReviewSpoilerAllowed(session);
+
+  // Auto-pronounce word on prompt entrance when enabled
+  useEffect(() => {
+    if (session.status !== 'active' || !currentEntry || !current || revealed) return;
+    if (!study.autoPlayAudio) return;
+    if (autoSpokeKeyRef.current === cardKey) return;
+    autoSpokeKeyRef.current = cardKey;
+    setSpeakPulse((n) => n + 1);
+    void study.speakWord(current);
+  }, [
+    session.status,
+    currentEntry,
+    current,
+    revealed,
+    cardKey,
+    study.autoPlayAudio,
+    study.speakWord,
+  ]);
+
+  // Gentle cadence chime on group completion
+  useEffect(() => {
+    const isCompleted = session.status === 'completed' || !currentEntry || !current;
+    if (isCompleted && !completeChimePlayedRef.current) {
+      completeChimePlayedRef.current = true;
+      triggerMobileFeedback('complete');
+    } else if (!isCompleted) {
+      completeChimePlayedRef.current = false;
+    }
+  }, [session.status, currentEntry, current]);
+
+  const handleSpeakCurrent = useCallback(() => {
+    if (!current) return;
+    triggerMobileFeedback('tap');
+    setSpeakPulse((n) => n + 1);
+    void study.speakWord(current);
+  }, [current, study]);
+
   if (session.status === 'completed' || !currentEntry || !current) {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
-        <View style={styles.centerBox}>
+        <Animated.View
+          entering={
+            motion.reduced ? undefined : FadeInUp.duration(220).easing(Easing.out(Easing.cubic))
+          }
+          style={styles.centerBox}
+        >
           <Text style={[styles.summaryTitle, { color: theme.colors.textPrimary }]}>
             本组复习已完成
           </Text>
           <Text style={[styles.summarySub, { color: theme.colors.textSecondary }]}>
             已完成 {session.committedWordIds.length} 个词的记忆更新
           </Text>
-        </View>
+        </Animated.View>
         <View style={styles.bottomBar}>
-          <Pressable
+          <MoraPressable
+            feedback="tap"
             onPress={() => router.back()}
             style={[
               styles.bottomBtn,
@@ -60,9 +139,13 @@ export default function ReviewScreen() {
               返回首页
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
-          </Pressable>
-          <Pressable
-            onPress={() => study.startReview()}
+          </MoraPressable>
+          <MoraPressable
+            feedback="select"
+            onPress={() => {
+              autoSpokeKeyRef.current = null;
+              study.startReview();
+            }}
             style={[
               styles.bottomBtn,
               { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
@@ -72,38 +155,66 @@ export default function ReviewScreen() {
               继续复习
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-          </Pressable>
+          </MoraPressable>
         </View>
       </SafeAreaView>
     );
   }
 
-  const revealed = isReviewSpoilerAllowed(session);
   const hintOpened = session.usedExampleHint;
-  const pendingRating = session.pendingCommit?.effectiveRating ?? null;
-  const doneCount = session.committedWordIds.length + session.masteredWordIds.length;
+  const pendingCommit = session.pendingCommit;
+  const pendingRating = pendingCommit?.effectiveRating ?? null;
   const phonetic = study.accentMode === 'us' ? current.phoneticUs : current.phoneticUk;
   const memStats = selectLiveMemoryStats(study, current);
+
+  let ratingBadge: { tone: OutcomeTone; label: string } | null = null;
+  if (revealed && pendingCommit) {
+    if (pendingCommit.effectiveRating === REVIEW_RATING.Again) {
+      ratingBadge = { tone: 'again', label: '忘记了 · 稍后重练' };
+    } else if (pendingCommit.effectiveRating === REVIEW_RATING.Hard) {
+      ratingBadge = {
+        tone: 'hard',
+        label: pendingCommit.downgradedByHint ? '靠例句想起 · 记为模糊' : '模糊 · 缩短复习间隔',
+      };
+    } else {
+      ratingBadge = { tone: 'good', label: '认识' };
+    }
+  }
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
-          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => {
+              study.stopSpeech();
+              router.back();
+            }}
+            style={styles.topBtn}
+          >
             <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
-          </Pressable>
+          </MoraPressable>
           <Text style={[styles.progressText, { color: theme.colors.textMuted }]}>
             {Math.min(doneCount + 1, session.totalInitialCount)} / {session.totalInitialCount}
           </Text>
         </View>
         <View style={styles.topRight}>
-          <Pressable
+          <MoraPressable
+            feedback="correct"
+            noRipple
             onPress={() => void study.dispatchReview({ type: 'MARK_MASTERED', nowMs: Date.now() })}
             style={styles.topBtn}
           >
             <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>熟</Text>
-          </Pressable>
-          <Pressable onPress={() => setScratchOpen((v) => !v)} style={styles.topBtn}>
+          </MoraPressable>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => setScratchOpen((v) => !v)}
+            style={styles.topBtn}
+          >
             <Text
               style={[
                 styles.topBtnText,
@@ -114,7 +225,7 @@ export default function ReviewScreen() {
             >
               草稿
             </Text>
-          </Pressable>
+          </MoraPressable>
         </View>
       </View>
 
@@ -122,46 +233,69 @@ export default function ReviewScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={[styles.canvas, !revealed && styles.canvasFrontCenter]}
       >
-        <View style={styles.canvasInner}>
+        <Animated.View
+          key={cardKey}
+          entering={motion.reduced ? undefined : FadeIn.duration(140)}
+          layout={
+            motion.reduced
+              ? undefined
+              : LinearTransition.duration(180).easing(Easing.out(Easing.cubic))
+          }
+          style={styles.canvasInner}
+        >
           <Text style={[styles.headword, { color: theme.colors.textPrimary }]}>
             {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
           </Text>
 
-          <Pressable
-            onPress={() => void study.speakWord(current)}
-            onLongPress={study.toggleAccentMode}
-            style={[
-              styles.phoneticPill,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
-            ]}
-          >
-            <Text style={[styles.accentTag, { color: theme.colors.accentPrimary }]}>
-              {study.accentMode === 'us' ? '美' : '英'}
-            </Text>
-            <Text style={[styles.phoneticText, { color: theme.colors.textSecondary }]}>
-              {phonetic || '朗读'}
-            </Text>
-          </Pressable>
+          <MoraSpeakPulse pulseKey={speakPulse}>
+            <MoraPressable
+              onPress={handleSpeakCurrent}
+              onLongPress={() => {
+                triggerMobileFeedback('toggle');
+                study.toggleAccentMode();
+              }}
+              scaleTo={0.96}
+              style={[
+                styles.phoneticPill,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
+              ]}
+            >
+              <Text style={[styles.accentTag, { color: theme.colors.accentPrimary }]}>
+                {study.accentMode === 'us' ? '美' : '英'}
+              </Text>
+              <Text style={[styles.phoneticText, { color: theme.colors.textSecondary }]}>
+                {phonetic || '朗读'}
+              </Text>
+            </MoraPressable>
+          </MoraSpeakPulse>
 
           {!revealed && (
             <View style={styles.frontBody}>
               {hintOpened ? (
-                <Pressable
-                  onPress={() => void study.speakExample(current)}
-                  style={[
-                    styles.exampleCard,
-                    { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-                  ]}
+                <Animated.View
+                  entering={motion.reduced ? undefined : FadeInDown.duration(160)}
+                  style={{ width: '100%' }}
                 >
-                  <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
-                    {current.exampleEn}
-                  </Text>
-                  <Text style={[styles.hintNote, { color: theme.colors.statusHard }]}>
-                    看过例句，认识将记为模糊
-                  </Text>
-                </Pressable>
+                  <MoraPressable
+                    feedback="tap"
+                    scaleTo={0.988}
+                    onPress={() => void study.speakExample(current)}
+                    style={[
+                      styles.exampleCard,
+                      { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+                    ]}
+                  >
+                    <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
+                      {current.exampleEn}
+                    </Text>
+                    <Text style={[styles.hintNote, { color: theme.colors.statusHard }]}>
+                      看过例句，认识将记为模糊
+                    </Text>
+                  </MoraPressable>
+                </Animated.View>
               ) : (
-                <Pressable
+                <MoraPressable
+                  feedback="soft"
                   onPress={() => void study.dispatchReview({ type: 'REQUEST_EXAMPLE_HINT' })}
                   style={[
                     styles.hintBtn,
@@ -171,13 +305,24 @@ export default function ReviewScreen() {
                   <Text style={[styles.hintBtnText, { color: theme.colors.textSecondary }]}>
                     提示一句例句
                   </Text>
-                </Pressable>
+                </MoraPressable>
               )}
             </View>
           )}
 
           {revealed && (
-            <View style={styles.revealStack}>
+            <Animated.View
+              entering={
+                motion.reduced
+                  ? undefined
+                  : FadeInDown.duration(180).easing(Easing.out(Easing.cubic))
+              }
+              style={styles.revealStack}
+            >
+              {ratingBadge && (
+                <MoraOutcomeBadge tone={ratingBadge.tone} label={ratingBadge.label} />
+              )}
+
               <View style={styles.defBlock}>
                 {current.defs.map((d) => (
                   <Text
@@ -200,8 +345,11 @@ export default function ReviewScreen() {
                   ? current.examples
                   : [{ id: current.exampleId, en: current.exampleEn, zh: current.exampleZh }]
                 ).map((ex, idx) => (
-                  <Pressable
+                  <MoraPressable
                     key={`${ex.id ?? idx}-${ex.en.slice(0, 16)}`}
+                    feedback="tap"
+                    noRipple
+                    scaleTo={0.99}
                     onPress={() => void study.speakExample(current, ex)}
                     style={
                       idx > 0
@@ -215,7 +363,7 @@ export default function ReviewScreen() {
                     <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
                       {ex.zh}
                     </Text>
-                  </Pressable>
+                  </MoraPressable>
                 ))}
               </View>
 
@@ -231,15 +379,16 @@ export default function ReviewScreen() {
                 onSpeakDerivation={(txt) => void study.speakText(txt)}
                 memoryStats={memStats}
               />
-            </View>
+            </Animated.View>
           )}
-        </View>
+        </Animated.View>
       </ScrollView>
 
       <View style={styles.bottomBar}>
         {!revealed ? (
           <>
-            <Pressable
+            <MoraPressable
+              feedback="wrong"
               onPress={() =>
                 void study.dispatchReview({
                   type: 'RATE',
@@ -256,8 +405,9 @@ export default function ReviewScreen() {
                 忘记了
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback="soft"
               onPress={() =>
                 void study.dispatchReview({
                   type: 'RATE',
@@ -272,8 +422,9 @@ export default function ReviewScreen() {
             >
               <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>模糊</Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback={hintOpened ? 'soft' : 'correct'}
               onPress={() =>
                 void study.dispatchReview({
                   type: 'RATE',
@@ -297,11 +448,12 @@ export default function ReviewScreen() {
                   },
                 ]}
               />
-            </Pressable>
+            </MoraPressable>
           </>
         ) : (
           <>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={() => {
                 void study.dispatchReview({ type: 'CONFIRM_NEXT', nowMs: Date.now() });
               }}
@@ -314,9 +466,10 @@ export default function ReviewScreen() {
                 下一词
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </Pressable>
+            </MoraPressable>
             {pendingRating !== REVIEW_RATING.Again && (
-              <Pressable
+              <MoraPressable
+                feedback="wrong"
                 onPress={() =>
                   void study.dispatchReview({ type: 'OOPS_FORGOT', nowMs: Date.now() })
                 }
@@ -329,7 +482,7 @@ export default function ReviewScreen() {
                   记错了
                 </Text>
                 <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
-              </Pressable>
+              </MoraPressable>
             )}
           </>
         )}
@@ -342,11 +495,7 @@ export default function ReviewScreen() {
         allowFingerDraw={layout.tier === 'compact'}
       />
 
-      {study.toast && (
-        <View style={[styles.toast, { backgroundColor: theme.colors.textPrimary }]}>
-          <Text style={[styles.toastText, { color: theme.colors.bgCard }]}>{study.toast}</Text>
-        </View>
-      )}
+      <MoraToast message={study.toast} bottomOffset={92} />
     </SafeAreaView>
   );
 }
@@ -387,17 +536,18 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
+    overflow: 'hidden',
   },
   accentTag: { fontSize: 12, fontWeight: '600' },
   phoneticText: { fontSize: 14 },
   frontBody: { width: '100%', alignItems: 'center', marginTop: 12 },
-  exampleCard: { width: '100%', padding: 16, gap: 12 },
+  exampleCard: { width: '100%', padding: 16, gap: 12, overflow: 'hidden' },
   exampleEntry: { gap: 4 },
   exampleDivider: { gap: 4, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   exampleEn: { fontSize: 15, lineHeight: 23 },
   exampleZh: { fontSize: 14, lineHeight: 21 },
   hintNote: { fontSize: 12, fontWeight: '500' },
-  hintBtn: { paddingHorizontal: 16, paddingVertical: 10 },
+  hintBtn: { paddingHorizontal: 16, paddingVertical: 10, overflow: 'hidden' },
   hintBtnText: { fontSize: 13, fontWeight: '500' },
   revealStack: { width: '100%', gap: 12 },
   defBlock: { width: '100%', gap: 6, paddingHorizontal: 4 },
@@ -414,19 +564,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 14,
     gap: 6,
+    overflow: 'hidden',
   },
   bottomBtnText: { fontSize: 15, fontWeight: '500' },
   accentDash: { width: 18, height: 3, borderRadius: 2 },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   summaryTitle: { fontSize: 22, fontWeight: '600' },
   summarySub: { fontSize: 14 },
-  toast: {
-    position: 'absolute',
-    bottom: 92,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  toastText: { fontSize: 13, fontWeight: '500' },
 });

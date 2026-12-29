@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
 use crate::db::DbManager;
-use crate::localaudio::{parse_and_verify_pack_file, MpackRegistry};
+use crate::localaudio::{is_valid_pack_id, parse_and_verify_pack_file, MpackRegistry};
 use crate::paths::MoraPaths;
 
 const BEGIN_MARKER: &str = "<!-- mora:begin -->";
@@ -31,6 +31,26 @@ pub struct ImportAssetOutput {
     pub entry_count: u64,
     pub file_size_bytes: u64,
     pub target_path: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadAssetInput {
+    pub kind: String, // "words_db" | "mpack"
+    pub id: String,
+    pub url: String,
+    pub expected_sha256: Option<String>,
+    pub expected_size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DownloadProgressPayload {
+    pub id: String,
+    pub kind: String,
+    pub bytes_written: u64,
+    pub total_bytes: u64,
+    pub percent: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -89,9 +109,16 @@ pub struct AnkiImportOutput {
     pub op_id: String,
 }
 
-// ==================== Minimal Pure-Rust SHA-256 (zero external crate) ====================
+// ==================== Minimal Streaming Pure-Rust SHA-256 (zero external crate) ====================
 
-fn sha256_hex(data: &[u8]) -> String {
+struct Sha256Hasher {
+    state: [u32; 8],
+    buf: [u8; 64],
+    buf_len: usize,
+    total_bytes: u64,
+}
+
+impl Sha256Hasher {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
         0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
@@ -104,21 +131,20 @@ fn sha256_hex(data: &[u8]) -> String {
         0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
         0xc67178f2,
     ];
-    let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
 
-    let bit_len = (data.len() as u64) * 8;
-    let mut msg = Vec::with_capacity(data.len() + 72);
-    msg.extend_from_slice(data);
-    msg.push(0x80);
-    while (msg.len() % 64) != 56 {
-        msg.push(0);
+    fn new() -> Self {
+        Self {
+            state: [
+                0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+                0x5be0cd19,
+            ],
+            buf: [0u8; 64],
+            buf_len: 0,
+            total_bytes: 0,
+        }
     }
-    msg.extend_from_slice(&bit_len.to_be_bytes());
 
-    for chunk in msg.chunks_exact(64) {
+    fn compress_block(h: &mut [u32; 8], chunk: &[u8; 64]) {
         let mut w = [0u32; 64];
         for i in 0..16 {
             w[i] = u32::from_be_bytes([
@@ -137,14 +163,14 @@ fn sha256_hex(data: &[u8]) -> String {
                 .wrapping_add(s1);
         }
 
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ ((!e) & g);
             let temp1 = hh
                 .wrapping_add(s1)
                 .wrapping_add(ch)
-                .wrapping_add(K[i])
+                .wrapping_add(Self::K[i])
                 .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
@@ -170,11 +196,58 @@ fn sha256_hex(data: &[u8]) -> String {
         h[7] = h[7].wrapping_add(hh);
     }
 
-    let mut out = String::with_capacity(64);
-    for word in h {
-        out.push_str(&format!("{word:08x}"));
+    fn update(&mut self, mut data: &[u8]) {
+        self.total_bytes = self.total_bytes.saturating_add(data.len() as u64);
+        if self.buf_len > 0 {
+            let take = (64 - self.buf_len).min(data.len());
+            self.buf[self.buf_len..self.buf_len + take].copy_from_slice(&data[..take]);
+            self.buf_len += take;
+            data = &data[take..];
+            if self.buf_len == 64 {
+                let block = self.buf;
+                Self::compress_block(&mut self.state, &block);
+                self.buf_len = 0;
+            }
+        }
+        while data.len() >= 64 {
+            let mut block = [0u8; 64];
+            block.copy_from_slice(&data[..64]);
+            Self::compress_block(&mut self.state, &block);
+            data = &data[64..];
+        }
+        if !data.is_empty() {
+            self.buf[..data.len()].copy_from_slice(data);
+            self.buf_len = data.len();
+        }
     }
-    out
+
+    fn finalize_hex(mut self) -> String {
+        let bit_len = self.total_bytes.wrapping_mul(8);
+        self.buf[self.buf_len] = 0x80;
+        self.buf_len += 1;
+        if self.buf_len > 56 {
+            self.buf[self.buf_len..64].fill(0);
+            let block = self.buf;
+            Self::compress_block(&mut self.state, &block);
+            self.buf_len = 0;
+        }
+        self.buf[self.buf_len..56].fill(0);
+        self.buf[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let block = self.buf;
+        Self::compress_block(&mut self.state, &block);
+
+        let mut out = String::with_capacity(64);
+        for word in self.state {
+            out.push_str(&format!("{word:08x}"));
+        }
+        out
+    }
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256Hasher::new();
+    hasher.update(data);
+    hasher.finalize_hex()
 }
 
 fn now_ms() -> i64 {
@@ -323,6 +396,242 @@ pub fn import_offline_asset(
     }
 
     Err("仅支持导入 .mpack 语音包或 words.db 离线词典文件".to_string())
+}
+
+// ==================== 1b. Online Catalog & Streaming Asset Downloader ====================
+
+fn validate_http_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("下载地址必须以 https:// 或 http:// 开头".to_string());
+    }
+    Ok(trimmed)
+}
+
+pub fn fetch_catalog_json(url: &str) -> Result<String, String> {
+    let clean = validate_http_url(url)?;
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(10))
+        .timeout_read(std::time::Duration::from_secs(15))
+        .build();
+    let resp = agent
+        .get(clean)
+        .set("User-Agent", "Mora-Desktop/0.1")
+        .call()
+        .map_err(|e| format!("拉取词书清单失败（可尝试切换镜像线路）：{e}"))?;
+
+    let mut limited = resp.into_reader().take(2 * 1024 * 1024);
+    let mut text = String::new();
+    limited
+        .read_to_string(&mut text)
+        .map_err(|e| format!("读取词书清单内容失败：{e}"))?;
+    Ok(text)
+}
+
+pub fn download_offline_asset_with_progress<F>(
+    paths: &MoraPaths,
+    db: &DbManager,
+    audio: &MpackRegistry,
+    input: &DownloadAssetInput,
+    mut on_progress: F,
+) -> Result<ImportAssetOutput, String>
+where
+    F: FnMut(DownloadProgressPayload),
+{
+    let url = validate_http_url(&input.url)?;
+    let is_words = input.kind == "words_db";
+    let is_mpack = input.kind == "mpack";
+    if !is_words && !is_mpack {
+        return Err(format!("不支持的资源类型：{}", input.kind));
+    }
+    if is_mpack && !is_valid_pack_id(&input.id) {
+        return Err(format!("无效的语音包标识：{}", input.id));
+    }
+
+    let tmp_path = if is_words {
+        paths.data_dir.join(".words.db.download.part")
+    } else {
+        fs::create_dir_all(&paths.audio_packs_dir)
+            .map_err(|e| format!("无法创建语音包目录：{e}"))?;
+        paths
+            .audio_packs_dir
+            .join(format!(".{}.mpack.download.part", input.id))
+    };
+    let _ = fs::remove_file(&tmp_path);
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(60))
+        .build();
+    let resp = agent
+        .get(url)
+        .set("User-Agent", "Mora-Desktop/0.1")
+        .call()
+        .map_err(|e| format!("下载连接失败（可尝试切换镜像线路）：{e}"))?;
+
+    let header_len = resp
+        .header("Content-Length")
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(0);
+    let total_bytes = if header_len > 0 {
+        header_len
+    } else {
+        input.expected_size_bytes.unwrap_or(0)
+    };
+
+    let mut reader = resp.into_reader();
+    let mut out_file =
+        fs::File::create(&tmp_path).map_err(|e| format!("创建临时下载文件失败：{e}"))?;
+
+    let mut hasher = Sha256Hasher::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut written: u64 = 0;
+    let mut last_emit: u64 = 0;
+
+    on_progress(DownloadProgressPayload {
+        id: input.id.clone(),
+        kind: input.kind.clone(),
+        bytes_written: 0,
+        total_bytes,
+        percent: 0,
+    });
+
+    let stream_res: Result<(), String> = (|| {
+        loop {
+            let n = reader
+                .read(&mut buf)
+                .map_err(|e| format!("下载中断，请检查网络或切换镜像线路：{e}"))?;
+            if n == 0 {
+                break;
+            }
+            out_file
+                .write_all(&buf[..n])
+                .map_err(|e| format!("写入本地磁盘失败：{e}"))?;
+            hasher.update(&buf[..n]);
+            written += n as u64;
+
+            if written.saturating_sub(last_emit) >= 256 * 1024 {
+                last_emit = written;
+                let pct = if total_bytes > 0 {
+                    ((written.saturating_mul(100)) / total_bytes).min(99) as u32
+                } else {
+                    0
+                };
+                on_progress(DownloadProgressPayload {
+                    id: input.id.clone(),
+                    kind: input.kind.clone(),
+                    bytes_written: written,
+                    total_bytes,
+                    percent: pct,
+                });
+            }
+        }
+        out_file
+            .flush()
+            .map_err(|e| format!("刷新磁盘缓存失败：{e}"))?;
+        Ok(())
+    })();
+
+    drop(out_file);
+    if let Err(err) = stream_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+
+    if let Some(expected_sha) = input
+        .expected_sha256
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let actual = hasher.finalize_hex();
+        if !actual.eq_ignore_ascii_case(expected_sha) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("下载文件完整性校验未通过，请切换线路重试".to_string());
+        }
+    }
+
+    if is_words {
+        let word_count: i64 = {
+            let conn = Connection::open_with_flags(&tmp_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    format!("下载的词典文件损坏或格式无效：{e}")
+                })?;
+            conn.query_row("SELECT COUNT(*) FROM words;", [], |r| r.get(0))
+                .map_err(|e| {
+                    let _ = fs::remove_file(&tmp_path);
+                    format!("下载的词典缺少词条表：{e}")
+                })?
+        };
+        if word_count <= 0 {
+            let _ = fs::remove_file(&tmp_path);
+            return Err("词典文件中没有有效词条".to_string());
+        }
+        db.replace_words_db_from(&tmp_path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            format!("安装本地词典失败：{}", e.message)
+        })?;
+        on_progress(DownloadProgressPayload {
+            id: input.id.clone(),
+            kind: input.kind.clone(),
+            bytes_written: written,
+            total_bytes: written,
+            percent: 100,
+        });
+        return Ok(ImportAssetOutput {
+            kind: "words_db".to_string(),
+            id: "words.db".to_string(),
+            entry_count: word_count as u64,
+            file_size_bytes: written,
+            target_path: paths.words_db_path.to_string_lossy().to_string(),
+        });
+    }
+
+    let hdr = parse_and_verify_pack_file(&tmp_path, Some(&input.id)).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("语音包完整性校验失败，请切换线路重试：{e}")
+    })?;
+    let dest = paths.audio_packs_dir.join(format!("{}.mpack", hdr.pack_id));
+    if dest.exists() {
+        let _ = fs::remove_file(&dest);
+    }
+    fs::rename(&tmp_path, &dest).map_err(|e| {
+        let _ = fs::remove_file(&tmp_path);
+        format!("保存离线语音包失败：{e}")
+    })?;
+    audio.clear_cache();
+
+    on_progress(DownloadProgressPayload {
+        id: input.id.clone(),
+        kind: input.kind.clone(),
+        bytes_written: written,
+        total_bytes: written,
+        percent: 100,
+    });
+    Ok(ImportAssetOutput {
+        kind: "mpack".to_string(),
+        id: hdr.pack_id,
+        entry_count: hdr.entry_count as u64,
+        file_size_bytes: hdr.file_size,
+        target_path: dest.to_string_lossy().to_string(),
+    })
+}
+
+pub fn delete_audio_pack(
+    paths: &MoraPaths,
+    audio: &MpackRegistry,
+    pack_id: &str,
+) -> Result<(), String> {
+    if !is_valid_pack_id(pack_id) {
+        return Err(format!("无效的语音包标识：{pack_id}"));
+    }
+    let target = paths.audio_packs_dir.join(format!("{pack_id}.mpack"));
+    if target.is_file() {
+        fs::remove_file(&target).map_err(|e| format!("移除语音包失败：{e}"))?;
+    }
+    audio.clear_cache();
+    Ok(())
 }
 
 // ==================== 2. Obsidian Controlled-Block Exporter ====================
@@ -2227,6 +2536,15 @@ mod tests {
         assert_eq!(asset_res.kind, "mpack");
         assert_eq!(asset_res.id, "pack1");
         assert!(paths2.audio_packs_dir.join("pack1.mpack").is_file());
+
+        // Verify streaming SHA-256 matches one-shot & delete_audio_pack removes file cleanly
+        let mut st = Sha256Hasher::new();
+        st.update(b"hello ");
+        st.update(b"mora world");
+        assert_eq!(st.finalize_hex(), sha256_hex(b"hello mora world"));
+
+        delete_audio_pack(&paths2, &audio2, "pack1").unwrap();
+        assert!(!paths2.audio_packs_dir.join("pack1.mpack").is_file());
 
         let _ = fs::remove_dir_all(&dir);
     }

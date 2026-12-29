@@ -1,4 +1,5 @@
 export * from './article/index.ts';
+export * from './catalog/index.ts';
 export * from './db/index.ts';
 export * from './domain/index.ts';
 export * from './fsrs/index.ts';

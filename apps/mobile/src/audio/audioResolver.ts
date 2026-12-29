@@ -43,6 +43,19 @@ function writeMobileTtsCache(cacheKey: string, bytes: Uint8Array): string | null
   }
 }
 
+/**
+ * Stops any ongoing word/example playback across both native `.mpack` ExoPlayer and `expo-speech`
+ * so rapid card transitions never overlap audio streams.
+ */
+export function stopWordOrExampleAudio(): void {
+  try {
+    Speech.stop();
+  } catch {
+    // ignore
+  }
+  void MoraAudio.stopClip().catch(() => undefined);
+}
+
 export async function playWordOrExampleAudio(params: {
   text: string;
   accent: MpackAccent;
@@ -53,8 +66,16 @@ export async function playWordOrExampleAudio(params: {
 }): Promise<AudioPlaybackTier> {
   return runAudioPlaybackPipeline(params, {
     isNativeAvailable: MoraAudio.isNativeAvailable,
-    playClip: (uri) => MoraAudio.playClip(uri),
+    playClip: async (uri) => {
+      try {
+        Speech.stop();
+      } catch {
+        // ignore
+      }
+      return MoraAudio.playClip(uri);
+    },
     speakFallback: (text, accent) => {
+      void MoraAudio.stopClip().catch(() => undefined);
       Speech.stop();
       Speech.speak(text, {
         language: accent === 'uk' ? 'en-GB' : 'en-US',

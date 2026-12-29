@@ -1,3 +1,15 @@
+import {
+  CATALOG_SOURCE_PRESETS,
+  type CatalogAudioPack,
+  type CatalogDictionaryPack,
+  type CatalogSourceConfig,
+  type CatalogSourcePresetId,
+  DEFAULT_CATALOG_SOURCE,
+  DEFAULT_RESOURCE_CATALOG,
+  formatResourceSize,
+  type ResourceCatalogV1,
+  resolveWordbookPackages,
+} from '@mora/core/catalog';
 import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import {
@@ -7,13 +19,19 @@ import {
   loadExternalTtsConfig,
   saveExternalTtsConfig,
 } from '../../audio/ttsConfig.ts';
+import { MoraPressable } from '../../components/MoraPressable.tsx';
+import { MoraSwitch } from '../../components/MoraSwitch.tsx';
 import { type MemoryPace, useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
 import {
-  type LanTransferProgress,
+  type CatalogDownloadProgress,
+  downloadAudioPack,
+  downloadDictionaryPack,
+  fetchRemoteCatalog,
+  loadMobileCatalogSource,
   pickAndImportLocalOfflineFile,
   pickLocalWallpaperImage,
-  receiveLanOfflineAssets,
-} from '../../sync/lanPackTransfer.ts';
+  saveMobileCatalogSource,
+} from '../../sync/catalogDownload.ts';
 import {
   DEFAULT_MOBILE_WEBDAV_URL,
   formatMobileSyncStatus,
@@ -39,6 +57,11 @@ const TTS_PROVIDERS: { id: ExternalTtsProvider; label: string }[] = [
   { id: 'azure', label: '微软语音' },
 ];
 
+const CATALOG_SOURCES: { id: CatalogSourcePresetId; label: string }[] = [
+  ...CATALOG_SOURCE_PRESETS.map((p) => ({ id: p.id as CatalogSourcePresetId, label: p.label })),
+  { id: 'custom', label: '自定义' },
+];
+
 export default function SettingsScreen() {
   const theme = useMoraTheme();
   const themes = useMobileThemeStore((s) => s.themes);
@@ -56,13 +79,14 @@ export default function SettingsScreen() {
   const [jsonInput, setJsonInput] = useState('');
   const [importMsg, setImportMsg] = useState<string | null>(null);
 
-  // LAN pack transfer & local import state
-  const [showLanPanel, setShowLanPanel] = useState(false);
-  const [lanUrl, setLanUrl] = useState('');
-  const [lanToken, setLanToken] = useState('');
-  const [lanBusy, setLanBusy] = useState(false);
-  const [lanProgress, setLanProgress] = useState<LanTransferProgress | null>(null);
-  const [lanMsg, setLanMsg] = useState<string | null>(null);
+  // Wordbook catalog & companion audio pack download state
+  const [showCatalogPanel, setShowCatalogPanel] = useState(true);
+  const [catalog, setCatalog] = useState<ResourceCatalogV1>(DEFAULT_RESOURCE_CATALOG);
+  const [catalogSource, setCatalogSource] = useState<CatalogSourceConfig>(DEFAULT_CATALOG_SOURCE);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [downloadBusyId, setDownloadBusyId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<CatalogDownloadProgress | null>(null);
+  const [catalogMsg, setCatalogMsg] = useState<string | null>(null);
 
   // External TTS config state
   const [showTtsPanel, setShowTtsPanel] = useState(false);
@@ -100,6 +124,9 @@ export default function SettingsScreen() {
         setTtsAzureRegion(cfg.azureRegion);
         setTtsHasKey(cfg.hasApiKey);
       })
+      .catch(() => undefined);
+    void loadMobileCatalogSource()
+      .then(setCatalogSource)
       .catch(() => undefined);
   }, []);
 
@@ -176,37 +203,107 @@ export default function SettingsScreen() {
     }
   };
 
-  const handleReceiveLanPacks = async () => {
-    setLanBusy(true);
-    setLanMsg(null);
-    setLanProgress(null);
+  const updateCatalogSource = (next: CatalogSourceConfig) => {
+    setCatalogSource(next);
+    void saveMobileCatalogSource(next).catch(() => undefined);
+  };
+
+  const handleRefreshCatalog = async () => {
+    setCatalogRefreshing(true);
+    setCatalogMsg(null);
     try {
-      const res = await receiveLanOfflineAssets(lanUrl, lanToken, setLanProgress);
-      await study.reloadOfflineAssets('离线资源已更新');
-      const parts: string[] = [];
-      if (res.receivedWordsDb) parts.push('离线词典');
-      if (res.receivedPacks.length > 0) parts.push(`语音包 ${res.receivedPacks.join('、')}`);
-      setLanMsg(`接收完成：${parts.join(' 与 ')}`);
+      const remote = await fetchRemoteCatalog(catalogSource);
+      setCatalog(remote);
+      setCatalogMsg(`词书清单已更新，共 ${remote.wordbooks.length} 本`);
     } catch (err) {
-      setLanMsg(err instanceof Error ? err.message : '接收失败，请检查地址和配对码');
+      setCatalogMsg(err instanceof Error ? err.message : '拉取词书清单失败，可切换镜像线路重试');
     } finally {
-      setLanBusy(false);
+      setCatalogRefreshing(false);
+    }
+  };
+
+  const handleDownloadDictionary = async (pack: CatalogDictionaryPack, bookId?: string) => {
+    setDownloadBusyId(pack.id);
+    setDownloadProgress(null);
+    setCatalogMsg(null);
+    try {
+      await study.closeWordsDbForReplace();
+      const res = await downloadDictionaryPack(catalogSource, pack, setDownloadProgress);
+      await study.reloadOfflineAssets('离线词典已就绪', bookId);
+      setCatalogMsg(
+        `词书已下载就绪（${res.wordCount.toLocaleString()} 词 · ${formatResourceSize(res.fileSizeBytes)}）`,
+      );
+    } catch (err) {
+      await study.reloadOfflineAssets().catch(() => undefined);
+      setCatalogMsg(err instanceof Error ? err.message : '下载词书失败，可切换镜像线路重试');
+    } finally {
+      setDownloadBusyId(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDownloadAudioPack = async (pack: CatalogAudioPack) => {
+    setDownloadBusyId(pack.packId);
+    setDownloadProgress(null);
+    setCatalogMsg(null);
+    try {
+      const res = await downloadAudioPack(catalogSource, pack, setDownloadProgress);
+      await study.reloadOfflineAssets(`已安装 ${pack.name}`);
+      setCatalogMsg(
+        `已下载「${pack.name}」（${res.entryCount.toLocaleString()} 条 · ${formatResourceSize(res.fileSizeBytes)}）`,
+      );
+    } catch (err) {
+      setCatalogMsg(err instanceof Error ? err.message : '下载离线语音包失败，可切换镜像线路重试');
+    } finally {
+      setDownloadBusyId(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDownloadBookWithAudio = async (bookId: string) => {
+    const resolved = resolveWordbookPackages(catalog, bookId);
+    if (!resolved) return;
+    if (study.wordsSource !== 'words.db') {
+      await handleDownloadDictionary(resolved.dictionaryPack, bookId);
+    }
+    if (
+      resolved.audioPack &&
+      !study.installedPacks.some((p) => p.packId === resolved.audioPack?.packId)
+    ) {
+      await handleDownloadAudioPack(resolved.audioPack);
+    }
+  };
+
+  const handleRemoveAudioPack = async (packId: string) => {
+    setDownloadBusyId(packId);
+    setCatalogMsg(null);
+    try {
+      await study.removeAudioPack(packId);
+      setCatalogMsg('已移除离线语音包并释放存储空间');
+    } catch (err) {
+      setCatalogMsg(err instanceof Error ? err.message : '移除语音包失败');
+    } finally {
+      setDownloadBusyId(null);
     }
   };
 
   const handlePickLocalOfflineFile = async () => {
-    setLanBusy(true);
-    setLanMsg(null);
+    setDownloadBusyId('local-import');
+    setCatalogMsg(null);
     try {
+      await study.closeWordsDbForReplace();
       const res = await pickAndImportLocalOfflineFile();
       if (!res.canceled) {
         await study.reloadOfflineAssets(res.summary);
-        setLanMsg(res.summary ?? '导入完成');
+        setCatalogMsg(res.summary ?? '导入完成');
+      } else {
+        await study.reloadOfflineAssets().catch(() => undefined);
       }
     } catch (err) {
-      setLanMsg(err instanceof Error ? err.message : '导入失败');
+      await study.reloadOfflineAssets().catch(() => undefined);
+      setCatalogMsg(err instanceof Error ? err.message : '导入失败');
     } finally {
-      setLanBusy(false);
+      setDownloadBusyId(null);
     }
   };
 
@@ -245,8 +342,10 @@ export default function SettingsScreen() {
           {themes.map((t) => {
             const active = t.id === activeThemeId;
             return (
-              <Pressable
+              <MoraPressable
                 key={t.id}
+                feedback="select"
+                scaleTo={0.96}
                 onPress={() => setThemeById(t.id)}
                 style={[
                   styles.chip,
@@ -266,7 +365,7 @@ export default function SettingsScreen() {
                 >
                   {t.name}
                 </Text>
-              </Pressable>
+              </MoraPressable>
             );
           })}
         </View>
@@ -359,8 +458,10 @@ export default function SettingsScreen() {
             {PACES.map((p) => {
               const active = study.memoryPace === p.id;
               return (
-                <Pressable
+                <MoraPressable
                   key={p.id}
+                  feedback="select"
+                  scaleTo={0.95}
                   onPress={() => study.setMemoryPace(p.id)}
                   style={[
                     styles.segBtn,
@@ -380,13 +481,16 @@ export default function SettingsScreen() {
                   >
                     {p.label}
                   </Text>
-                </Pressable>
+                </MoraPressable>
               );
             })}
           </View>
         </View>
 
-        <Pressable
+        <MoraPressable
+          feedback="toggle"
+          noRipple
+          scaleTo={0.99}
           onPress={study.toggleAccentMode}
           style={[
             styles.prefRow,
@@ -398,10 +502,9 @@ export default function SettingsScreen() {
           <Text style={[styles.prefVal, { color: theme.colors.textSecondary }]}>
             {study.accentMode === 'us' ? '美音' : '英音'}
           </Text>
-        </Pressable>
+        </MoraPressable>
 
-        <Pressable
-          onPress={study.toggleSyllablesOnReveal}
+        <View
           style={[
             styles.prefRow,
             styles.prefRowBorder,
@@ -411,10 +514,75 @@ export default function SettingsScreen() {
           <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
             揭晓时拆分音节
           </Text>
-          <Text style={[styles.prefVal, { color: theme.colors.textSecondary }]}>
-            {study.showSyllablesOnReveal ? '开' : '关'}
-          </Text>
-        </Pressable>
+          <MoraSwitch
+            value={study.showSyllablesOnReveal}
+            onValueChange={study.toggleSyllablesOnReveal}
+            accessibilityLabel="揭晓时拆分音节"
+          />
+        </View>
+      </View>
+
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+        ]}
+      >
+        <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>交互与声音</Text>
+
+        <View style={styles.prefRow}>
+          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>自动朗读单词</Text>
+          <MoraSwitch
+            value={study.autoPlayAudio}
+            onValueChange={study.setAutoPlayAudio}
+            accessibilityLabel="自动朗读单词"
+          />
+        </View>
+
+        <View
+          style={[
+            styles.prefRow,
+            styles.prefRowBorder,
+            { borderTopColor: theme.colors.borderSubtle },
+          ]}
+        >
+          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>按键音效</Text>
+          <MoraSwitch
+            value={study.soundEffectsEnabled}
+            onValueChange={study.setSoundEffectsEnabled}
+            accessibilityLabel="按键音效"
+          />
+        </View>
+
+        <View
+          style={[
+            styles.prefRow,
+            styles.prefRowBorder,
+            { borderTopColor: theme.colors.borderSubtle },
+          ]}
+        >
+          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>触觉反馈</Text>
+          <MoraSwitch
+            value={study.hapticsEnabled}
+            onValueChange={study.setHapticsEnabled}
+            accessibilityLabel="触觉反馈"
+          />
+        </View>
+
+        <View
+          style={[
+            styles.prefRow,
+            styles.prefRowBorder,
+            { borderTopColor: theme.colors.borderSubtle },
+          ]}
+        >
+          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>减弱动效</Text>
+          <MoraSwitch
+            value={study.reducedMotion}
+            onValueChange={study.setReducedMotion}
+            accessibilityLabel="减弱动效"
+          />
+        </View>
       </View>
 
       {/* Cloud Sync Card */}
@@ -438,8 +606,7 @@ export default function SettingsScreen() {
 
         {showSyncPanel && (
           <View style={styles.importArea}>
-            <Pressable
-              onPress={() => setSyncEnabled((v) => !v)}
+            <View
               style={[
                 styles.prefRow,
                 styles.prefRowBorder,
@@ -449,10 +616,12 @@ export default function SettingsScreen() {
               <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
                 启用云同步
               </Text>
-              <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-                {syncEnabled ? '已开启' : '未开启'}
-              </Text>
-            </Pressable>
+              <MoraSwitch
+                value={syncEnabled}
+                onValueChange={setSyncEnabled}
+                accessibilityLabel="启用云同步"
+              />
+            </View>
 
             <View style={styles.prefRow}>
               <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>同步方式</Text>
@@ -620,127 +789,304 @@ export default function SettingsScreen() {
           { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
         ]}
       >
-        <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>离线资源</Text>
-        <View style={styles.prefRow}>
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>词典数据</Text>
-          <Text style={[styles.prefVal, { color: theme.colors.textSecondary }]}>
-            {study.wordsSource === 'words.db'
-              ? `已加载 ${study.wordsTotalInDb} 词`
-              : '内置基础词表'}
-          </Text>
-        </View>
-        <View
-          style={[
-            styles.prefRow,
-            styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
-          ]}
-        >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>离线语音包</Text>
-          <Text style={[styles.prefVal, { color: theme.colors.textSecondary }]}>
-            {study.installedPacks.length > 0
-              ? study.installedPacks.map((p) => `${p.packId} (${p.entryCount})`).join('、')
-              : '未导入（当前走系统语音）'}
-          </Text>
-        </View>
-
-        <Pressable
-          onPress={() => setShowLanPanel((v) => !v)}
-          style={[
-            styles.prefRow,
-            styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
-          ]}
-        >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
-            局域网接收与本机导入
-          </Text>
+        <Pressable onPress={() => setShowCatalogPanel((v) => !v)} style={styles.prefRow}>
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+              词书与离线语音
+            </Text>
+            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+              {study.wordsSource === 'words.db'
+                ? `已装载 ${study.wordsTotalInDb.toLocaleString()} 词`
+                : '尚未下载词书'}
+              {' · '}
+              {study.installedPacks.length > 0
+                ? `${study.installedPacks.length} 个语音包已配套`
+                : '未下离线语音'}
+            </Text>
+          </View>
           <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-            {showLanPanel ? '收起' : '展开'}
+            {showCatalogPanel ? '收起' : '管理'}
           </Text>
         </Pressable>
 
-        {showLanPanel && (
+        {showCatalogPanel && (
           <View style={styles.importArea}>
-            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
-              在电脑端「设置 → 数据与工具」开启局域网传包后，填入下方地址与 6 位配对码。
-            </Text>
-            <TextInput
-              value={lanUrl}
-              onChangeText={setLanUrl}
-              autoCapitalize="none"
-              autoCorrect={false}
-              placeholder="电脑地址，例如 http://192.168.1.10:51234"
-              placeholderTextColor={theme.colors.textMuted}
+            <View
               style={[
-                styles.singleInput,
-                {
-                  color: theme.colors.textPrimary,
-                  backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
-                  borderRadius: theme.radius.button,
-                },
+                styles.prefRow,
+                styles.prefRowBorder,
+                { borderTopColor: theme.colors.borderSubtle },
               ]}
-            />
-            <TextInput
-              value={lanToken}
-              onChangeText={setLanToken}
-              keyboardType="number-pad"
-              maxLength={6}
-              placeholder="6 位配对码"
-              placeholderTextColor={theme.colors.textMuted}
-              style={[
-                styles.singleInput,
-                {
-                  color: theme.colors.textPrimary,
-                  backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
-                  borderRadius: theme.radius.button,
-                },
-              ]}
-            />
-            <View style={styles.actionBtnRow}>
+            >
+              <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>下载线路</Text>
               <Pressable
-                onPress={() => void handleReceiveLanPacks()}
-                disabled={lanBusy}
+                onPress={() => void handleRefreshCatalog()}
+                disabled={catalogRefreshing || downloadBusyId !== null}
+              >
+                <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
+                  {catalogRefreshing ? '刷新中…' : '刷新清单'}
+                </Text>
+              </Pressable>
+            </View>
+
+            <View style={styles.chipRow}>
+              {CATALOG_SOURCES.map((src) => {
+                const active = catalogSource.sourceId === src.id;
+                return (
+                  <Pressable
+                    key={src.id}
+                    onPress={() => updateCatalogSource({ ...catalogSource, sourceId: src.id })}
+                    style={[
+                      styles.segBtn,
+                      {
+                        backgroundColor: active
+                          ? theme.colors.accentPrimary
+                          : theme.colors.bgCardElevated,
+                        borderRadius: theme.radius.pill,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segText,
+                        { color: active ? '#FFFFFF' : theme.colors.textSecondary },
+                      ]}
+                    >
+                      {src.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {catalogSource.sourceId === 'custom' && (
+              <TextInput
+                value={catalogSource.customBaseUrl}
+                onChangeText={(v) => updateCatalogSource({ ...catalogSource, customBaseUrl: v })}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="自定义镜像或下载地址，例如 https://cdn.example.com/mora/data-v1"
+                placeholderTextColor={theme.colors.textMuted}
                 style={[
-                  styles.secondaryBtn,
+                  styles.singleInput,
                   {
-                    backgroundColor: theme.colors.accentPrimary,
+                    color: theme.colors.textPrimary,
+                    backgroundColor: theme.colors.bgCardElevated,
+                    borderColor: theme.colors.borderSubtle,
                     borderRadius: theme.radius.button,
-                    opacity: lanBusy ? 0.6 : 1,
                   },
                 ]}
-              >
-                <Text style={styles.applyBtnText}>{lanBusy ? '接收中…' : '从电脑接收'}</Text>
-              </Pressable>
-              <Pressable
-                onPress={() => void handlePickLocalOfflineFile()}
-                disabled={lanBusy}
+              />
+            )}
+
+            {downloadProgress && downloadBusyId && (
+              <View
                 style={[
-                  styles.secondaryBtn,
+                  styles.downloadBanner,
                   {
                     backgroundColor: theme.colors.bgCardElevated,
                     borderRadius: theme.radius.button,
                   },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}>
-                  选本机文件
-                </Text>
-              </Pressable>
-            </View>
-            {lanProgress && lanBusy && (
-              <Text style={[styles.syncHint, { color: theme.colors.textSecondary }]}>
-                正在接收 {lanProgress.currentFileName}（{lanProgress.fileIndex}/
-                {lanProgress.totalFiles}）· {lanProgress.percent}%
-              </Text>
+                <View style={styles.prefRow}>
+                  <Text style={[styles.syncHint, { color: theme.colors.textPrimary }]}>
+                    正在下载 {downloadProgress.label}
+                  </Text>
+                  <Text style={[styles.syncHint, { color: theme.colors.textSecondary }]}>
+                    {formatResourceSize(downloadProgress.bytesWritten)} /{' '}
+                    {formatResourceSize(downloadProgress.totalBytes)} · {downloadProgress.percent}%
+                  </Text>
+                </View>
+                <View
+                  style={[styles.downloadTrack, { backgroundColor: theme.colors.borderSubtle }]}
+                >
+                  <View
+                    style={[
+                      styles.downloadFill,
+                      {
+                        width: `${downloadProgress.percent}%`,
+                        backgroundColor: theme.colors.accentPrimary,
+                      },
+                    ]}
+                  />
+                </View>
+              </View>
             )}
-            {lanMsg && (
+
+            {catalogMsg && (
               <Text style={[styles.importMsg, { color: theme.colors.textSecondary }]}>
-                {lanMsg}
+                {catalogMsg}
               </Text>
             )}
+
+            {catalog.wordbooks.map((book) => {
+              const resolved = resolveWordbookPackages(catalog, book.id);
+              const audioPack = resolved?.audioPack ?? null;
+              const hasDict = study.wordsSource === 'words.db';
+              const audioInstalled = audioPack
+                ? study.installedPacks.some((p) => p.packId === audioPack.packId)
+                : false;
+              const isActive = hasDict && study.activeBookId === book.id;
+              const isBusy = downloadBusyId !== null;
+
+              return (
+                <View
+                  key={book.id}
+                  style={[styles.catalogBookItem, { borderTopColor: theme.colors.borderSubtle }]}
+                >
+                  <View style={styles.catalogBookHead}>
+                    <View style={{ flex: 1, gap: 4 }}>
+                      <View style={styles.catalogTitleRow}>
+                        <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+                          {book.name}
+                        </Text>
+                        {isActive && (
+                          <Text
+                            style={[styles.catalogBadge, { color: theme.colors.accentPrimary }]}
+                          >
+                            在学中
+                          </Text>
+                        )}
+                      </View>
+                      <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+                        {book.description}
+                      </Text>
+                    </View>
+                    <Text style={[styles.syncHint, { color: theme.colors.textSecondary }]}>
+                      {book.wordCount.toLocaleString()} 词
+                    </Text>
+                  </View>
+
+                  <View style={styles.actionBtnRow}>
+                    {!hasDict && resolved ? (
+                      <>
+                        <Pressable
+                          onPress={() =>
+                            void handleDownloadDictionary(resolved.dictionaryPack, book.id)
+                          }
+                          disabled={isBusy}
+                          style={[
+                            styles.secondaryBtn,
+                            {
+                              backgroundColor: theme.colors.accentPrimary,
+                              borderRadius: theme.radius.button,
+                              opacity: isBusy ? 0.6 : 1,
+                            },
+                          ]}
+                        >
+                          <Text style={styles.applyBtnText}>
+                            下载词书（{formatResourceSize(resolved.dictionaryPack.sizeBytes)}）
+                          </Text>
+                        </Pressable>
+                        {audioPack && (
+                          <Pressable
+                            onPress={() => void handleDownloadBookWithAudio(book.id)}
+                            disabled={isBusy}
+                            style={[
+                              styles.secondaryBtn,
+                              {
+                                backgroundColor: theme.colors.bgCardElevated,
+                                borderRadius: theme.radius.button,
+                                opacity: isBusy ? 0.6 : 1,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}
+                            >
+                              含配套语音
+                            </Text>
+                          </Pressable>
+                        )}
+                      </>
+                    ) : !isActive ? (
+                      <Pressable
+                        onPress={() => void study.selectWordbook(book.id)}
+                        style={[
+                          styles.secondaryBtn,
+                          {
+                            backgroundColor: theme.colors.bgCardElevated,
+                            borderRadius: theme.radius.button,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}
+                        >
+                          设为在学
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                  </View>
+
+                  {audioPack && (
+                    <View
+                      style={[
+                        styles.catalogAudioBox,
+                        {
+                          backgroundColor: theme.colors.bgCardElevated,
+                          borderRadius: theme.radius.button,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[styles.syncHint, { flex: 1, color: theme.colors.textSecondary }]}
+                      >
+                        配套离线语音 · {formatResourceSize(audioPack.sizeBytes)}（含美/英音与例句）
+                      </Text>
+                      {audioInstalled ? (
+                        <View style={styles.catalogAudioActions}>
+                          <Text style={[styles.catalogBadge, { color: theme.colors.statusGood }]}>
+                            已配套
+                          </Text>
+                          <Pressable
+                            onPress={() => void handleRemoveAudioPack(audioPack.packId)}
+                            disabled={isBusy}
+                          >
+                            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+                              移除
+                            </Text>
+                          </Pressable>
+                        </View>
+                      ) : (
+                        <Pressable
+                          onPress={() => void handleDownloadAudioPack(audioPack)}
+                          disabled={isBusy}
+                        >
+                          <Text
+                            style={[
+                              styles.prefVal,
+                              {
+                                color: theme.colors.accentPrimary,
+                                opacity: isBusy ? 0.5 : 1,
+                              },
+                            ]}
+                          >
+                            {downloadBusyId === audioPack.packId ? '下载中…' : '下载语音'}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  )}
+                </View>
+              );
+            })}
+
+            <Pressable
+              onPress={() => void handlePickLocalOfflineFile()}
+              disabled={downloadBusyId !== null}
+              style={[
+                styles.prefRow,
+                styles.prefRowBorder,
+                { borderTopColor: theme.colors.borderSubtle },
+              ]}
+            >
+              <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+                无网环境？从本机文件导入（.mpack / words.db）
+              </Text>
+              <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>选择文件</Text>
+            </Pressable>
           </View>
         )}
 
@@ -1051,5 +1397,52 @@ const styles = StyleSheet.create({
   },
   importMsg: {
     fontSize: 13,
+  },
+  downloadBanner: {
+    padding: 12,
+    gap: 8,
+  },
+  downloadTrack: {
+    width: '100%',
+    height: 4,
+    borderRadius: 2,
+    overflow: 'hidden',
+  },
+  downloadFill: {
+    height: '100%',
+    borderRadius: 2,
+  },
+  catalogBookItem: {
+    paddingTop: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+  },
+  catalogBookHead: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  catalogTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catalogBadge: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  catalogAudioBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 10,
+  },
+  catalogAudioActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
 });

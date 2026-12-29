@@ -1,7 +1,12 @@
 import { buildStudyCalendar } from '@mora/core/fsrs';
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  MoraAnimatedCadenceBar,
+  MoraAnimatedProgressBar,
+} from '../../components/MoraMotionParts.tsx';
+import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { SAMPLE_MOBILE_ARTICLE, WEEKLY_CADENCE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { selectMobileHomePlan, useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
@@ -53,6 +58,15 @@ export default function HomeScreen() {
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
 
   const latestArticle = study.articles[0] ?? SAMPLE_MOBILE_ARTICLE;
+  const activeBook =
+    study.wordbooks.find((b) => b.id === study.activeBookId) ?? study.wordbooks[0] ?? null;
+  const activeBookName = activeBook?.name ?? '考研 / 六级核心词汇';
+  const activeBookCountText =
+    study.wordsSource === 'words.db'
+      ? activeBook
+        ? `${activeBook.learned}/${activeBook.total} 词`
+        : `${study.wordsTotalInDb} 词`
+      : '下载词书';
 
   const openLearn = () => {
     if (study.learnSession.status !== 'active') study.startLearn();
@@ -67,14 +81,20 @@ export default function HomeScreen() {
   if (layout.tier === 'compact') {
     return (
       <View style={[styles.compactRoot, { backgroundColor: theme.colors.bgCanvas }]}>
-        <View style={styles.headerRow}>
+        <MoraPressable
+          feedback="tap"
+          noRipple
+          scaleTo={0.99}
+          onPress={() => router.replace('/settings')}
+          style={styles.headerRow}
+        >
           <Text style={[styles.bookName, { color: theme.colors.textPrimary }]}>
-            考研 · 六级核心词
+            {activeBookName}
           </Text>
           <Text style={[styles.metaText, { color: theme.colors.textMuted }]}>
-            {study.wordsSource === 'words.db' ? `${study.wordsTotalInDb} 词` : '离线就绪'}
+            {activeBookCountText}
           </Text>
-        </View>
+        </MoraPressable>
 
         <View style={{ flex: 1.25 }} />
 
@@ -90,35 +110,24 @@ export default function HomeScreen() {
             </Text>
           </View>
 
-          <View style={[styles.progressTrack, { backgroundColor: theme.colors.borderSubtle }]}>
-            <View
-              style={[
-                styles.progressFill,
-                {
-                  width: `${progressPct}%`,
-                  backgroundColor: theme.colors.accentPrimary,
-                },
-              ]}
-            />
-          </View>
+          <MoraAnimatedProgressBar percent={progressPct} widthStyle={styles.progressTrack} />
           <Text style={[styles.statusLine, { color: theme.colors.textSecondary }]}>
             {statusLine}
           </Text>
 
-          <Pressable onPress={() => router.push('/stats')} style={styles.cadenceRow}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            scaleTo={0.985}
+            onPress={() => router.push('/stats')}
+            style={styles.cadenceRow}
+          >
             {cadence.map((pt) => (
               <View key={pt.day} style={styles.cadenceCol}>
                 <View style={styles.cadenceTrack}>
-                  <View
-                    style={[
-                      styles.cadenceBar,
-                      {
-                        height: `${Math.max(24, Math.round((pt.count / maxDayCount) * 100))}%`,
-                        backgroundColor: pt.isToday
-                          ? theme.colors.accentPrimary
-                          : theme.colors.borderSubtle,
-                      },
-                    ]}
+                  <MoraAnimatedCadenceBar
+                    heightPct={Math.max(24, Math.round((pt.count / maxDayCount) * 100))}
+                    isToday={Boolean(pt.isToday)}
                   />
                 </View>
                 <Text
@@ -133,7 +142,7 @@ export default function HomeScreen() {
                 </Text>
               </View>
             ))}
-          </Pressable>
+          </MoraPressable>
         </View>
 
         <View style={{ flex: 0.78 }} />
@@ -149,7 +158,12 @@ export default function HomeScreen() {
                 },
               ]}
             >
-              <Pressable onPress={openLearn} style={styles.actionCardInner}>
+              <MoraPressable
+                feedback="select"
+                scaleTo={0.98}
+                onPress={openLearn}
+                style={styles.actionCardInner}
+              >
                 <Text style={[styles.actionTitle, { color: theme.colors.textSecondary }]}>
                   新学
                 </Text>
@@ -163,16 +177,17 @@ export default function HomeScreen() {
                       : '今日暂缓'}
                   </Text>
                 </View>
-              </Pressable>
+              </MoraPressable>
               {plan.gate.zone === 'red' && (
-                <Pressable
+                <MoraPressable
+                  feedback="tap"
                   onPress={() => study.addExtraNew(5)}
                   style={[styles.softOverrideBtn, { borderTopColor: theme.colors.borderSubtle }]}
                 >
                   <Text style={[styles.softOverrideText, { color: theme.colors.accentPrimary }]}>
                     + 仍想学 5 个
                   </Text>
-                </Pressable>
+                </MoraPressable>
               )}
             </View>
 
@@ -185,7 +200,12 @@ export default function HomeScreen() {
                 },
               ]}
             >
-              <Pressable onPress={openReview} style={styles.actionCardInner}>
+              <MoraPressable
+                feedback="select"
+                scaleTo={0.98}
+                onPress={openReview}
+                style={styles.actionCardInner}
+              >
                 <Text style={[styles.actionTitle, { color: theme.colors.accentPrimary }]}>
                   复习
                 </Text>
@@ -197,11 +217,13 @@ export default function HomeScreen() {
                     {backlogCount > 0 ? `含 ${backlogCount} 个积压词` : `约 ${etaMinutes} 分钟`}
                   </Text>
                 </View>
-              </Pressable>
+              </MoraPressable>
             </View>
           </View>
 
-          <Pressable
+          <MoraPressable
+            feedback="tap"
+            scaleTo={0.988}
             onPress={() => router.push({ pathname: '/article', params: { id: latestArticle.id } })}
             style={[
               styles.articleStrip,
@@ -217,7 +239,7 @@ export default function HomeScreen() {
             >
               巩固短文 · {latestArticle.title}
             </Text>
-          </Pressable>
+          </MoraPressable>
         </View>
       </View>
     );
@@ -231,15 +253,17 @@ export default function HomeScreen() {
       <View style={[styles.wideContainer, { maxWidth: layout.tier === 'expanded' ? 960 : 640 }]}>
         <View style={styles.headerRow}>
           <Text style={[styles.bookName, { color: theme.colors.textPrimary }]}>
-            考研 · 六级核心词
+            {activeBookName}
           </Text>
           <Text style={[styles.metaText, { color: theme.colors.textMuted }]}>
-            已装载 {study.wordsTotalInDb} 词 · 离线包 {study.installedPacks.length} 个
+            已装载 {study.wordsTotalInDb} 词 · 离线语音包 {study.installedPacks.length} 个
           </Text>
         </View>
 
         <View style={layout.tier === 'expanded' ? styles.bentoRow : styles.stackCol}>
-          <Pressable
+          <MoraPressable
+            feedback="tap"
+            scaleTo={0.988}
             onPress={() => router.push('/stats')}
             style={[
               styles.bentoCard,
@@ -259,36 +283,34 @@ export default function HomeScreen() {
                 {dailyTotal}
               </Text>
             </View>
-            <View
-              style={[styles.progressTrackWide, { backgroundColor: theme.colors.borderSubtle }]}
-            >
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${progressPct}%`, backgroundColor: theme.colors.accentPrimary },
-                ]}
-              />
-            </View>
+            <MoraAnimatedProgressBar percent={progressPct} widthStyle={styles.progressTrackWide} />
             <Text style={[styles.statusLine, { color: theme.colors.textSecondary }]}>
               {statusLine}
             </Text>
-          </Pressable>
+          </MoraPressable>
 
-          <View
+          <MoraPressable
+            feedback="tap"
+            scaleTo={0.988}
+            onPress={() => router.replace('/settings')}
             style={[
               styles.bentoCard,
               layout.tier === 'expanded' && { flex: 0.92 },
               { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
             ]}
           >
-            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>在学词书</Text>
+            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>
+              在学词书 · 切换与下载
+            </Text>
             <Text style={[styles.bookCardTitle, { color: theme.colors.textPrimary }]}>
-              考研 · 六级核心词
+              {activeBookName}
             </Text>
             <Text style={[styles.actionSub, { color: theme.colors.textSecondary }]}>
-              词库来源：{study.wordsSource === 'words.db' ? '本地离线词库' : '内置基础词表'}
+              {study.wordsSource === 'words.db'
+                ? `${activeBookCountText} · ${study.installedPacks.length > 0 ? '离线语音已配套' : '可在设置下载配套语音'}`
+                : '点此下载离线词书与配套语音'}
             </Text>
-          </View>
+          </MoraPressable>
         </View>
 
         <View style={layout.tier === 'expanded' ? styles.bentoRow : styles.stackCol}>
@@ -299,7 +321,12 @@ export default function HomeScreen() {
                 { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
               ]}
             >
-              <Pressable onPress={openLearn} style={styles.actionCardInner}>
+              <MoraPressable
+                feedback="select"
+                scaleTo={0.98}
+                onPress={openLearn}
+                style={styles.actionCardInner}
+              >
                 <Text style={[styles.actionTitle, { color: theme.colors.textSecondary }]}>
                   新学
                 </Text>
@@ -313,7 +340,7 @@ export default function HomeScreen() {
                       : '今日暂缓'}
                   </Text>
                 </View>
-              </Pressable>
+              </MoraPressable>
             </View>
 
             <View
@@ -322,7 +349,12 @@ export default function HomeScreen() {
                 { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
               ]}
             >
-              <Pressable onPress={openReview} style={styles.actionCardInner}>
+              <MoraPressable
+                feedback="select"
+                scaleTo={0.98}
+                onPress={openReview}
+                style={styles.actionCardInner}
+              >
                 <Text style={[styles.actionTitle, { color: theme.colors.accentPrimary }]}>
                   复习
                 </Text>
@@ -334,12 +366,14 @@ export default function HomeScreen() {
                     {backlogCount > 0 ? `含 ${backlogCount} 个积压词` : `约 ${etaMinutes} 分钟`}
                   </Text>
                 </View>
-              </Pressable>
+              </MoraPressable>
             </View>
           </View>
 
           <View style={[styles.actionRow, layout.tier === 'expanded' && { flex: 0.92 }]}>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
+              scaleTo={0.98}
               onPress={() => router.replace('/content')}
               style={[
                 styles.quickTile,
@@ -350,8 +384,10 @@ export default function HomeScreen() {
               <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
                 离线循环听记
               </Text>
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback="tap"
+              scaleTo={0.98}
               onPress={() => router.push('/dictation')}
               style={[
                 styles.quickTile,
@@ -362,7 +398,7 @@ export default function HomeScreen() {
               <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
                 听音默写核查
               </Text>
-            </Pressable>
+            </MoraPressable>
           </View>
         </View>
       </View>
@@ -432,10 +468,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginVertical: 8,
   },
-  progressFill: {
-    height: '100%',
-    borderRadius: 2,
-  },
   statusLine: {
     fontSize: 13,
     marginTop: 4,
@@ -453,10 +485,6 @@ const styles = StyleSheet.create({
     width: 8,
     height: 28,
     justifyContent: 'flex-end',
-  },
-  cadenceBar: {
-    width: 8,
-    borderRadius: 4,
   },
   cadenceDay: {
     fontSize: 11,

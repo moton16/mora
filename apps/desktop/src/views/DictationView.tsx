@@ -20,6 +20,8 @@ import { type PointerEvent, useCallback, useEffect, useMemo, useRef, useState } 
 import type { PreviewWordCard } from '../data/sampleWords.ts';
 import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample, useMoraHotkeys } from '../hotkeys/useMoraHotkeys.ts';
+import { stopDesktopAudio } from '../platform/audioPlayer.ts';
+import { playDesktopUiSound } from '../platform/uiFeedback.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface DictationViewProps {
@@ -54,8 +56,10 @@ function pickDictationCohort(
 export function DictationView({ isCompact }: DictationViewProps) {
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const toggleAccentMode = useMoraUiStore((s) => s.toggleAccentMode);
+  const soundEffectsEnabled = useMoraUiStore((s) => s.soundEffectsEnabled);
   const setRoute = useMoraUiStore((s) => s.setRoute);
   const study = useMoraStudyStore();
+  const completeChimeRef = useRef(false);
 
   const [batchIndex, setBatchIndex] = useState(0);
   const [inputMode, setInputMode] = useState<'canvas' | 'keyboard'>('canvas');
@@ -115,6 +119,19 @@ export function DictationView({ isCompact }: DictationViewProps) {
       speakCurrent();
     }
   }, [session.phase, currentWord, speakCurrent]);
+
+  useEffect(() => {
+    if (session.phase === 'completed' && !completeChimeRef.current) {
+      completeChimeRef.current = true;
+      playDesktopUiSound('complete', soundEffectsEnabled);
+    } else if (session.phase !== 'completed') {
+      completeChimeRef.current = false;
+    }
+  }, [session.phase, soundEffectsEnabled]);
+
+  useEffect(() => {
+    return () => stopDesktopAudio();
+  }, []);
 
   const dispatch = useCallback(
     (action: Parameters<typeof reduceDictationSession>[1]) => {
@@ -493,13 +510,14 @@ export function DictationView({ isCompact }: DictationViewProps) {
                         <button
                           type="button"
                           className={`mora-dictation-mark-btn ${item.mark === 'correct' ? 'is-good' : ''}`}
-                          onClick={() =>
+                          onClick={() => {
+                            playDesktopUiSound('correct', soundEffectsEnabled);
                             dispatch({
                               type: 'MARK_RESULT',
                               wordId: item.wordId,
                               mark: 'correct',
-                            })
-                          }
+                            });
+                          }}
                           aria-label={`标记 ${w.word} 拼写正确`}
                         >
                           <Check size={14} strokeWidth={2} />
@@ -507,13 +525,14 @@ export function DictationView({ isCompact }: DictationViewProps) {
                         <button
                           type="button"
                           className={`mora-dictation-mark-btn ${item.mark === 'wrong' ? 'is-again' : ''}`}
-                          onClick={() =>
+                          onClick={() => {
+                            playDesktopUiSound('wrong', soundEffectsEnabled);
                             dispatch({
                               type: 'MARK_RESULT',
                               wordId: item.wordId,
                               mark: 'wrong',
-                            })
-                          }
+                            });
+                          }}
                           aria-label={`标记 ${w.word} 待加强`}
                         >
                           <X size={14} strokeWidth={2} />

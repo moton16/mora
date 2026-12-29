@@ -1,7 +1,10 @@
 import { Slot, usePathname, useRouter } from 'expo-router';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
+import { useMoraMotion } from '../../motion/useMoraMotion.ts';
 import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
 
 const TABS = [
@@ -18,6 +21,7 @@ const TABS = [
  */
 export default function TabsLayout() {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const layout = useBreakpoint();
   const pathname = usePathname();
   const router = useRouter();
@@ -40,9 +44,13 @@ export default function TabsLayout() {
             {TABS.map((tab) => {
               const active = activeKey === tab.key;
               return (
-                <Pressable
+                <MoraPressable
                   key={tab.key}
-                  onPress={() => router.replace(tab.href)}
+                  feedback="tap"
+                  scaleTo={0.95}
+                  onPress={() => {
+                    if (!active) router.replace(tab.href);
+                  }}
                   style={[
                     styles.railBtn,
                     active && { backgroundColor: theme.colors.bgCardElevated },
@@ -59,7 +67,7 @@ export default function TabsLayout() {
                   >
                     {tab.label}
                   </Text>
-                </Pressable>
+                </MoraPressable>
               );
             })}
           </View>
@@ -88,9 +96,14 @@ export default function TabsLayout() {
         {TABS.map((tab) => {
           const active = activeKey === tab.key;
           return (
-            <Pressable
+            <MoraPressable
               key={tab.key}
-              onPress={() => router.replace(tab.href)}
+              feedback="tap"
+              scaleTo={0.96}
+              noRipple
+              onPress={() => {
+                if (!active) router.replace(tab.href);
+              }}
               style={styles.bottomBtn}
             >
               <Text
@@ -105,9 +118,12 @@ export default function TabsLayout() {
                 {tab.label}
               </Text>
               {active && (
-                <View style={[styles.activeBar, { backgroundColor: theme.colors.accentPrimary }]} />
+                <Animated.View
+                  entering={motion.reduced ? undefined : FadeIn.duration(140)}
+                  style={[styles.activeBar, { backgroundColor: theme.colors.accentPrimary }]}
+                />
               )}
-            </Pressable>
+            </MoraPressable>
           );
         })}
       </View>

@@ -1,32 +1,47 @@
+import {
+  CATALOG_SOURCE_PRESETS,
+  type CatalogAudioPack,
+  type CatalogDictionaryPack,
+  type CatalogSourceConfig,
+  type CatalogSourcePresetId,
+  DEFAULT_CATALOG_SOURCE,
+  DEFAULT_RESOURCE_CATALOG,
+  formatResourceSize,
+  parseResourceCatalog,
+  type ResourceCatalogV1,
+  resolveCatalogAssetUrl,
+  resolveWordbookPackages,
+} from '@mora/core/catalog';
 import { auditThemeContrast, exportThemeJson } from '@mora/core/theme';
 import {
   ArrowLeft,
+  BookOpen,
   Check,
   ChevronRight,
   Cloud,
   Copy,
   Download,
-  HardDrive,
-  Radio,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
   Trash2,
   Upload,
+  Volume2,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { SAMPLE_CUSTOM_THEME_JSON } from '../data/sampleWords.ts';
 import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import {
   isTauriRuntime,
-  type TauriLanShareStatus,
+  listenDownloadProgress,
+  type TauriDownloadProgressEvent,
+  tauriDeleteAudioPack,
+  tauriDownloadOfflineAsset,
   tauriExportAnki,
   tauriExportObsidian,
+  tauriFetchCatalogJson,
   tauriImportAnki,
   tauriImportOfflineAsset,
-  tauriLanShareStart,
-  tauriLanShareStatus,
-  tauriLanShareStop,
 } from '../platform/tauriBridge.ts';
 import {
   DEFAULT_WEBDAV_URL,
@@ -55,10 +70,42 @@ const SYNC_MODE_OPTIONS: readonly { id: DesktopSyncMode; label: string }[] = [
   { id: 'manual', label: '仅手动' },
 ] as const;
 
-type SettingsSubPage = 'root' | 'theme' | 'sync' | 'tools';
+type SettingsSubPage = 'root' | 'catalog' | 'theme' | 'sync' | 'tools';
+
+const CATALOG_SOURCE_STORAGE_KEY = 'mora.catalogSource.v1';
+
+function loadSavedCatalogSource(): CatalogSourceConfig {
+  try {
+    const raw = window.localStorage.getItem(CATALOG_SOURCE_STORAGE_KEY);
+    if (!raw) return DEFAULT_CATALOG_SOURCE;
+    const parsed = JSON.parse(raw) as Partial<CatalogSourceConfig>;
+    if (
+      parsed.sourceId === 'github_direct' ||
+      parsed.sourceId === 'mirror_ghfast' ||
+      parsed.sourceId === 'mirror_ghproxy' ||
+      parsed.sourceId === 'custom'
+    ) {
+      return {
+        sourceId: parsed.sourceId,
+        customBaseUrl: typeof parsed.customBaseUrl === 'string' ? parsed.customBaseUrl : '',
+      };
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return DEFAULT_CATALOG_SOURCE;
+}
+
+function saveCatalogSource(cfg: CatalogSourceConfig): void {
+  try {
+    window.localStorage.setItem(CATALOG_SOURCE_STORAGE_KEY, JSON.stringify(cfg));
+  } catch {
+    // ignore storage failures
+  }
+}
 
 function formatBytesMb(bytes: number): string {
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return formatResourceSize(bytes);
 }
 
 export function SettingsView() {
@@ -68,6 +115,9 @@ export function SettingsView() {
   const manualGlassAlpha = useMoraUiStore((s) => s.manualGlassAlpha);
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const showSyllablesOnReveal = useMoraUiStore((s) => s.showSyllablesOnReveal);
+  const soundEffectsEnabled = useMoraUiStore((s) => s.soundEffectsEnabled);
+  const autoPlayAudio = useMoraUiStore((s) => s.autoPlayAudio);
+  const reducedMotion = useMoraUiStore((s) => s.reducedMotion);
   const fontStyle = useMoraUiStore((s) => s.fontStyle);
   const wordSize = useMoraUiStore((s) => s.wordSize);
   const groupSize = useMoraUiStore((s) => s.groupSize);
@@ -79,10 +129,14 @@ export function SettingsView() {
   const importCustomTheme = useMoraUiStore((s) => s.importCustomTheme);
   const setAccentMode = useMoraUiStore((s) => s.setAccentMode);
   const toggleSyllablesOnReveal = useMoraUiStore((s) => s.toggleSyllablesOnReveal);
+  const setSoundEffectsEnabled = useMoraUiStore((s) => s.setSoundEffectsEnabled);
+  const setAutoPlayAudio = useMoraUiStore((s) => s.setAutoPlayAudio);
+  const setReducedMotion = useMoraUiStore((s) => s.setReducedMotion);
   const setFontStyle = useMoraUiStore((s) => s.setFontStyle);
   const setWordSize = useMoraUiStore((s) => s.setWordSize);
   const setGroupSize = useMoraUiStore((s) => s.setGroupSize);
   const setMemoryPace = useMoraUiStore((s) => s.setMemoryPace);
+  const setActiveBookIdUi = useMoraUiStore((s) => s.setActiveBookId);
   const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
 
   const study = useMoraStudyStore();
@@ -113,13 +167,18 @@ export function SettingsView() {
     text: string;
   } | null>(null);
 
+  // Catalog & offline packs state
+  const [catalog, setCatalog] = useState<ResourceCatalogV1>(DEFAULT_RESOURCE_CATALOG);
+  const [catalogSource, setCatalogSource] = useState<CatalogSourceConfig>(loadSavedCatalogSource);
+  const [catalogRefreshing, setCatalogRefreshing] = useState(false);
+  const [downloadBusyId, setDownloadBusyId] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<TauriDownloadProgressEvent | null>(null);
+  const [showLocalImport, setShowLocalImport] = useState(false);
   const [assetPath, setAssetPath] = useState('');
   const [assetBusy, setAssetBusy] = useState(false);
   const [assetFeedback, setAssetFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
     null,
   );
-  const [lanStatus, setLanStatus] = useState<TauriLanShareStatus | null>(null);
-  const [lanBusy, setLanBusy] = useState(false);
 
   const [obsVaultPath, setObsVaultPath] = useState('');
   const [obsSubfolder, setObsSubfolder] = useState('Mora Archive');
@@ -145,11 +204,16 @@ export function SettingsView() {
   }, [study.syncConfig]);
 
   useEffect(() => {
-    if (subPage === 'tools' && isTauriRuntime()) {
-      void tauriLanShareStatus()
-        .then(setLanStatus)
-        .catch(() => undefined);
-    }
+    if (subPage !== 'catalog' || !isTauriRuntime()) return;
+    let dispose: (() => void) | null = null;
+    void listenDownloadProgress((ev) => {
+      setDownloadProgress(ev);
+    }).then((unlisten) => {
+      dispose = unlisten;
+    });
+    return () => {
+      dispose?.();
+    };
   }, [subPage]);
 
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
@@ -260,6 +324,142 @@ export function SettingsView() {
     }
   };
 
+  const updateCatalogSource = (next: CatalogSourceConfig) => {
+    setCatalogSource(next);
+    saveCatalogSource(next);
+  };
+
+  const handleRefreshCatalog = async () => {
+    setCatalogRefreshing(true);
+    setAssetFeedback(null);
+    try {
+      const url = resolveCatalogAssetUrl(catalogSource, 'catalog.json');
+      let jsonText: string;
+      if (isTauriRuntime()) {
+        jsonText = await tauriFetchCatalogJson(url);
+      } else {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`拉取清单失败（状态码 ${res.status}）`);
+        jsonText = await res.text();
+      }
+      const parsed = parseResourceCatalog(JSON.parse(jsonText));
+      setCatalog(parsed);
+      setAssetFeedback({
+        kind: 'ok',
+        text: `已更新词书清单，共 ${parsed.wordbooks.length} 本词书`,
+      });
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '拉取词书清单失败，可切换下载线路重试',
+      });
+    } finally {
+      setCatalogRefreshing(false);
+    }
+  };
+
+  const handleDownloadDictionary = async (dictPack: CatalogDictionaryPack, bookId?: string) => {
+    if (!isTauriRuntime()) {
+      setAssetFeedback({ kind: 'error', text: '请在桌面端应用中下载离线词书' });
+      return;
+    }
+    setDownloadBusyId(dictPack.id);
+    setDownloadProgress(null);
+    setAssetFeedback(null);
+    try {
+      const url = resolveCatalogAssetUrl(catalogSource, dictPack.fileName);
+      const res = await tauriDownloadOfflineAsset({
+        kind: 'words_db',
+        id: dictPack.id,
+        url,
+        expectedSha256: dictPack.sha256,
+        expectedSizeBytes: dictPack.sizeBytes,
+      });
+      await study.reloadOfflineAssets();
+      if (bookId) {
+        setActiveBookIdUi(bookId);
+        await study.selectWordbook(bookId);
+      }
+      setAssetFeedback({
+        kind: 'ok',
+        text: `词书已下载就绪（${res.entryCount.toLocaleString()} 词，${formatBytesMb(res.fileSizeBytes)}）`,
+      });
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDownloadBusyId(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDownloadAudioPack = async (audioPack: CatalogAudioPack) => {
+    if (!isTauriRuntime()) {
+      setAssetFeedback({ kind: 'error', text: '请在桌面端应用中下载离线语音包' });
+      return;
+    }
+    setDownloadBusyId(audioPack.packId);
+    setDownloadProgress(null);
+    setAssetFeedback(null);
+    try {
+      const url = resolveCatalogAssetUrl(catalogSource, audioPack.fileName);
+      const res = await tauriDownloadOfflineAsset({
+        kind: 'mpack',
+        id: audioPack.packId,
+        url,
+        expectedSha256: audioPack.sha256,
+        expectedSizeBytes: audioPack.sizeBytes,
+      });
+      await study.reloadOfflineAssets();
+      setAssetFeedback({
+        kind: 'ok',
+        text: `已下载「${audioPack.name}」（${res.entryCount.toLocaleString()} 条，${formatBytesMb(res.fileSizeBytes)}）`,
+      });
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDownloadBusyId(null);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handleDownloadBookWithAudio = async (bookId: string) => {
+    const resolved = resolveWordbookPackages(catalog, bookId);
+    if (!resolved) return;
+    if (!study.wordsDb) {
+      await handleDownloadDictionary(resolved.dictionaryPack, bookId);
+    }
+    if (
+      resolved.audioPack &&
+      !study.audioPacks.some((p) => p.packId === resolved.audioPack?.packId)
+    ) {
+      await handleDownloadAudioPack(resolved.audioPack);
+    }
+  };
+
+  const handleRemoveAudioPack = async (packId: string) => {
+    if (!isTauriRuntime()) return;
+    setDownloadBusyId(packId);
+    setAssetFeedback(null);
+    try {
+      await tauriDeleteAudioPack(packId);
+      await study.reloadOfflineAssets();
+      setAssetFeedback({ kind: 'ok', text: '已移除离线语音包并释放存储空间' });
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setDownloadBusyId(null);
+    }
+  };
+
   const handleImportOfflineAsset = async () => {
     if (!isTauriRuntime()) {
       setAssetFeedback({ kind: 'error', text: '请在桌面端应用中导入本地词典或语音包' });
@@ -274,8 +474,6 @@ export function SettingsView() {
     try {
       const res = await tauriImportOfflineAsset(assetPath.trim());
       await study.reloadOfflineAssets();
-      const updatedLan = await tauriLanShareStatus().catch(() => null);
-      if (updatedLan) setLanStatus(updatedLan);
       setAssetPath('');
       setAssetFeedback({
         kind: 'ok',
@@ -291,30 +489,6 @@ export function SettingsView() {
       });
     } finally {
       setAssetBusy(false);
-    }
-  };
-
-  const handleToggleLanShare = async () => {
-    if (!isTauriRuntime()) {
-      setAssetFeedback({ kind: 'error', text: '请在桌面端应用中开启局域网传包' });
-      return;
-    }
-    setLanBusy(true);
-    setAssetFeedback(null);
-    try {
-      if (lanStatus?.running) {
-        await tauriLanShareStop();
-        setLanStatus(await tauriLanShareStatus());
-      } else {
-        setLanStatus(await tauriLanShareStart());
-      }
-    } catch (err) {
-      setAssetFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      setLanBusy(false);
     }
   };
 
@@ -411,6 +585,262 @@ export function SettingsView() {
     }
   };
 
+  if (subPage === 'catalog') {
+    const installedPackIds = new Set(study.audioPacks.map((p) => p.packId));
+    const hasDict = Boolean(study.wordsDb);
+    const sourceOptions: readonly { id: CatalogSourcePresetId; label: string }[] = [
+      ...CATALOG_SOURCE_PRESETS.map((p) => ({ id: p.id as CatalogSourcePresetId, label: p.label })),
+      { id: 'custom', label: '自定义' },
+    ];
+
+    return (
+      <div className="mora-page-container">
+        <header className="mora-page-header is-subpage">
+          <button
+            type="button"
+            className="mora-icon-btn"
+            onClick={() => setSubPage('root')}
+            aria-label="返回设置"
+          >
+            <ArrowLeft size={18} strokeWidth={1.7} />
+          </button>
+          <h1 className="mora-page-title">词书与离线语音</h1>
+        </header>
+
+        <div className="mora-settings-stack">
+          <section className="mora-surface-card mora-tool-section-card" aria-label="下载线路">
+            <div className="mora-tool-section-head">
+              <h2 className="mora-tool-section-title">下载线路</h2>
+              <button
+                type="button"
+                className="mora-subtle-btn"
+                disabled={catalogRefreshing || downloadBusyId !== null}
+                onClick={() => void handleRefreshCatalog()}
+              >
+                <RefreshCw
+                  size={13}
+                  strokeWidth={1.7}
+                  className={catalogRefreshing ? 'is-spin' : ''}
+                />
+                <span>{catalogRefreshing ? '刷新中…' : '刷新清单'}</span>
+              </button>
+            </div>
+            <div className="mora-seg-control mora-catalog-source-seg">
+              {sourceOptions.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={catalogSource.sourceId === opt.id ? 'is-active' : ''}
+                  onClick={() => updateCatalogSource({ ...catalogSource, sourceId: opt.id })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {catalogSource.sourceId === 'custom' && (
+              <label className="mora-form-field">
+                <span className="mora-form-label">自定义镜像或对象存储基址</span>
+                <input
+                  type="url"
+                  className="mora-text-input"
+                  value={catalogSource.customBaseUrl}
+                  onChange={(e) =>
+                    updateCatalogSource({ ...catalogSource, customBaseUrl: e.target.value })
+                  }
+                  placeholder="例如 https://your-cdn.example.com/mora/data-v1"
+                />
+              </label>
+            )}
+            <p className="mora-tool-hint">
+              词书与配套语音均支持断网使用；如直连较慢，可直接切换镜像线路。存储目录：
+              {study.dataDirPath ?? 'D:\\MoraData'}。
+            </p>
+          </section>
+
+          {downloadProgress && downloadBusyId && (
+            <section className="mora-surface-card mora-tool-section-card" aria-label="下载进度">
+              <div className="mora-tool-section-head">
+                <strong className="mora-tool-section-title">
+                  {downloadProgress.kind === 'words_db'
+                    ? '正在下载离线词典…'
+                    : '正在下载离线语音包…'}
+                </strong>
+                <span className="mora-list-meta">
+                  {formatBytesMb(downloadProgress.bytesWritten)} /{' '}
+                  {formatBytesMb(downloadProgress.totalBytes)} · {downloadProgress.percent}%
+                </span>
+              </div>
+              <div className="mora-catalog-progress-track">
+                <div
+                  className="mora-catalog-progress-fill"
+                  style={{ width: `${downloadProgress.percent}%` }}
+                />
+              </div>
+            </section>
+          )}
+
+          {assetFeedback && (
+            <p
+              className={`mora-status-feedback ${assetFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
+            >
+              {assetFeedback.text}
+            </p>
+          )}
+
+          <section className="mora-surface-card mora-tool-section-card" aria-label="词书列表">
+            <div className="mora-tool-section-head">
+              <div className="mora-sync-status-title-row">
+                <BookOpen size={16} strokeWidth={1.7} className="mora-list-icon" />
+                <h2 className="mora-tool-section-title">词书目录</h2>
+              </div>
+              <span className="mora-list-meta">{hasDict ? '离线词典已就绪' : '未下载词典'}</span>
+            </div>
+
+            <div className="mora-catalog-list">
+              {catalog.wordbooks.map((book) => {
+                const resolved = resolveWordbookPackages(catalog, book.id);
+                const audioPack = resolved?.audioPack ?? null;
+                const audioInstalled = audioPack ? installedPackIds.has(audioPack.packId) : false;
+                const isActive = study.activeBookId === book.id;
+                const isBusy = downloadBusyId !== null;
+
+                return (
+                  <div key={book.id} className="mora-catalog-item">
+                    <div className="mora-catalog-item-head">
+                      <div>
+                        <div className="mora-catalog-item-title-row">
+                          <strong>{book.name}</strong>
+                          {isActive && <span className="mora-catalog-badge is-active">在学中</span>}
+                        </div>
+                        <p className="mora-catalog-item-desc">{book.description}</p>
+                      </div>
+                      <span className="mora-list-meta">{book.wordCount.toLocaleString()} 词</span>
+                    </div>
+
+                    <div className="mora-catalog-item-actions">
+                      {!hasDict && resolved ? (
+                        <>
+                          <button
+                            type="button"
+                            className="mora-primary-btn"
+                            disabled={isBusy}
+                            onClick={() =>
+                              void handleDownloadDictionary(resolved.dictionaryPack, book.id)
+                            }
+                          >
+                            <Download size={14} strokeWidth={1.7} />
+                            <span>
+                              下载词书（{formatBytesMb(resolved.dictionaryPack.sizeBytes)}）
+                            </span>
+                          </button>
+                          {audioPack && (
+                            <button
+                              type="button"
+                              className="mora-subtle-btn"
+                              disabled={isBusy}
+                              onClick={() => void handleDownloadBookWithAudio(book.id)}
+                            >
+                              <span>含配套语音</span>
+                            </button>
+                          )}
+                        </>
+                      ) : !isActive ? (
+                        <button
+                          type="button"
+                          className="mora-subtle-btn"
+                          onClick={() => {
+                            setActiveBookIdUi(book.id);
+                            void study.selectWordbook(book.id);
+                          }}
+                        >
+                          <span>设为在学</span>
+                        </button>
+                      ) : null}
+                    </div>
+
+                    {audioPack && (
+                      <div className="mora-catalog-audio-row">
+                        <div className="mora-catalog-audio-meta">
+                          <Volume2 size={14} strokeWidth={1.7} className="mora-list-icon" />
+                          <span>
+                            配套离线语音 · {formatBytesMb(audioPack.sizeBytes)}（含美/英音与例句）
+                          </span>
+                        </div>
+                        {audioInstalled ? (
+                          <div className="mora-catalog-audio-btns">
+                            <span className="mora-catalog-badge is-good">已配套</span>
+                            <button
+                              type="button"
+                              className="mora-subtle-btn"
+                              disabled={isBusy}
+                              onClick={() => void handleRemoveAudioPack(audioPack.packId)}
+                            >
+                              <Trash2 size={13} strokeWidth={1.7} />
+                              <span>移除</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            className="mora-subtle-btn"
+                            disabled={isBusy}
+                            onClick={() => void handleDownloadAudioPack(audioPack)}
+                          >
+                            <Download size={13} strokeWidth={1.7} />
+                            <span>
+                              {downloadBusyId === audioPack.packId ? '下载中…' : '下载语音'}
+                            </span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="mora-surface-card mora-grouped-list" aria-label="本机离线导入">
+            <button
+              type="button"
+              className="mora-list-row"
+              onClick={() => setShowLocalImport((v) => !v)}
+            >
+              <span>从本机文件导入（无网兜底）</span>
+              <span className="mora-list-meta">{showLocalImport ? '收起' : '展开'}</span>
+            </button>
+
+            {showLocalImport && (
+              <div className="mora-tool-section-card">
+                <label className="mora-form-field">
+                  <span className="mora-form-label">本地文件路径（.mpack 或 words.db）</span>
+                  <input
+                    type="text"
+                    className="mora-text-input"
+                    value={assetPath}
+                    onChange={(e) => setAssetPath(e.target.value)}
+                    placeholder="例如 D:\Downloads\ky-cet6-v1.mpack"
+                  />
+                </label>
+                <div className="mora-sync-actions">
+                  <button
+                    type="button"
+                    className="mora-subtle-btn"
+                    disabled={assetBusy}
+                    onClick={() => void handleImportOfflineAsset()}
+                  >
+                    <Upload size={14} strokeWidth={1.7} />
+                    <span>{assetBusy ? '校验导入中…' : '导入到本地'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
+
   if (subPage === 'tools') {
     const validLogsApprox = study.reviewLogs.length;
     return (
@@ -462,83 +892,7 @@ export function SettingsView() {
             )}
           </section>
 
-          {/* 2. Offline packs & LAN transfer */}
-          <section
-            className="mora-surface-card mora-tool-section-card"
-            aria-label="离线词典与局域网传包"
-          >
-            <div className="mora-tool-section-head">
-              <div className="mora-sync-status-title-row">
-                <HardDrive size={16} strokeWidth={1.7} className="mora-list-icon" />
-                <h2 className="mora-tool-section-title">离线词库与局域网传包</h2>
-              </div>
-              <span className="mora-list-meta">{study.audioPacks.length} 个语音包</span>
-            </div>
-            <p className="mora-tool-hint">
-              数据目录：{study.dataDirPath ?? 'D:\\MoraData'}。可从本机导入词典与语音包，或在同
-              Wi-Fi 下直接发给手机和平板。
-            </p>
-
-            <label className="mora-form-field">
-              <span className="mora-form-label">导入本地词库或语音包（.mpack / words.db）</span>
-              <input
-                type="text"
-                className="mora-text-input"
-                value={assetPath}
-                onChange={(e) => setAssetPath(e.target.value)}
-                placeholder="例如 D:\Downloads\ky-cet6-v1.mpack"
-              />
-            </label>
-
-            <div className="mora-sync-actions">
-              <button
-                type="button"
-                className="mora-subtle-btn"
-                disabled={assetBusy}
-                onClick={() => void handleImportOfflineAsset()}
-              >
-                <Upload size={14} strokeWidth={1.7} />
-                <span>{assetBusy ? '校验导入中…' : '导入到本地'}</span>
-              </button>
-              <button
-                type="button"
-                className="mora-primary-btn"
-                disabled={lanBusy}
-                onClick={() => void handleToggleLanShare()}
-              >
-                <Radio size={14} strokeWidth={1.7} />
-                <span>{lanStatus?.running ? '停止局域网传包' : '局域网发送到手机 / 平板'}</span>
-              </button>
-            </div>
-
-            {lanStatus?.running && (
-              <div className="mora-lan-banner">
-                <span className="mora-form-label">
-                  在手机 / 平板端「设置 → 离线资源 → 局域网接收」输入以下信息：
-                </span>
-                <div className="mora-lan-url">服务地址：{lanStatus.url}</div>
-                <div className="mora-lan-code">{lanStatus.token}</div>
-                <span className="mora-tool-hint">
-                  可传输：
-                  {lanStatus.files.length > 0
-                    ? lanStatus.files
-                        .map((f) => `${f.name}（${formatBytesMb(f.sizeBytes)}）`)
-                        .join('、')
-                    : '暂无可传文件'}
-                </span>
-              </div>
-            )}
-
-            {assetFeedback && (
-              <p
-                className={`mora-status-feedback ${assetFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
-              >
-                {assetFeedback.text}
-              </p>
-            )}
-          </section>
-
-          {/* 3. Obsidian export */}
+          {/* 2. Obsidian export */}
           <section
             className="mora-surface-card mora-tool-section-card"
             aria-label="Obsidian 笔记导出"
@@ -1123,6 +1477,45 @@ export function SettingsView() {
               ))}
             </div>
           </div>
+
+          <div className="mora-setting-row">
+            <span className="mora-row-label">自动朗读单词</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={autoPlayAudio}
+              className={`mora-switch ${autoPlayAudio ? 'is-on' : ''}`}
+              onClick={() => setAutoPlayAudio(!autoPlayAudio)}
+            >
+              <span className="mora-switch-thumb" />
+            </button>
+          </div>
+
+          <div className="mora-setting-row">
+            <span className="mora-row-label">按键音效</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={soundEffectsEnabled}
+              className={`mora-switch ${soundEffectsEnabled ? 'is-on' : ''}`}
+              onClick={() => setSoundEffectsEnabled(!soundEffectsEnabled)}
+            >
+              <span className="mora-switch-thumb" />
+            </button>
+          </div>
+
+          <div className="mora-setting-row">
+            <span className="mora-row-label">减弱动效</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={reducedMotion}
+              className={`mora-switch ${reducedMotion ? 'is-on' : ''}`}
+              onClick={() => setReducedMotion(!reducedMotion)}
+            >
+              <span className="mora-switch-thumb" />
+            </button>
+          </div>
         </section>
 
         {study.runtimeMode === 'tauri-db' && (
@@ -1149,6 +1542,18 @@ export function SettingsView() {
         )}
 
         <section className="mora-surface-card mora-grouped-list" aria-label="更多设置">
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('catalog')}>
+            <span>词书与离线语音</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">
+                {study.audioPacks.length > 0
+                  ? `${study.audioPacks.length} 个语音包已配套`
+                  : '下载词书与语音'}
+              </span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
           <button type="button" className="mora-list-row" onClick={() => setSubPage('sync')}>
             <span>云同步</span>
             <span className="mora-list-row-right">
@@ -1162,7 +1567,7 @@ export function SettingsView() {
           <button type="button" className="mora-list-row" onClick={() => setSubPage('tools')}>
             <span>数据与工具</span>
             <span className="mora-list-row-right">
-              <span className="mora-list-meta">导入导出 · 校准 · 传包</span>
+              <span className="mora-list-meta">校准 · Obsidian · Anki</span>
               <ChevronRight size={15} strokeWidth={1.65} />
             </span>
           </button>

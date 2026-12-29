@@ -11,6 +11,7 @@ import {
 import type { MobileAuditLogItem } from '../data/starterWords.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { MoraPressable } from './MoraPressable.tsx';
 
 interface AuditHistoryDrawerProps {
   open: boolean;
@@ -87,9 +88,9 @@ export function AuditHistoryDrawer({
                 已手动复习过的词条不会被误撤回
               </Text>
             </View>
-            <Pressable onPress={onClose} style={styles.closeBtn}>
+            <MoraPressable onPress={onClose} feedback="tap" noRipple style={styles.closeBtn}>
               <Text style={[styles.closeText, { color: theme.colors.textSecondary }]}>关闭</Text>
-            </Pressable>
+            </MoraPressable>
           </View>
 
           <ScrollView contentContainerStyle={styles.listContent}>
@@ -143,9 +144,10 @@ export function AuditHistoryDrawer({
                     )}
 
                     <View style={styles.itemFooter}>
-                      <Pressable
+                      <MoraPressable
                         disabled={isFull || busy}
                         onPress={() => void handleRevert(entry.opId)}
+                        feedback="soft"
                         style={[
                           styles.revertBtn,
                           {
@@ -171,7 +173,7 @@ export function AuditHistoryDrawer({
                                 ? '再次尝试撤回其余项'
                                 : '撤回此项'}
                         </Text>
-                      </Pressable>
+                      </MoraPressable>
                     </View>
                   </View>
                 );

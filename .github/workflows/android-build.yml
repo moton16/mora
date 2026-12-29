@@ -80,7 +80,7 @@ jobs:
         working-directory: apps/mobile
         run: npx expo-modules-autolinking search --platform android --json
 
-      - name: Configure Android Release Keystore (when secrets provided)
+      - name: Configure Android Release Keystore (required for release APK)
         if: ${{ (github.event.inputs.variant || 'debug') == 'release' }}
         working-directory: apps/mobile
         env:
@@ -89,11 +89,12 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
-            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; building release APK with default debug signing config."
-            exit 0
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Fixed release signing secrets (ANDROID_KEYSTORE_BASE64/PASSWORD/ALIAS/KEY_PASSWORD) are required so APK upgrades never break existing installs."
+            exit 1
           fi
           echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/mora-release.keystore
+          keytool -list -keystore android/app/mora-release.keystore -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS"
           node -e '
             const fs = require("node:fs");
             const p = "android/app/build.gradle";
@@ -113,6 +114,9 @@ jobs:
                 /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+)signingConfigs\.debug/,
                 "$1signingConfigs.release"
               );
+              if (!text.includes("signingConfigs.release")) {
+                throw new Error("Failed to wire signingConfigs.release into android/app/build.gradle");
+              }
               fs.writeFileSync(p, text, "utf8");
             }
           '
@@ -128,6 +132,7 @@ jobs:
           VARIANT="${{ github.event.inputs.variant || 'debug' }}"
           if [ "$VARIANT" = "release" ]; then
             ./gradlew assembleRelease --no-daemon --stacktrace
+            keytool -printcert -jarfile app/build/outputs/apk/release/app-release.apk | grep -E "Owner:|SHA256:" || true
           else
             ./gradlew assembleDebug --no-daemon --stacktrace
           fi

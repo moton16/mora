@@ -1,9 +1,11 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MoraAudio } from '../../../modules/mora-native/src/index.ts';
 import { resolveMpackUriFromWordsDb } from '../../audio/audioResolver.ts';
 import { AuditHistoryDrawer } from '../../components/AuditHistoryDrawer.tsx';
+import { MoraToast } from '../../components/MoraMotionParts.tsx';
+import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { type MobileArticleItem, SAMPLE_MOBILE_ARTICLE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
@@ -80,7 +82,7 @@ export default function ContentScreen() {
     }
 
     if (tracks.length === 0) {
-      setStatusMsg('尚未导入离线音频包，推送后即可开启锁屏随身听');
+      setStatusMsg('尚未下载离线语音包，请在「设置 → 词书与离线语音」下载后开启随身听');
       return;
     }
     await MoraAudio.startWalkman(tracks, {
@@ -104,7 +106,8 @@ export default function ContentScreen() {
         <View style={[styles.inner, layout.tier === 'expanded' && { maxWidth: 840 }]}>
           <View style={styles.headerRow}>
             <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>我的内容</Text>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={() => setHistoryOpen(true)}
               style={[
                 styles.historyBtn,
@@ -118,11 +121,13 @@ export default function ContentScreen() {
                 整理记录
                 {activeAuditCount > 0 ? ` (${activeAuditCount})` : ''}
               </Text>
-            </Pressable>
+            </MoraPressable>
           </View>
 
           <View style={styles.toolRow}>
-            <Pressable
+            <MoraPressable
+              feedback="select"
+              scaleTo={0.98}
               onPress={() => void toggleWalkman()}
               style={[
                 styles.toolCard,
@@ -135,9 +140,11 @@ export default function ContentScreen() {
               <Text style={[styles.toolSub, { color: theme.colors.textMuted }]}>
                 回顾 {study.words.length} 词
               </Text>
-            </Pressable>
+            </MoraPressable>
 
-            <Pressable
+            <MoraPressable
+              feedback="select"
+              scaleTo={0.98}
               onPress={() => router.push('/dictation')}
               style={[
                 styles.toolCard,
@@ -148,7 +155,7 @@ export default function ContentScreen() {
               <Text style={[styles.toolSub, { color: theme.colors.textMuted }]}>
                 听音默写，对照核查
               </Text>
-            </Pressable>
+            </MoraPressable>
           </View>
 
           {statusMsg && (
@@ -164,7 +171,9 @@ export default function ContentScreen() {
             </View>
           )}
 
-          <Pressable
+          <MoraPressable
+            feedback="tap"
+            scaleTo={0.988}
             onPress={() => router.push('/stats')}
             style={[
               styles.sectionCard,
@@ -178,7 +187,7 @@ export default function ContentScreen() {
             <Text style={[styles.toolSub, { color: theme.colors.textSecondary }]}>
               查看近 12 周打卡记录与每日预计复习量
             </Text>
-          </Pressable>
+          </MoraPressable>
 
           <View
             style={[
@@ -196,8 +205,11 @@ export default function ContentScreen() {
             </View>
 
             {displayedArticles.slice(0, 6).map((art, idx) => (
-              <Pressable
+              <MoraPressable
                 key={art.id}
+                feedback="tap"
+                scaleTo={0.99}
+                noRipple
                 onPress={() => router.push({ pathname: '/article', params: { id: art.id } })}
                 style={[
                   styles.articleRow,
@@ -225,7 +237,7 @@ export default function ContentScreen() {
                 <Text style={[styles.articleTitle, { color: theme.colors.textPrimary }]}>
                   {art.title}
                 </Text>
-              </Pressable>
+              </MoraPressable>
             ))}
           </View>
 
@@ -237,8 +249,11 @@ export default function ContentScreen() {
           >
             <Text style={[styles.sectionEyebrow, { color: theme.colors.textMuted }]}>在学词表</Text>
             {study.words.slice(0, 8).map((w) => (
-              <Pressable
+              <MoraPressable
                 key={w.id}
+                feedback="tap"
+                scaleTo={0.99}
+                noRipple
                 onPress={() => void study.speakWord(w)}
                 style={[styles.wordRow, { borderTopColor: theme.colors.borderSubtle }]}
               >
@@ -249,7 +264,7 @@ export default function ContentScreen() {
                 >
                   {w.defs[0]?.zh}
                 </Text>
-              </Pressable>
+              </MoraPressable>
             ))}
           </View>
         </View>
@@ -262,11 +277,7 @@ export default function ContentScreen() {
         onRevertOp={study.revertAuditOp}
       />
 
-      {study.toast && (
-        <View style={[styles.toast, { backgroundColor: theme.colors.textPrimary }]}>
-          <Text style={[styles.toastText, { color: theme.colors.bgCard }]}>{study.toast}</Text>
-        </View>
-      )}
+      <MoraToast message={study.toast} bottomOffset={24} />
     </View>
   );
 }
@@ -393,17 +404,5 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     textAlign: 'right',
-  },
-  toast: {
-    position: 'absolute',
-    bottom: 24,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  toastText: {
-    fontSize: 13,
-    fontWeight: '500',
   },
 });

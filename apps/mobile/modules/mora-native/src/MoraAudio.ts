@@ -1,5 +1,8 @@
 import { requireOptionalNativeModule } from 'expo-modules-core';
 
+export type UiSoundCue = 'tap' | 'soft' | 'correct' | 'wrong' | 'complete';
+export type HapticKind = 'tap' | 'select' | 'positive' | 'neutral' | 'negative' | 'complete';
+
 export interface WalkmanTrackInput {
   wordId: string;
   wordUri: string;
@@ -24,6 +27,8 @@ export interface InstalledMpackInfo {
 interface MoraAudioNativeModule {
   playClip(uri: string): Promise<boolean>;
   stopClip(): Promise<boolean>;
+  playUiSound?(cue: UiSoundCue): void;
+  triggerHaptic?(kind: HapticKind): void;
   startWalkman(tracks: WalkmanTrackInput[], config: WalkmanConfigInput): Promise<boolean>;
   pauseWalkman(): Promise<boolean>;
   resumeWalkman(): Promise<boolean>;
@@ -37,6 +42,9 @@ const nativeAudio = requireOptionalNativeModule<MoraAudioNativeModule>('MoraAudi
 
 export const MoraAudio = {
   isNativeAvailable: nativeAudio !== null,
+  isUiFeedbackNativeAvailable:
+    typeof nativeAudio?.playUiSound === 'function' &&
+    typeof nativeAudio?.triggerHaptic === 'function',
 
   async playClip(uri: string): Promise<boolean> {
     if (!nativeAudio) return false;
@@ -46,6 +54,26 @@ export const MoraAudio = {
   async stopClip(): Promise<boolean> {
     if (!nativeAudio) return false;
     return nativeAudio.stopClip();
+  },
+
+  playUiSound(cue: UiSoundCue): void {
+    try {
+      if (typeof nativeAudio?.playUiSound === 'function') {
+        nativeAudio.playUiSound(cue);
+      }
+    } catch {
+      // Graceful no-op on older Dev Client APK builds without playUiSound
+    }
+  },
+
+  triggerHaptic(kind: HapticKind): void {
+    try {
+      if (typeof nativeAudio?.triggerHaptic === 'function') {
+        nativeAudio.triggerHaptic(kind);
+      }
+    } catch {
+      // Graceful no-op on older Dev Client APK builds without triggerHaptic
+    }
   },
 
   async startWalkman(

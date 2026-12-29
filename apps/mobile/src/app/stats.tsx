@@ -1,8 +1,9 @@
 import { buildLoadForecast14d, buildStudyCalendar, type ForecastDayPoint } from '@mora/core/fsrs';
 import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoraPressable } from '../components/MoraPressable.tsx';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { paceToDesiredRetention, useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
@@ -75,9 +76,9 @@ export default function StatsScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bgCanvas }}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()} style={styles.backBtn}>
+        <MoraPressable feedback="tap" noRipple onPress={() => router.back()} style={styles.backBtn}>
           <Text style={[styles.backText, { color: theme.colors.textSecondary }]}>返回</Text>
-        </Pressable>
+        </MoraPressable>
         <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>学习统计</Text>
         <View style={{ width: 44 }} />
       </View>
@@ -173,8 +174,11 @@ export default function StatsScreen() {
                     {week.map((cell) => {
                       const opacity = heatCellOpacity(cell.level);
                       return (
-                        <Pressable
+                        <MoraPressable
                           key={cell.dateIso}
+                          feedback="tap"
+                          noRipple
+                          scaleTo={0.9}
                           disabled={cell.isFuturePad}
                           onPress={() => setSelectedDateIso(cell.dateIso)}
                           style={[
@@ -199,7 +203,7 @@ export default function StatsScreen() {
                               ]}
                             />
                           )}
-                        </Pressable>
+                        </MoraPressable>
                       );
                     })}
                   </View>
@@ -225,7 +229,9 @@ export default function StatsScreen() {
                 </Text>
               </View>
               <View style={styles.segRow}>
-                <Pressable
+                <MoraPressable
+                  feedback="select"
+                  scaleTo={0.95}
                   onPress={() => setIncludeNewCards(true)}
                   style={[
                     styles.segBtn,
@@ -245,8 +251,10 @@ export default function StatsScreen() {
                   >
                     含新词
                   </Text>
-                </Pressable>
-                <Pressable
+                </MoraPressable>
+                <MoraPressable
+                  feedback="select"
+                  scaleTo={0.95}
                   onPress={() => setIncludeNewCards(false)}
                   style={[
                     styles.segBtn,
@@ -266,7 +274,7 @@ export default function StatsScreen() {
                   >
                     仅复习
                   </Text>
-                </Pressable>
+                </MoraPressable>
               </View>
             </View>
 
@@ -283,8 +291,11 @@ export default function StatsScreen() {
                       : theme.colors.accentPrimary;
 
                 return (
-                  <Pressable
+                  <MoraPressable
                     key={day.dateIso}
+                    feedback="tap"
+                    noRipple
+                    scaleTo={0.95}
                     onPress={() => setSelectedForecastIdx(idx)}
                     style={[
                       styles.forecastCol,
@@ -332,7 +343,7 @@ export default function StatsScreen() {
                     >
                       {day.isToday ? '今' : day.shortDate.split('/')[1]}
                     </Text>
-                  </Pressable>
+                  </MoraPressable>
                 );
               })}
             </View>

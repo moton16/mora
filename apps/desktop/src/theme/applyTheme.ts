@@ -47,12 +47,13 @@ function tintFromColor(color: string, alpha: number): string {
 export interface ThemeRuntimePrefs {
   fontStyle: 'sans' | 'serif';
   wordSize: 'normal' | 'large';
+  reducedMotion?: boolean;
 }
 
 export function applyThemeToCssVars(
   theme: MoraThemeTokensV1,
   glassSolution?: GlassScrimSolution | null,
-  prefs: ThemeRuntimePrefs = { fontStyle: 'sans', wordSize: 'normal' },
+  prefs: ThemeRuntimePrefs = { fontStyle: 'sans', wordSize: 'normal', reducedMotion: false },
 ): void {
   const root = document.documentElement.style;
   const isGlass = theme.mode === 'wallpaper-glass' && theme.glass.enabled;
@@ -106,10 +107,12 @@ export function applyThemeToCssVars(
   root.setProperty('--mora-radius-btn', `${theme.radius.button}px`);
   root.setProperty('--mora-radius-pill', `${theme.radius.pill}px`);
 
-  const fastMs = theme.motion.reducedMotion ? 0 : theme.motion.durationFastMs;
-  const baseMs = theme.motion.reducedMotion ? 0 : theme.motion.durationBaseMs;
+  const isReduced = Boolean(theme.motion.reducedMotion || prefs.reducedMotion);
+  const fastMs = isReduced ? 0 : theme.motion.durationFastMs;
+  const baseMs = isReduced ? 0 : theme.motion.durationBaseMs;
   root.setProperty('--mora-duration-fast', `${fastMs}ms`);
   root.setProperty('--mora-duration-base', `${baseMs}ms`);
+  document.documentElement.classList.toggle('is-reduced-motion', isReduced);
   root.setProperty('--mora-glass-blur', isGlass ? `${theme.glass.blurSigma}px` : '0px');
   root.setProperty(
     '--mora-shadow-card',

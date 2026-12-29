@@ -1,26 +1,78 @@
 import { getCurrentLearnWord } from '@mora/core/machine';
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeIn,
+  FadeInDown,
+  FadeInUp,
+  LinearTransition,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FloatingScratchpadOverlay } from '../components/FloatingScratchpadOverlay.tsx';
 import { type MobileAuxTabId, MobileWordAuxCard } from '../components/MobileWordAuxCard.tsx';
+import {
+  type ChoiceVisualState,
+  choiceTextColor,
+  MoraChoiceFeedbackBox,
+  MoraOutcomeBadge,
+  MoraSpeakPulse,
+  MoraStageDots,
+  MoraToast,
+  type OutcomeTone,
+} from '../components/MoraMotionParts.tsx';
+import { MoraPressable } from '../components/MoraPressable.tsx';
+import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
+import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
 
 export default function LearnScreen() {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
   const [scratchOpen, setScratchOpen] = useState(false);
   const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
+  const [pendingChoiceId, setPendingChoiceId] = useState<string | null>(null);
+  const [speakPulse, setSpeakPulse] = useState(0);
+
+  const choiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoSpokeKeyRef = useRef<string | null>(null);
+  const summaryChimePlayedRef = useRef(false);
 
   const session = study.learnSession;
   const currentItem = getCurrentLearnWord(session);
   const current =
     (currentItem ? study.words.find((w) => w.id === currentItem.wordId) : null) ?? study.words[0];
+
+  const cardKey = currentItem
+    ? `${currentItem.wordId}-${currentItem.stage}-${currentItem.attempts}`
+    : 'summary';
+
+  const clearPendingChoiceTimer = useCallback(() => {
+    if (choiceTimerRef.current !== null) {
+      clearTimeout(choiceTimerRef.current);
+      choiceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingChoiceTimer();
+      study.stopSpeech();
+    };
+  }, [clearPendingChoiceTimer, study.stopSpeech]);
+
+  useEffect(() => {
+    if (!cardKey) return;
+    clearPendingChoiceTimer();
+    setPendingChoiceId(null);
+    setAuxTab('colloc');
+  }, [cardKey, clearPendingChoiceTimer]);
 
   useEffect(() => {
     if (!study.toast) return;
@@ -28,19 +80,94 @@ export default function LearnScreen() {
     return () => clearTimeout(t);
   }, [study.toast, study.clearToast]);
 
+  // Auto-pronounce new word prompt when enabled
+  useEffect(() => {
+    if (session.status !== 'active' || !currentItem || !current || session.phase !== 'prompt') {
+      return;
+    }
+    if (!study.autoPlayAudio) return;
+    if (autoSpokeKeyRef.current === cardKey) return;
+    autoSpokeKeyRef.current = cardKey;
+    setSpeakPulse((n) => n + 1);
+    void study.speakWord(current);
+  }, [
+    session.status,
+    session.phase,
+    currentItem,
+    current,
+    cardKey,
+    study.autoPlayAudio,
+    study.speakWord,
+  ]);
+
+  // Calm completion cadence chime when finishing a group
+  useEffect(() => {
+    const isSummary = session.status === 'summary' || !currentItem || !current;
+    if (isSummary && !summaryChimePlayedRef.current) {
+      summaryChimePlayedRef.current = true;
+      triggerMobileFeedback('complete');
+    } else if (!isSummary) {
+      summaryChimePlayedRef.current = false;
+    }
+  }, [session.status, currentItem, current]);
+
+  const handleSelectChoice = useCallback(
+    (choiceId: string, isCorrect: boolean) => {
+      if (session.phase !== 'prompt') return;
+
+      // Second tap during brief feedback beat skips straight to reveal (never blocks rapid users)
+      if (pendingChoiceId !== null) {
+        clearPendingChoiceTimer();
+        const committed = pendingChoiceId;
+        setPendingChoiceId(null);
+        void study.dispatchLearn({ type: 'SELECT_CHOICE', choiceId: committed });
+        return;
+      }
+
+      triggerMobileFeedback(isCorrect ? 'correct' : 'wrong');
+
+      if (motion.reduced) {
+        void study.dispatchLearn({ type: 'SELECT_CHOICE', choiceId });
+        return;
+      }
+
+      setPendingChoiceId(choiceId);
+      const delayMs = isCorrect ? 170 : 260;
+      choiceTimerRef.current = setTimeout(() => {
+        choiceTimerRef.current = null;
+        setPendingChoiceId(null);
+        void study.dispatchLearn({ type: 'SELECT_CHOICE', choiceId });
+      }, delayMs);
+    },
+    [session.phase, pendingChoiceId, clearPendingChoiceTimer, motion.reduced, study],
+  );
+
+  const handleSpeakCurrent = useCallback(() => {
+    if (!current) return;
+    triggerMobileFeedback('tap');
+    setSpeakPulse((n) => n + 1);
+    void study.speakWord(current);
+  }, [current, study]);
+
   if (session.status === 'summary' || !currentItem || !current) {
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
-        <View style={styles.centerBox}>
+        <Animated.View
+          entering={
+            motion.reduced ? undefined : FadeInUp.duration(220).easing(Easing.out(Easing.cubic))
+          }
+          style={styles.centerBox}
+        >
           <Text style={[styles.summaryTitle, { color: theme.colors.textPrimary }]}>
             本组新学已完成
           </Text>
           <Text style={[styles.summarySub, { color: theme.colors.textSecondary }]}>
             学会 {session.graduatedCount} 个，标熟 {session.masteredCount} 个
           </Text>
-        </View>
+        </Animated.View>
         <View style={styles.bottomBar}>
-          <Pressable
+          <MoraPressable
+            feedback="tap"
             onPress={() => router.back()}
             style={[
               styles.bottomBtn,
@@ -51,9 +178,13 @@ export default function LearnScreen() {
               返回首页
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
-          </Pressable>
-          <Pressable
-            onPress={() => study.startLearn()}
+          </MoraPressable>
+          <MoraPressable
+            feedback="select"
+            onPress={() => {
+              autoSpokeKeyRef.current = null;
+              study.startLearn();
+            }}
             style={[
               styles.bottomBtn,
               { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
@@ -63,7 +194,7 @@ export default function LearnScreen() {
               再学一组
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-          </Pressable>
+          </MoraPressable>
         </View>
       </SafeAreaView>
     );
@@ -76,25 +207,70 @@ export default function LearnScreen() {
   const completedCount = session.graduatedCount + session.masteredCount;
   const phonetic = study.accentMode === 'us' ? current.phoneticUs : current.phoneticUk;
 
+  // Build concise, calm reveal outcome badge
+  let outcomeBadge: { tone: OutcomeTone; label: string } | null = null;
+  if (revealed) {
+    if (stage === 1) {
+      if (session.selectedChoiceId) {
+        const picked = currentItem.shuffledChoices.find((c) => c.id === session.selectedChoiceId);
+        if (picked?.isCorrect && passed) {
+          outcomeBadge = { tone: 'good', label: '选对了' };
+        } else if (picked && !picked.isCorrect) {
+          outcomeBadge = { tone: 'again', label: `答错了 · 已选「${picked.label}」，稍后重练` };
+        } else {
+          outcomeBadge = { tone: 'again', label: '已改为未掌握 · 稍后重练' };
+        }
+      } else {
+        outcomeBadge = { tone: 'hard', label: '已查看答案 · 稍后重练' };
+      }
+    } else if (passed) {
+      outcomeBadge = {
+        tone: 'good',
+        label: stage === 3 ? '已记住 · 即将加入复习' : '已记住 · 下轮巩固',
+      };
+    } else {
+      outcomeBadge = { tone: 'again', label: '暂不熟悉 · 稍后重练' };
+    }
+  }
+
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
-          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => {
+              study.stopSpeech();
+              router.back();
+            }}
+            style={styles.topBtn}
+          >
             <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
-          </Pressable>
+          </MoraPressable>
           <Text style={[styles.progressText, { color: theme.colors.textMuted }]}>
             {Math.min(completedCount + 1, session.totalCount)} / {session.totalCount}
           </Text>
         </View>
         <View style={styles.topRight}>
-          <Pressable
-            onPress={() => void study.dispatchLearn({ type: 'MARK_MASTERED' })}
+          <MoraPressable
+            feedback="correct"
+            noRipple
+            onPress={() => {
+              clearPendingChoiceTimer();
+              setPendingChoiceId(null);
+              void study.dispatchLearn({ type: 'MARK_MASTERED' });
+            }}
             style={styles.topBtn}
           >
             <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>熟</Text>
-          </Pressable>
-          <Pressable onPress={() => setScratchOpen((v) => !v)} style={styles.topBtn}>
+          </MoraPressable>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => setScratchOpen((v) => !v)}
+            style={styles.topBtn}
+          >
             <Text
               style={[
                 styles.topBtnText,
@@ -105,7 +281,7 @@ export default function LearnScreen() {
             >
               草稿
             </Text>
-          </Pressable>
+          </MoraPressable>
         </View>
       </View>
 
@@ -113,64 +289,81 @@ export default function LearnScreen() {
         style={{ flex: 1 }}
         contentContainerStyle={[styles.canvas, !revealed && styles.canvasFrontCenter]}
       >
-        <View style={styles.canvasInner}>
-          <View style={styles.dotsRow}>
-            {[1, 2, 3].map((idx) => (
-              <View
-                key={idx}
-                style={[
-                  styles.stageDot,
-                  {
-                    backgroundColor:
-                      idx <= stageDotsFilled ? theme.colors.statusGood : theme.colors.borderSubtle,
-                  },
-                ]}
-              />
-            ))}
-          </View>
+        <Animated.View
+          key={cardKey}
+          entering={motion.reduced ? undefined : FadeIn.duration(140)}
+          layout={
+            motion.reduced
+              ? undefined
+              : LinearTransition.duration(180).easing(Easing.out(Easing.cubic))
+          }
+          style={styles.canvasInner}
+        >
+          <MoraStageDots filled={stageDotsFilled} />
 
           <Text style={[styles.headword, { color: theme.colors.textPrimary }]}>
             {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
           </Text>
 
-          <Pressable
-            onPress={() => void study.speakWord(current)}
-            onLongPress={study.toggleAccentMode}
-            style={[
-              styles.phoneticPill,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
-            ]}
-          >
-            <Text style={[styles.accentTag, { color: theme.colors.accentPrimary }]}>
-              {study.accentMode === 'us' ? '美' : '英'}
-            </Text>
-            <Text style={[styles.phoneticText, { color: theme.colors.textSecondary }]}>
-              {phonetic || '朗读'}
-            </Text>
-          </Pressable>
+          <MoraSpeakPulse pulseKey={speakPulse}>
+            <MoraPressable
+              onPress={handleSpeakCurrent}
+              onLongPress={() => {
+                triggerMobileFeedback('toggle');
+                study.toggleAccentMode();
+              }}
+              scaleTo={0.96}
+              style={[
+                styles.phoneticPill,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
+              ]}
+            >
+              <Text style={[styles.accentTag, { color: theme.colors.accentPrimary }]}>
+                {study.accentMode === 'us' ? '美' : '英'}
+              </Text>
+              <Text style={[styles.phoneticText, { color: theme.colors.textSecondary }]}>
+                {phonetic || '朗读'}
+              </Text>
+            </MoraPressable>
+          </MoraSpeakPulse>
 
           {!revealed && stage === 1 && (
             <View style={styles.choiceList}>
               {currentItem.shuffledChoices.map((choice) => {
                 const orig = current.distractors.find((d) => d.id === choice.id);
+                let visualState: ChoiceVisualState = 'idle';
+                if (pendingChoiceId !== null) {
+                  if (choice.isCorrect) visualState = 'correct';
+                  else if (choice.id === pendingChoiceId) visualState = 'wrong';
+                  else visualState = 'dim';
+                }
+
                 return (
-                  <Pressable
+                  <MoraChoiceFeedbackBox
                     key={choice.id}
-                    onPress={() =>
-                      void study.dispatchLearn({ type: 'SELECT_CHOICE', choiceId: choice.id })
-                    }
-                    style={[
-                      styles.choiceBtn,
-                      { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-                    ]}
+                    state={visualState}
+                    baseBg={theme.colors.bgCard}
+                    radius={theme.radius.button}
+                    style={styles.choiceBoxWrap}
                   >
-                    <Text style={[styles.choicePos, { color: theme.colors.textMuted }]}>
-                      {orig?.pos ?? current.primaryPos}
-                    </Text>
-                    <Text style={[styles.choiceZh, { color: theme.colors.textPrimary }]}>
-                      {choice.label}
-                    </Text>
-                  </Pressable>
+                    <MoraPressable
+                      onPress={() => handleSelectChoice(choice.id, choice.isCorrect)}
+                      scaleTo={0.985}
+                      style={styles.choiceBtn}
+                    >
+                      <Text style={[styles.choicePos, { color: theme.colors.textMuted }]}>
+                        {orig?.pos ?? current.primaryPos}
+                      </Text>
+                      <Text
+                        style={[
+                          styles.choiceZh,
+                          { color: choiceTextColor(visualState, theme.colors) },
+                        ]}
+                      >
+                        {choice.label}
+                      </Text>
+                    </MoraPressable>
+                  </MoraChoiceFeedbackBox>
                 );
               })}
             </View>
@@ -178,7 +371,9 @@ export default function LearnScreen() {
 
           {!revealed && stage === 2 && (
             <View style={styles.stageBox}>
-              <Pressable
+              <MoraPressable
+                feedback="tap"
+                scaleTo={0.988}
                 onPress={() => void study.speakExample(current)}
                 style={[
                   styles.exampleCard,
@@ -189,13 +384,17 @@ export default function LearnScreen() {
                   {current.exampleEn}
                 </Text>
                 {session.currentZhHintVisible && (
-                  <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
+                  <Animated.Text
+                    entering={motion.reduced ? undefined : FadeIn.duration(140)}
+                    style={[styles.exampleZh, { color: theme.colors.textSecondary }]}
+                  >
                     {current.exampleZh}
-                  </Text>
+                  </Animated.Text>
                 )}
-              </Pressable>
+              </MoraPressable>
               {!session.currentZhHintVisible && (
-                <Pressable
+                <MoraPressable
+                  feedback="soft"
                   onPress={() => void study.dispatchLearn({ type: 'SHOW_ZH_HINT' })}
                   style={[
                     styles.hintBtn,
@@ -205,7 +404,7 @@ export default function LearnScreen() {
                   <Text style={[styles.hintBtnText, { color: theme.colors.textSecondary }]}>
                     提示一下
                   </Text>
-                </Pressable>
+                </MoraPressable>
               )}
             </View>
           )}
@@ -217,7 +416,18 @@ export default function LearnScreen() {
           )}
 
           {revealed && (
-            <View style={styles.revealStack}>
+            <Animated.View
+              entering={
+                motion.reduced
+                  ? undefined
+                  : FadeInDown.duration(180).easing(Easing.out(Easing.cubic))
+              }
+              style={styles.revealStack}
+            >
+              {outcomeBadge && (
+                <MoraOutcomeBadge tone={outcomeBadge.tone} label={outcomeBadge.label} />
+              )}
+
               <View style={styles.defBlock}>
                 {current.defs.map((d) => (
                   <Text
@@ -240,8 +450,11 @@ export default function LearnScreen() {
                   ? current.examples
                   : [{ id: current.exampleId, en: current.exampleEn, zh: current.exampleZh }]
                 ).map((ex, idx) => (
-                  <Pressable
+                  <MoraPressable
                     key={`${ex.id ?? idx}-${ex.en.slice(0, 16)}`}
+                    feedback="tap"
+                    noRipple
+                    scaleTo={0.99}
                     onPress={() => void study.speakExample(current, ex)}
                     style={
                       idx > 0
@@ -255,7 +468,7 @@ export default function LearnScreen() {
                     <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
                       {ex.zh}
                     </Text>
-                  </Pressable>
+                  </MoraPressable>
                 ))}
               </View>
 
@@ -270,15 +483,20 @@ export default function LearnScreen() {
                 onToggleMasterDerivation={(wid) => void study.toggleMasterDerivation(wid)}
                 onSpeakDerivation={(txt) => void study.speakText(txt)}
               />
-            </View>
+            </Animated.View>
           )}
-        </View>
+        </Animated.View>
       </ScrollView>
 
       <View style={styles.bottomBar}>
         {!revealed && stage === 1 && (
-          <Pressable
-            onPress={() => void study.dispatchLearn({ type: 'PEEK_ANSWER' })}
+          <MoraPressable
+            feedback="soft"
+            onPress={() => {
+              clearPendingChoiceTimer();
+              setPendingChoiceId(null);
+              void study.dispatchLearn({ type: 'PEEK_ANSWER' });
+            }}
             style={[
               styles.bottomBtn,
               { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
@@ -286,12 +504,13 @@ export default function LearnScreen() {
           >
             <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>看答案</Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
-          </Pressable>
+          </MoraPressable>
         )}
 
         {!revealed && stage >= 2 && (
           <>
-            <Pressable
+            <MoraPressable
+              feedback="wrong"
               onPress={() => void study.dispatchLearn({ type: 'MARK_UNKNOWN' })}
               style={[
                 styles.bottomBtn,
@@ -302,8 +521,9 @@ export default function LearnScreen() {
                 不认识
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback="correct"
               onPress={() => void study.dispatchLearn({ type: 'MARK_KNOWN' })}
               style={[
                 styles.bottomBtn,
@@ -312,13 +532,14 @@ export default function LearnScreen() {
             >
               <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>认识</Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </Pressable>
+            </MoraPressable>
           </>
         )}
 
         {revealed && (
           <>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={() => void study.dispatchLearn({ type: 'NEXT' })}
               style={[
                 styles.bottomBtn,
@@ -329,9 +550,10 @@ export default function LearnScreen() {
                 下一词
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </Pressable>
+            </MoraPressable>
             {passed && (
-              <Pressable
+              <MoraPressable
+                feedback="wrong"
                 onPress={() => void study.dispatchLearn({ type: 'OOPS_FORGOT' })}
                 style={[
                   styles.bottomBtn,
@@ -342,7 +564,7 @@ export default function LearnScreen() {
                   记错了
                 </Text>
                 <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
-              </Pressable>
+              </MoraPressable>
             )}
           </>
         )}
@@ -355,11 +577,7 @@ export default function LearnScreen() {
         allowFingerDraw={layout.tier === 'compact'}
       />
 
-      {study.toast && (
-        <View style={[styles.toast, { backgroundColor: theme.colors.textPrimary }]}>
-          <Text style={[styles.toastText, { color: theme.colors.bgCard }]}>{study.toast}</Text>
-        </View>
-      )}
+      <MoraToast message={study.toast} bottomOffset={92} />
     </SafeAreaView>
   );
 }
@@ -393,8 +611,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
   },
-  dotsRow: { flexDirection: 'row', gap: 8 },
-  stageDot: { width: 8, height: 8, borderRadius: 4 },
   headword: { fontSize: 38, fontWeight: '600', letterSpacing: -0.5 },
   phoneticPill: {
     flexDirection: 'row',
@@ -402,10 +618,12 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
+    overflow: 'hidden',
   },
   accentTag: { fontSize: 12, fontWeight: '600' },
   phoneticText: { fontSize: 14 },
   choiceList: { width: '100%', gap: 10, marginTop: 8 },
+  choiceBoxWrap: { overflow: 'hidden' },
   choiceBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -416,12 +634,12 @@ const styles = StyleSheet.create({
   choicePos: { fontSize: 13, width: 32 },
   choiceZh: { flex: 1, fontSize: 15, fontWeight: '500' },
   stageBox: { width: '100%', alignItems: 'center', gap: 12 },
-  exampleCard: { width: '100%', padding: 16, gap: 12 },
+  exampleCard: { width: '100%', padding: 16, gap: 12, overflow: 'hidden' },
   exampleEntry: { gap: 4 },
   exampleDivider: { gap: 4, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   exampleEn: { fontSize: 15, lineHeight: 23 },
   exampleZh: { fontSize: 14, lineHeight: 21 },
-  hintBtn: { paddingHorizontal: 16, paddingVertical: 10 },
+  hintBtn: { paddingHorizontal: 16, paddingVertical: 10, overflow: 'hidden' },
   hintBtnText: { fontSize: 13, fontWeight: '500' },
   bareHint: { fontSize: 14, marginTop: 12 },
   revealStack: { width: '100%', gap: 12 },
@@ -439,19 +657,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: 14,
     gap: 6,
+    overflow: 'hidden',
   },
   bottomBtnText: { fontSize: 15, fontWeight: '500' },
   accentDash: { width: 18, height: 3, borderRadius: 2 },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
   summaryTitle: { fontSize: 22, fontWeight: '600' },
   summarySub: { fontSize: 14 },
-  toast: {
-    position: 'absolute',
-    bottom: 92,
-    alignSelf: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 999,
-  },
-  toastText: { fontSize: 13, fontWeight: '500' },
 });

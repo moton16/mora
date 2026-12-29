@@ -8,13 +8,22 @@ import type { GlobalWordId } from '@mora/core/domain';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import {
+  type ChoiceVisualState,
+  choiceTextColor,
+  MoraChoiceFeedbackBox,
+} from '../components/MoraMotionParts.tsx';
+import { MoraPressable } from '../components/MoraPressable.tsx';
 import {
   type MobileArticleItem,
   type MobileWordCard,
   SAMPLE_MOBILE_ARTICLE,
 } from '../data/starterWords.ts';
+import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
+import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
 
@@ -42,6 +51,7 @@ function formatDateTime(ms: number): string {
  */
 export default function ArticleReaderScreen() {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
@@ -79,6 +89,7 @@ export default function ArticleReaderScreen() {
   }, [article.targetWordIds, parsed.annotatedWordIds, study.wordsById, study.ensureWordHydrated]);
 
   const handleTapWord = async (wordId: GlobalWordId | string, surface?: string) => {
+    triggerMobileFeedback('tap');
     setSelectedWordId(wordId);
     setLookupMissingLabel(null);
     const hydrated = await study.ensureWordHydrated(wordId);
@@ -155,7 +166,9 @@ export default function ArticleReaderScreen() {
               {answeredCount > 0 ? `答对 ${correctCount} / ${items.length}` : `${items.length} 题`}
             </Text>
             {answeredCount > 0 && (
-              <Pressable
+              <MoraPressable
+                feedback="tap"
+                noRipple
                 onPress={() =>
                   setQuizAnswers((prev) => {
                     const next = { ...prev };
@@ -167,7 +180,7 @@ export default function ArticleReaderScreen() {
                 <Text style={[styles.quizResetText, { color: theme.colors.accentPrimary }]}>
                   重做
                 </Text>
-              </Pressable>
+              </MoraPressable>
             )}
           </View>
         </View>
@@ -189,41 +202,58 @@ export default function ArticleReaderScreen() {
                 {q.options.map((opt) => {
                   const isPicked = picked === opt.index;
                   const isCorrectOpt = opt.index === q.answerIndex;
+                  let visualState: ChoiceVisualState = 'idle';
                   let dashColor = 'transparent';
                   if (answered) {
-                    if (isCorrectOpt) dashColor = theme.colors.statusGood;
-                    else if (isPicked) dashColor = theme.colors.statusAgain;
+                    if (isCorrectOpt) {
+                      visualState = 'correct';
+                      dashColor = theme.colors.statusGood;
+                    } else if (isPicked) {
+                      visualState = 'wrong';
+                      dashColor = theme.colors.statusAgain;
+                    } else {
+                      visualState = 'dim';
+                    }
                   }
 
                   return (
-                    <Pressable
+                    <MoraChoiceFeedbackBox
                       key={`${q.id}-opt-${opt.index}`}
-                      disabled={answered}
-                      onPress={() => setQuizAnswers((prev) => ({ ...prev, [q.id]: opt.index }))}
-                      style={[
-                        styles.quizOptBtn,
-                        {
-                          backgroundColor: isPicked
-                            ? theme.colors.bgCardElevated
-                            : theme.colors.bgCanvas,
-                          borderRadius: theme.radius.button,
-                        },
-                      ]}
+                      state={visualState}
+                      baseBg={theme.colors.bgCanvas}
+                      radius={theme.radius.button}
+                      style={{ overflow: 'hidden' }}
                     >
-                      <Text style={[styles.quizOptLetter, { color: theme.colors.textMuted }]}>
-                        {opt.label}
-                      </Text>
-                      <Text style={[styles.quizOptText, { color: theme.colors.textPrimary }]}>
-                        {renderInlineSegments(opt.segments, answered)}
-                      </Text>
-                      <View style={[styles.quizOptDash, { backgroundColor: dashColor }]} />
-                    </Pressable>
+                      <MoraPressable
+                        disabled={answered}
+                        scaleTo={0.986}
+                        onPress={() => {
+                          triggerMobileFeedback(isCorrectOpt ? 'correct' : 'wrong');
+                          setQuizAnswers((prev) => ({ ...prev, [q.id]: opt.index }));
+                        }}
+                        style={styles.quizOptBtn}
+                      >
+                        <Text style={[styles.quizOptLetter, { color: theme.colors.textMuted }]}>
+                          {opt.label}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.quizOptText,
+                            { color: choiceTextColor(visualState, theme.colors) },
+                          ]}
+                        >
+                          {renderInlineSegments(opt.segments, answered)}
+                        </Text>
+                        <View style={[styles.quizOptDash, { backgroundColor: dashColor }]} />
+                      </MoraPressable>
+                    </MoraChoiceFeedbackBox>
                   );
                 })}
               </View>
 
-              {answered && q.explanationSegments.length > 0 && (
-                <View
+              {answered && (
+                <Animated.View
+                  entering={motion.reduced ? undefined : FadeIn.duration(150)}
                   style={[
                     styles.quizExplainBox,
                     {
@@ -247,10 +277,12 @@ export default function ArticleReaderScreen() {
                       ? '回答正确'
                       : `正确答案：${q.options[q.answerIndex]?.label ?? 'A'}`}
                   </Text>
-                  <Text style={[styles.quizExplainText, { color: theme.colors.textSecondary }]}>
-                    {renderInlineSegments(q.explanationSegments)}
-                  </Text>
-                </View>
+                  {q.explanationSegments.length > 0 && (
+                    <Text style={[styles.quizExplainText, { color: theme.colors.textSecondary }]}>
+                      {renderInlineSegments(q.explanationSegments)}
+                    </Text>
+                  )}
+                </Animated.View>
               )}
             </View>
           );
@@ -350,7 +382,8 @@ export default function ArticleReaderScreen() {
           </View>
 
           <View style={styles.lookupActions}>
-            <Pressable
+            <MoraPressable
+              feedback="tap"
               onPress={() => void study.speakWord(word)}
               style={[
                 styles.lookupPillBtn,
@@ -360,8 +393,9 @@ export default function ArticleReaderScreen() {
               <Text style={[styles.lookupPillText, { color: theme.colors.accentPrimary }]}>
                 朗读
               </Text>
-            </Pressable>
-            <Pressable
+            </MoraPressable>
+            <MoraPressable
+              feedback="select"
               onPress={() => void study.toggleMasterDerivation(word.id)}
               style={[
                 styles.lookupPillBtn,
@@ -376,7 +410,7 @@ export default function ArticleReaderScreen() {
               >
                 {isMastered ? '已熟' : '标熟'}
               </Text>
-            </Pressable>
+            </MoraPressable>
           </View>
         </View>
 
@@ -440,17 +474,22 @@ export default function ArticleReaderScreen() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
       <View style={styles.topBar}>
-        <Pressable onPress={() => router.back()} style={styles.topBtn}>
+        <MoraPressable feedback="tap" noRipple onPress={() => router.back()} style={styles.topBtn}>
           <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
-        </Pressable>
+        </MoraPressable>
         <Text numberOfLines={1} style={[styles.topTitle, { color: theme.colors.textSecondary }]}>
           {articleTypeLabel(article.articleType)}
         </Text>
-        <Pressable onPress={study.toggleAccentMode} style={styles.topBtn}>
+        <MoraPressable
+          feedback="toggle"
+          noRipple
+          onPress={study.toggleAccentMode}
+          style={styles.topBtn}
+        >
           <Text style={[styles.topBtnText, { color: theme.colors.accentPrimary }]}>
             {study.accentMode === 'us' ? '美音' : '英音'}
           </Text>
-        </Pressable>
+        </MoraPressable>
       </View>
 
       <View style={[styles.mainWrap, isTabletSplit && styles.mainWrapSplit]}>

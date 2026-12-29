@@ -1,7 +1,7 @@
 import { REVIEW_RATING, type ReviewRating } from '@mora/core/fsrs';
 import { getCurrentReviewEntry, isReviewSpoilerAllowed } from '@mora/core/machine';
 import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
 import { WordDisplay } from '../components/WordDisplay.tsx';
@@ -11,6 +11,8 @@ import {
   useMoraStudyStore,
 } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample, useMoraHotkeys } from '../hotkeys/useMoraHotkeys.ts';
+import { stopDesktopAudio } from '../platform/audioPlayer.ts';
+import { playDesktopUiSound } from '../platform/uiFeedback.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface ReviewViewProps {
@@ -22,6 +24,8 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   const toggleAccentMode = useMoraUiStore((s) => s.toggleAccentMode);
   const showSyllablesOnReveal = useMoraUiStore((s) => s.showSyllablesOnReveal);
   const toggleSyllablesOnReveal = useMoraUiStore((s) => s.toggleSyllablesOnReveal);
+  const soundEffectsEnabled = useMoraUiStore((s) => s.soundEffectsEnabled);
+  const autoPlayAudio = useMoraUiStore((s) => s.autoPlayAudio);
   const extraNewCount = useMoraUiStore((s) => s.extraNewCount);
   const setRoute = useMoraUiStore((s) => s.setRoute);
   const showHotkeysModal = useMoraUiStore((s) => s.showHotkeysModal);
@@ -45,6 +49,16 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
 
   const [auxTab, setAuxTab] = useState<AuxTabId>('colloc');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [speakPulse, setSpeakPulse] = useState(0);
+
+  const autoSpokeKeyRef = useRef<string | null>(null);
+  const completeChimeRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      stopDesktopAudio();
+    };
+  }, []);
 
   useEffect(() => {
     if (!lastToast) return;
@@ -70,16 +84,58 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   // Strict zero-spoiler gate backed by @mora/core/machine
   const revealed = isReviewSpoilerAllowed(reviewSession);
   const hintOpened = reviewSession.usedExampleHint;
-  const pendingRating = reviewSession.pendingCommit?.effectiveRating ?? null;
+  const pendingCommit = reviewSession.pendingCommit;
+  const pendingRating = pendingCommit?.effectiveRating ?? null;
   const noteValue = notesById[current.id] ?? current.noteMd;
   const doneCount = reviewSession.committedWordIds.length + reviewSession.masteredWordIds.length;
+  const cardKey = currentEntry ? `${currentEntry.wordId}-${doneCount}` : 'completed';
+
+  // Auto-pronounce word on prompt entrance when enabled
+  useEffect(() => {
+    if (reviewSession.status !== 'active' || !currentEntry || revealed) return;
+    if (!autoPlayAudio) return;
+    if (autoSpokeKeyRef.current === cardKey) return;
+    autoSpokeKeyRef.current = cardKey;
+    setSpeakPulse((n) => n + 1);
+    speakWordSample(current.word, accentMode, {
+      targetType: 'word',
+      targetId: current.numericId,
+    });
+  }, [
+    reviewSession.status,
+    currentEntry,
+    revealed,
+    autoPlayAudio,
+    cardKey,
+    current.word,
+    current.numericId,
+    accentMode,
+  ]);
+
+  // Calm completion chime
+  useEffect(() => {
+    const isCompleted = reviewSession.status === 'completed' || !currentEntry;
+    if (isCompleted && !completeChimeRef.current) {
+      completeChimeRef.current = true;
+      playDesktopUiSound('complete', soundEffectsEnabled);
+    } else if (!isCompleted) {
+      completeChimeRef.current = false;
+    }
+  }, [reviewSession.status, currentEntry, soundEffectsEnabled]);
 
   const handleChoose = useCallback(
     (rating: ReviewRating) => {
       if (revealed || reviewSession.status !== 'active') return;
+      if (rating === REVIEW_RATING.Again) {
+        playDesktopUiSound('wrong', soundEffectsEnabled);
+      } else if (rating === REVIEW_RATING.Hard || hintOpened) {
+        playDesktopUiSound('soft', soundEffectsEnabled);
+      } else {
+        playDesktopUiSound('correct', soundEffectsEnabled);
+      }
       dispatchReview({ type: 'RATE', rating, nowMs: Date.now() });
     },
-    [revealed, reviewSession.status, dispatchReview],
+    [revealed, reviewSession.status, soundEffectsEnabled, hintOpened, dispatchReview],
   );
 
   const handleAdvance = useCallback(() => {
@@ -88,14 +144,16 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   }, [dispatchReview]);
 
   const handleRegret = useCallback(() => {
+    playDesktopUiSound('wrong', soundEffectsEnabled);
     dispatchReview({ type: 'OOPS_FORGOT', nowMs: Date.now() });
-  }, [dispatchReview]);
+  }, [soundEffectsEnabled, dispatchReview]);
 
   const handleMasterWord = useCallback(() => {
     if (reviewSession.status !== 'active') return;
+    playDesktopUiSound('correct', soundEffectsEnabled);
     dispatchReview({ type: 'MARK_MASTERED', nowMs: Date.now() });
     setAuxTab('colloc');
-  }, [reviewSession.status, dispatchReview]);
+  }, [reviewSession.status, soundEffectsEnabled, dispatchReview]);
 
   const cycleAuxTab = useCallback(() => {
     setAuxTab((prev) => {
@@ -119,12 +177,17 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
       onEnter: () => {
         if (reviewSession.status === 'active' && revealed) handleAdvance();
       },
-      onQ: () =>
-        speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId }),
-      onW: () =>
-        speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId }),
+      onQ: () => {
+        setSpeakPulse((n) => n + 1);
+        speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId });
+      },
+      onW: () => {
+        setSpeakPulse((n) => n + 1);
+        speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId });
+      },
       onE: () => {
         if (reviewSession.status === 'active' && !revealed) {
+          playDesktopUiSound('soft', soundEffectsEnabled);
           dispatchReview({ type: 'REQUEST_EXAMPLE_HINT' });
         }
       },
@@ -139,6 +202,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         } else if (scratchpadOpen) {
           setScratchpadOpen(false);
         } else {
+          stopDesktopAudio();
           setRoute('home');
         }
       },
@@ -148,6 +212,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
       reviewSession.status,
       current.word,
       current.numericId,
+      soundEffectsEnabled,
       handleChoose,
       handleAdvance,
       dispatchReview,
@@ -162,6 +227,20 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   );
 
   useMoraHotkeys(hotkeys, showHotkeysModal);
+
+  let ratingBadge: { tone: 'good' | 'hard' | 'again'; label: string } | null = null;
+  if (revealed && pendingCommit) {
+    if (pendingCommit.effectiveRating === REVIEW_RATING.Again) {
+      ratingBadge = { tone: 'again', label: '忘记了 · 稍后重练' };
+    } else if (pendingCommit.effectiveRating === REVIEW_RATING.Hard) {
+      ratingBadge = {
+        tone: 'hard',
+        label: pendingCommit.downgradedByHint ? '靠例句想起 · 记为模糊' : '模糊 · 缩短复习间隔',
+      };
+    } else {
+      ratingBadge = { tone: 'good', label: '认识' };
+    }
+  }
 
   if (reviewSession.status === 'completed' || !currentEntry) {
     return (
@@ -183,7 +262,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         </header>
 
         <div className="mora-study-scroll">
-          <div className="mora-study-canvas is-front">
+          <div className="mora-study-canvas is-front mora-card-enter">
             <section className="mora-surface-card mora-sentence-prompt-card">
               <div className="mora-home-progress-label">本组复习已完成</div>
               <p className="mora-home-status">
@@ -203,6 +282,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
               type="button"
               className="mora-bar-action"
               onClick={() => {
+                autoSpokeKeyRef.current = null;
                 startReviewSession(extraNewCount);
                 setAuxTab('colloc');
               }}
@@ -223,7 +303,10 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
           <button
             type="button"
             className="mora-icon-btn"
-            onClick={() => setRoute('home')}
+            onClick={() => {
+              stopDesktopAudio();
+              setRoute('home');
+            }}
             aria-label="返回首页"
           >
             <ArrowLeft size={18} strokeWidth={1.7} />
@@ -310,7 +393,10 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
       </header>
 
       <div className="mora-study-scroll">
-        <div className={`mora-study-canvas ${revealed ? 'is-revealed' : 'is-front'}`}>
+        <div
+          key={cardKey}
+          className={`mora-study-canvas mora-card-enter ${revealed ? 'is-revealed' : 'is-front'}`}
+        >
           <WordDisplay
             word={current.word}
             wordNumericId={current.numericId}
@@ -320,6 +406,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
             accentMode={accentMode}
             onToggleAccent={toggleAccentMode}
             showSyllables={revealed && showSyllablesOnReveal}
+            speakPulse={speakPulse}
           />
 
           {!revealed && (
@@ -332,7 +419,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
               {hintOpened ? (
                 <button
                   type="button"
-                  className="mora-surface-card mora-sentence-prompt-card mora-sentence-prompt-btn"
+                  className="mora-surface-card mora-sentence-prompt-card mora-sentence-prompt-btn mora-reveal-enter"
                   onClick={() =>
                     speakWordSample(current.exampleEn, 'us', {
                       targetType: 'example',
@@ -356,7 +443,10 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
                 <button
                   type="button"
                   className="mora-hint-circle-btn"
-                  onClick={() => dispatchReview({ type: 'REQUEST_EXAMPLE_HINT' })}
+                  onClick={() => {
+                    playDesktopUiSound('soft', soundEffectsEnabled);
+                    dispatchReview({ type: 'REQUEST_EXAMPLE_HINT' });
+                  }}
                 >
                   <span className="mora-hint-circle-icon">
                     <Lightbulb size={16} strokeWidth={1.7} />
@@ -368,16 +458,26 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
           )}
 
           {revealed && (
-            <WordAuxCard
-              word={liveWord}
-              activeTab={auxTab}
-              onTabChange={setAuxTab}
-              noteValue={noteValue}
-              onNoteChange={(val) => setWordNote(current.id, val)}
-              derivationStatuses={derivationStatuses}
-              onToggleMasterDerivation={toggleMasterDerivation}
-              showMemoryInfo
-            />
+            <div className="mora-reveal-enter">
+              {ratingBadge && (
+                <div className="mora-choice-feedback">
+                  <span className={`mora-feedback-tag is-${ratingBadge.tone}`}>
+                    {ratingBadge.label}
+                  </span>
+                </div>
+              )}
+
+              <WordAuxCard
+                word={liveWord}
+                activeTab={auxTab}
+                onTabChange={setAuxTab}
+                noteValue={noteValue}
+                onNoteChange={(val) => setWordNote(current.id, val)}
+                derivationStatuses={derivationStatuses}
+                onToggleMasterDerivation={toggleMasterDerivation}
+                showMemoryInfo
+              />
+            </div>
           )}
         </div>
       </div>

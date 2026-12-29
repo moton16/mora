@@ -9,6 +9,7 @@ import {
 } from '@mora/core/theme';
 import { create } from 'zustand';
 import { WORD_BOOKS } from '../data/sampleWords.ts';
+import { loadDesktopFeedbackPrefs, saveDesktopFeedbackPrefs } from '../platform/uiFeedback.ts';
 import { WALLPAPER_PRESETS, type WallpaperPreset } from './applyTheme.ts';
 
 export type ViewportPresetId = 'compact' | 'medium' | 'tablet' | 'desktop';
@@ -48,6 +49,9 @@ interface MoraUiState {
   extraNewCount: number;
   accentMode: 'us' | 'uk';
   showSyllablesOnReveal: boolean;
+  soundEffectsEnabled: boolean;
+  autoPlayAudio: boolean;
+  reducedMotion: boolean;
   fontStyle: 'sans' | 'serif';
   wordSize: 'normal' | 'large';
   groupSize: 10 | 15 | 20;
@@ -70,6 +74,9 @@ interface MoraUiState {
   setAccentMode: (accent: 'us' | 'uk') => void;
   toggleAccentMode: () => void;
   toggleSyllablesOnReveal: () => void;
+  setSoundEffectsEnabled: (enabled: boolean) => void;
+  setAutoPlayAudio: (enabled: boolean) => void;
+  setReducedMotion: (enabled: boolean) => void;
   setFontStyle: (style: 'sans' | 'serif') => void;
   setWordSize: (size: 'normal' | 'large') => void;
   setGroupSize: (size: 10 | 15 | 20) => void;
@@ -78,6 +85,8 @@ interface MoraUiState {
   setScratchpadOpen: (open: boolean) => void;
   toggleScratchpad: () => void;
 }
+
+const initialLocalPrefs = loadDesktopFeedbackPrefs();
 
 export const useMoraUiStore = create<MoraUiState>((set, get) => ({
   themes: [...PRESET_THEMES],
@@ -94,6 +103,9 @@ export const useMoraUiStore = create<MoraUiState>((set, get) => ({
   extraNewCount: 0,
   accentMode: 'us',
   showSyllablesOnReveal: true,
+  soundEffectsEnabled: initialLocalPrefs.soundEffectsEnabled,
+  autoPlayAudio: initialLocalPrefs.autoPlayAudio,
+  reducedMotion: initialLocalPrefs.reducedMotion,
   fontStyle: 'sans',
   wordSize: 'normal',
   groupSize: 10,
@@ -149,6 +161,33 @@ export const useMoraUiStore = create<MoraUiState>((set, get) => ({
   setAccentMode: (accent) => set({ accentMode: accent }),
   toggleAccentMode: () => set((s) => ({ accentMode: s.accentMode === 'us' ? 'uk' : 'us' })),
   toggleSyllablesOnReveal: () => set((s) => ({ showSyllablesOnReveal: !s.showSyllablesOnReveal })),
+  setSoundEffectsEnabled: (enabled) => {
+    set({ soundEffectsEnabled: enabled });
+    const s = get();
+    saveDesktopFeedbackPrefs({
+      soundEffectsEnabled: enabled,
+      autoPlayAudio: s.autoPlayAudio,
+      reducedMotion: s.reducedMotion,
+    });
+  },
+  setAutoPlayAudio: (enabled) => {
+    set({ autoPlayAudio: enabled });
+    const s = get();
+    saveDesktopFeedbackPrefs({
+      soundEffectsEnabled: s.soundEffectsEnabled,
+      autoPlayAudio: enabled,
+      reducedMotion: s.reducedMotion,
+    });
+  },
+  setReducedMotion: (enabled) => {
+    set({ reducedMotion: enabled });
+    const s = get();
+    saveDesktopFeedbackPrefs({
+      soundEffectsEnabled: s.soundEffectsEnabled,
+      autoPlayAudio: s.autoPlayAudio,
+      reducedMotion: enabled,
+    });
+  },
   setFontStyle: (style) => set({ fontStyle: style }),
   setWordSize: (size) => set({ wordSize: size }),
   setGroupSize: (size) => set({ groupSize: size }),

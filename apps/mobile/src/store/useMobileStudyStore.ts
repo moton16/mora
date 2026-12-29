@@ -39,7 +39,7 @@ import { File, Paths } from 'expo-file-system';
 import { AppState } from 'react-native';
 import { create } from 'zustand';
 import { type InstalledMpackInfo, MoraAudio } from '../../modules/mora-native/src/index.ts';
-import { playWordOrExampleAudio } from '../audio/audioResolver.ts';
+import { playWordOrExampleAudio, stopWordOrExampleAudio } from '../audio/audioResolver.ts';
 import {
   type MobileArticleItem,
   type MobileAuditLogItem,
@@ -53,11 +53,19 @@ import {
   hydrateMobileWordById,
   loadInitialMobileWords,
   loadMobileUserSnapshot,
+  loadMobileWordbooks,
+  type MobileWordbookOption,
   persistMobileArticleRead,
   persistMobileCardEvent,
   persistMobileUserNote,
   revertMobileAuditOp,
 } from '../db/mobileRepo.ts';
+import {
+  DEFAULT_MOBILE_FEEDBACK_PREFS,
+  type MobileFeedbackPrefs,
+  parseMobileFeedbackPrefs,
+} from '../feedback/feedbackCore.ts';
+import { deleteInstalledAudioPack } from '../sync/catalogDownload.ts';
 import {
   DEFAULT_MOBILE_WEBDAV_URL,
   type MobileSyncConfig,
@@ -86,6 +94,20 @@ export function paceToDesiredRetention(pace: MemoryPace): number {
 
 function paceToDr(pace: MemoryPace): number {
   return paceToDesiredRetention(pace);
+}
+
+async function persistLocalFeedbackPrefs(
+  userDb: DbExecutor | null,
+  prefs: MobileFeedbackPrefs,
+): Promise<void> {
+  if (!userDb) return;
+  await userDb
+    .execute(
+      `INSERT OR REPLACE INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
+       VALUES ('local_ui_prefs', ?, '', ?, NULL);`,
+      [JSON.stringify(prefs), Date.now()],
+    )
+    .catch(() => undefined);
 }
 
 function indexWords(words: readonly MobileWordCard[]): Record<string, MobileWordCard> {
@@ -148,6 +170,8 @@ interface MobileStudyState {
   deviceId: DeviceId;
   wordsSource: 'starter' | 'words.db';
   wordsTotalInDb: number;
+  wordbooks: MobileWordbookOption[];
+  activeBookId: string;
   installedPacks: InstalledMpackInfo[];
   userDb: DbExecutor | null;
   wordsDb: DbExecutor | null;
@@ -167,6 +191,10 @@ interface MobileStudyState {
   memoryPace: MemoryPace;
   accentMode: 'us' | 'uk';
   showSyllablesOnReveal: boolean;
+  soundEffectsEnabled: boolean;
+  hapticsEnabled: boolean;
+  autoPlayAudio: boolean;
+  reducedMotion: boolean;
   sessionSeed: number;
 
   syncConfig: MobileSyncConfig;
@@ -179,11 +207,18 @@ interface MobileStudyState {
 
   bootstrap: () => Promise<void>;
   reloadFromUserDb: (toastMsg?: string) => Promise<void>;
-  reloadOfflineAssets: (toastMsg?: string) => Promise<void>;
+  closeWordsDbForReplace: () => Promise<void>;
+  reloadOfflineAssets: (toastMsg?: string, preferredBookId?: string) => Promise<void>;
+  selectWordbook: (bookId: string) => Promise<void>;
+  removeAudioPack: (packId: string) => Promise<void>;
   ensureWordHydrated: (wordId: string) => Promise<MobileWordCard | null>;
   setMemoryPace: (pace: MemoryPace) => void;
   toggleAccentMode: () => void;
   toggleSyllablesOnReveal: () => void;
+  setSoundEffectsEnabled: (enabled: boolean) => void;
+  setHapticsEnabled: (enabled: boolean) => void;
+  setAutoPlayAudio: (enabled: boolean) => void;
+  setReducedMotion: (enabled: boolean) => void;
   addExtraNew: (delta: number) => void;
   startLearn: () => void;
   startReview: () => void;
@@ -197,6 +232,7 @@ interface MobileStudyState {
   speakWord: (word: MobileWordCard, accent?: 'us' | 'uk') => Promise<void>;
   speakText: (text: string, accent?: 'us' | 'uk') => Promise<void>;
   speakExample: (word: MobileWordCard, example?: MobileWordExample) => Promise<void>;
+  stopSpeech: () => void;
   saveSyncConfig: (input: {
     enabled: boolean;
     baseUrl: string;
@@ -243,6 +279,8 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
   deviceId: DEFAULT_MOBILE_DEVICE_ID,
   wordsSource: 'starter',
   wordsTotalInDb: STARTER_WORDS.length,
+  wordbooks: [],
+  activeBookId: 'kaoyan-cet6',
   installedPacks: [],
   userDb: null,
   wordsDb: null,
@@ -262,6 +300,10 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
   memoryPace: 'balanced',
   accentMode: 'us',
   showSyllablesOnReveal: true,
+  soundEffectsEnabled: DEFAULT_MOBILE_FEEDBACK_PREFS.soundEffectsEnabled,
+  hapticsEnabled: DEFAULT_MOBILE_FEEDBACK_PREFS.hapticsEnabled,
+  autoPlayAudio: DEFAULT_MOBILE_FEEDBACK_PREFS.autoPlayAudio,
+  reducedMotion: DEFAULT_MOBILE_FEEDBACK_PREFS.reducedMotion,
   sessionSeed: 1,
 
   syncConfig: {
@@ -289,6 +331,8 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     let words: MobileWordCard[] = [...STARTER_WORDS];
     let wordsSource: 'starter' | 'words.db' = 'starter';
     let wordsTotalInDb = STARTER_WORDS.length;
+    let wordbooks: MobileWordbookOption[] = [];
+    let activeBookId = 'kaoyan-cet6';
     let cardsById: Record<string, MoraFsrsCard> = seedStarterCards(nowMs);
     let notesById: Record<string, string> = {};
     let articles: MobileArticleItem[] = [];
@@ -297,9 +341,15 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     let completedToday = 0;
     let deviceId: DeviceId = DEFAULT_MOBILE_DEVICE_ID;
     let hlcSeq = 0;
+    let feedbackPrefs: MobileFeedbackPrefs = { ...DEFAULT_MOBILE_FEEDBACK_PREFS };
 
     try {
       userDb = await ExpoDbExecutor.open('user.db', 'user');
+
+      const savedPrefs = await userDb.queryOne<{ value_json: string }>(
+        `SELECT value_json FROM user_settings WHERE key = 'local_ui_prefs' AND deleted_at IS NULL;`,
+      );
+      feedbackPrefs = parseMobileFeedbackPrefs(savedPrefs?.value_json);
 
       const savedDev = await userDb.queryOne<{ value_json: string }>(
         `SELECT value_json FROM user_settings WHERE key = 'mobile_device_id' AND deleted_at IS NULL;`,
@@ -325,6 +375,18 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           .catch(() => undefined);
       }
 
+      const savedBook = await userDb.queryOne<{ value_json: string }>(
+        `SELECT value_json FROM user_settings WHERE key = 'active_book_id' AND deleted_at IS NULL;`,
+      );
+      if (savedBook?.value_json) {
+        try {
+          const parsedBook = JSON.parse(savedBook.value_json);
+          if (typeof parsedBook === 'string' && parsedBook.length > 0) activeBookId = parsedBook;
+        } catch {
+          // keep default
+        }
+      }
+
       const snap = await loadMobileUserSnapshot(userDb, deviceId, nowMs);
       hlcSeq = snap.hlcSeq;
       clock = new HlcClock(deviceId, snap.maxHlc);
@@ -348,7 +410,11 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           'SELECT COUNT(*) AS cnt FROM words;',
         );
         wordsTotalInDb = Number(countRow?.cnt ?? 0);
-        const loaded = await loadInitialMobileWords(wordsDb, userDb, cardsById, 60);
+        wordbooks = await loadMobileWordbooks(wordsDb, userDb, cardsById);
+        if (wordbooks.length > 0 && !wordbooks.some((b) => b.id === activeBookId)) {
+          activeBookId = wordbooks[0]?.id ?? activeBookId;
+        }
+        const loaded = await loadInitialMobileWords(wordsDb, userDb, cardsById, 60, activeBookId);
         if (loaded.length > 0) {
           words = loaded;
           wordsSource = 'words.db';
@@ -396,6 +462,8 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       deviceId,
       wordsSource,
       wordsTotalInDb,
+      wordbooks,
+      activeBookId,
       installedPacks,
       userDb,
       wordsDb,
@@ -408,6 +476,10 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       reviewLogs,
       completedToday,
       hlcSeq,
+      soundEffectsEnabled: feedbackPrefs.soundEffectsEnabled,
+      hapticsEnabled: feedbackPrefs.hapticsEnabled,
+      autoPlayAudio: feedbackPrefs.autoPlayAudio,
+      reducedMotion: feedbackPrefs.reducedMotion,
       syncConfig,
       syncStatus,
       learnSession,
@@ -429,8 +501,16 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
 
     let words = s.words;
     let wordsById = s.wordsById;
+    let wordbooks = s.wordbooks;
     if (s.wordsDb) {
-      const refreshed = await loadInitialMobileWords(s.wordsDb, s.userDb, snap.cardsById, 60);
+      wordbooks = await loadMobileWordbooks(s.wordsDb, s.userDb, snap.cardsById);
+      const refreshed = await loadInitialMobileWords(
+        s.wordsDb,
+        s.userDb,
+        snap.cardsById,
+        60,
+        s.activeBookId,
+      );
       if (refreshed.length > 0) {
         words = refreshed;
         wordsById = { ...s.wordsById, ...indexWords(refreshed) };
@@ -440,6 +520,7 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     set({
       words,
       wordsById,
+      wordbooks,
       cardsById: Object.keys(snap.cardsById).length > 0 ? snap.cardsById : s.cardsById,
       notesById: snap.notesById,
       articles: snap.articles,
@@ -452,12 +533,25 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     });
   },
 
-  reloadOfflineAssets: async (toastMsg) => {
+  closeWordsDbForReplace: async () => {
+    const cur = get().wordsDb;
+    if (cur) {
+      await cur.close().catch(() => undefined);
+      set({ wordsDb: null });
+    }
+  },
+
+  reloadOfflineAssets: async (toastMsg, preferredBookId) => {
     const s = get();
-    let wordsDb = s.wordsDb;
+    if (s.wordsDb) {
+      await s.wordsDb.close().catch(() => undefined);
+    }
+    let wordsDb: DbExecutor | null = null;
     let words = s.words;
     let wordsSource = s.wordsSource;
     let wordsTotalInDb = s.wordsTotalInDb;
+    let wordbooks = s.wordbooks;
+    let activeBookId = preferredBookId ?? s.activeBookId;
 
     try {
       const wordsFile = new File(Paths.document, 'words.db');
@@ -467,25 +561,112 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
           'SELECT COUNT(*) AS cnt FROM words;',
         );
         wordsTotalInDb = Number(countRow?.cnt ?? 0);
-        const loaded = await loadInitialMobileWords(wordsDb, s.userDb, s.cardsById, 60);
+        wordbooks = await loadMobileWordbooks(wordsDb, s.userDb, s.cardsById);
+        if (wordbooks.length > 0 && !wordbooks.some((b) => b.id === activeBookId)) {
+          activeBookId = wordbooks[0]?.id ?? activeBookId;
+        }
+        if (preferredBookId && s.userDb) {
+          await s.userDb
+            .execute(
+              `INSERT OR REPLACE INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
+               VALUES ('active_book_id', ?, '', ?, NULL);`,
+              [JSON.stringify(activeBookId), Date.now()],
+            )
+            .catch(() => undefined);
+        }
+        const loaded = await loadInitialMobileWords(
+          wordsDb,
+          s.userDb,
+          s.cardsById,
+          60,
+          activeBookId,
+        );
         if (loaded.length > 0) {
           words = loaded;
           wordsSource = 'words.db';
         }
       }
     } catch {
-      // keep existing wordsDb fallback
+      wordsDb = null;
     }
 
     const installedPacks = await MoraAudio.listInstalledPacks().catch(() => []);
+    const nextSeed = s.sessionSeed + 1;
+    const nowMs = Date.now();
+    const engine = createMoraFsrs6Engine({ desiredRetention: paceToDr(s.memoryPace) });
+    const plan = buildDailyReviewQueue(Object.values(s.cardsById), engine, {
+      nowMs,
+      settings: { dailyReviewCap: DAILY_REVIEW_CAP, dailyNewGoal: DAILY_NEW_GOAL },
+    });
+    const wordSet = new Set(words.map((w) => w.id));
+    const reviewIds = plan.queue.map((item) => item.card.word_id).filter((id) => wordSet.has(id));
+
     set({
       wordsDb,
       words,
       wordsById: indexWords(words),
       wordsSource,
       wordsTotalInDb,
+      wordbooks,
+      activeBookId,
       installedPacks,
+      sessionSeed: nextSeed,
+      learnSession: buildLearnSessionForWords(words, s.cardsById, nextSeed),
+      reviewSession: createReviewSession(
+        reviewIds.length > 0 ? reviewIds : words.slice(0, 10).map((w) => w.id),
+        { requeueAgainInSession: true, requeueOffset: 2, nowMs },
+      ),
       toast: toastMsg ?? s.toast,
+    });
+  },
+
+  selectWordbook: async (bookId) => {
+    const s = get();
+    if (s.userDb) {
+      await s.userDb
+        .execute(
+          `INSERT OR REPLACE INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
+           VALUES ('active_book_id', ?, '', ?, NULL);`,
+          [JSON.stringify(bookId), Date.now()],
+        )
+        .catch(() => undefined);
+    }
+    let words = s.words;
+    if (s.wordsDb) {
+      const loaded = await loadInitialMobileWords(s.wordsDb, s.userDb, s.cardsById, 60, bookId);
+      if (loaded.length > 0) words = loaded;
+    }
+    const nextSeed = s.sessionSeed + 1;
+    const nowMs = Date.now();
+    const engine = createMoraFsrs6Engine({ desiredRetention: paceToDr(s.memoryPace) });
+    const plan = buildDailyReviewQueue(Object.values(s.cardsById), engine, {
+      nowMs,
+      settings: { dailyReviewCap: DAILY_REVIEW_CAP, dailyNewGoal: DAILY_NEW_GOAL },
+    });
+    const wordSet = new Set(words.map((w) => w.id));
+    const reviewIds = plan.queue.map((item) => item.card.word_id).filter((id) => wordSet.has(id));
+    const chosen = s.wordbooks.find((b) => b.id === bookId);
+
+    set({
+      activeBookId: bookId,
+      words,
+      wordsById: indexWords(words),
+      sessionSeed: nextSeed,
+      learnSession: buildLearnSessionForWords(words, s.cardsById, nextSeed),
+      reviewSession: createReviewSession(
+        reviewIds.length > 0 ? reviewIds : words.slice(0, 10).map((w) => w.id),
+        { requeueAgainInSession: true, requeueOffset: 2, nowMs },
+      ),
+      toast: chosen ? `已切换至「${chosen.name}」` : '已切换在学词书',
+    });
+  },
+
+  removeAudioPack: async (packId) => {
+    await deleteInstalledAudioPack(packId);
+    const installedPacks = await MoraAudio.listInstalledPacks().catch(() => []);
+    set({
+      installedPacks,
+      toast: '已移除离线语音包并释放空间',
     });
   },
 
@@ -505,6 +686,46 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
   setMemoryPace: (pace) => set({ memoryPace: pace }),
   toggleAccentMode: () => set((s) => ({ accentMode: s.accentMode === 'us' ? 'uk' : 'us' })),
   toggleSyllablesOnReveal: () => set((s) => ({ showSyllablesOnReveal: !s.showSyllablesOnReveal })),
+  setSoundEffectsEnabled: (enabled) => {
+    set({ soundEffectsEnabled: enabled });
+    const s = get();
+    void persistLocalFeedbackPrefs(s.userDb, {
+      soundEffectsEnabled: enabled,
+      hapticsEnabled: s.hapticsEnabled,
+      autoPlayAudio: s.autoPlayAudio,
+      reducedMotion: s.reducedMotion,
+    });
+  },
+  setHapticsEnabled: (enabled) => {
+    set({ hapticsEnabled: enabled });
+    const s = get();
+    void persistLocalFeedbackPrefs(s.userDb, {
+      soundEffectsEnabled: s.soundEffectsEnabled,
+      hapticsEnabled: enabled,
+      autoPlayAudio: s.autoPlayAudio,
+      reducedMotion: s.reducedMotion,
+    });
+  },
+  setAutoPlayAudio: (enabled) => {
+    set({ autoPlayAudio: enabled });
+    const s = get();
+    void persistLocalFeedbackPrefs(s.userDb, {
+      soundEffectsEnabled: s.soundEffectsEnabled,
+      hapticsEnabled: s.hapticsEnabled,
+      autoPlayAudio: enabled,
+      reducedMotion: s.reducedMotion,
+    });
+  },
+  setReducedMotion: (enabled) => {
+    set({ reducedMotion: enabled });
+    const s = get();
+    void persistLocalFeedbackPrefs(s.userDb, {
+      soundEffectsEnabled: s.soundEffectsEnabled,
+      hapticsEnabled: s.hapticsEnabled,
+      autoPlayAudio: s.autoPlayAudio,
+      reducedMotion: enabled,
+    });
+  },
   addExtraNew: (delta) => set((s) => ({ extraNewCount: s.extraNewCount + delta })),
 
   startLearn: () => {
@@ -923,6 +1144,10 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       targetType: 'example',
       targetId: targetEx.id ?? undefined,
     });
+  },
+
+  stopSpeech: () => {
+    stopWordOrExampleAudio();
   },
 
   saveSyncConfig: async (input) => {

@@ -1,8 +1,11 @@
 import type { MoraFsrsCard } from '@mora/core/fsrs';
 import { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, Text, TextInput, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import type { MobileWordCard, WordStatus } from '../data/starterWords.ts';
+import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { MoraPressable } from './MoraPressable.tsx';
 
 export type MobileAuxTabId = 'colloc' | 'derive' | 'root' | 'confusion' | 'note';
 
@@ -65,6 +68,7 @@ export function MobileWordAuxCard({
   memoryStats = null,
 }: MobileWordAuxCardProps) {
   const theme = useMoraTheme();
+  const motion = useMoraMotion();
   const [infoOpen, setInfoOpen] = useState(false);
 
   const statusDotColor = (status: WordStatus): string => {
@@ -84,7 +88,11 @@ export function MobileWordAuxCard({
         },
       ]}
     >
-      <View style={styles.body}>
+      <Animated.View
+        key={`${word.id}-${activeTab}`}
+        entering={motion.reduced ? undefined : FadeIn.duration(130)}
+        style={styles.body}
+      >
         {activeTab === 'colloc' && (
           <View style={styles.listStack}>
             {word.collocations.length > 0 ? (
@@ -140,8 +148,11 @@ export function MobileWordAuxCard({
                     ]}
                   >
                     <View style={[styles.statusDot, { backgroundColor: statusDotColor(status) }]} />
-                    <Pressable
+                    <MoraPressable
                       onPress={() => onSpeakDerivation?.(rel.word)}
+                      feedback="tap"
+                      noRipple
+                      scaleTo={0.985}
                       style={styles.deriveMain}
                     >
                       <View style={styles.deriveTop}>
@@ -160,9 +171,10 @@ export function MobileWordAuxCard({
                           {rel.zh}
                         </Text>
                       )}
-                    </Pressable>
-                    <Pressable
+                    </MoraPressable>
+                    <MoraPressable
                       onPress={() => onToggleMasterDerivation(rel.id)}
+                      feedback="select"
                       style={[
                         styles.masterBtn,
                         {
@@ -185,7 +197,7 @@ export function MobileWordAuxCard({
                       >
                         {isMastered ? '已熟' : '标熟'}
                       </Text>
-                    </Pressable>
+                    </MoraPressable>
                   </View>
                 );
               })
@@ -281,10 +293,11 @@ export function MobileWordAuxCard({
             />
           </View>
         )}
-      </View>
+      </Animated.View>
 
       {memoryStats && infoOpen && (
-        <View
+        <Animated.View
+          entering={motion.reduced ? undefined : FadeIn.duration(140)}
           style={[
             styles.memoryBox,
             {
@@ -313,7 +326,7 @@ export function MobileWordAuxCard({
               {memoryStats.nextIntervalDays} 天后
             </Text>
           </View>
-        </View>
+        </Animated.View>
       )}
 
       <View style={[styles.footer, { borderTopColor: theme.colors.borderSubtle }]}>
@@ -321,9 +334,11 @@ export function MobileWordAuxCard({
           {MOBILE_AUX_TABS.map((tab) => {
             const active = activeTab === tab.id;
             return (
-              <Pressable
+              <MoraPressable
                 key={tab.id}
                 onPress={() => onTabChange(tab.id)}
+                feedback="tap"
+                scaleTo={0.96}
                 style={[
                   styles.tabBtn,
                   active && {
@@ -343,14 +358,16 @@ export function MobileWordAuxCard({
                 >
                   {tab.label}
                 </Text>
-              </Pressable>
+              </MoraPressable>
             );
           })}
         </View>
 
         {memoryStats && (
-          <Pressable
+          <MoraPressable
             onPress={() => setInfoOpen((v) => !v)}
+            feedback="tap"
+            scaleTo={0.96}
             style={[
               styles.infoBtn,
               infoOpen && {
@@ -367,7 +384,7 @@ export function MobileWordAuxCard({
             >
               详情
             </Text>
-          </Pressable>
+          </MoraPressable>
         )}
       </View>
     </View>

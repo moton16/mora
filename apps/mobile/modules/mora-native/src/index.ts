@@ -1,6 +1,8 @@
 export {
+  type HapticKind,
   type InstalledMpackInfo,
   MoraAudio,
+  type UiSoundCue,
   type WalkmanConfigInput,
   type WalkmanTrackInput,
 } from './MoraAudio.ts';

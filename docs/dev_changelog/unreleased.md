@@ -81,3 +81,31 @@
 
 - **Gradle 插件与命名空间修复（`apps/mobile/modules/mora-native/android/build.gradle`）**：将含 Java 保留字的 `app.mora.native` 更名为 `app.mora.bridge`，切换至 Expo SDK 57 标准 `expo-module-gradle-plugin` 并声明 `expoModule { canBePublished false }`。
 - **Media3 Kotlin 兼容性补强（`MoraAudioModule.kt` / `MoraPlaybackService.kt` / `MpackDataSource.kt` / `RoutingDataSource.kt`）**：补充 `@file:OptIn(UnstableApi::class)`，并为 `ConcatenatingMediaSource2.Builder.add()` 传入词条/例句初始占位时长（`1_500L`/`3_500L` ms）规避运行期校验异常；同步完成本地 Android Metro + Hermes 字节码打包干跑（2,153 模块，6 MB `.hbc` 零错误）。
+
+### C18 — moton16,2026-12-29,antigravity — 固定 Android 正式签名、上线双端词书与配套离线语音在线下载并下线局域网传包
+
+- **固定 Android Release 签名（`.github/workflows/android-build.yml` + GitHub Secrets）**：
+  - 生成长期固定 RSA 4096 PKCS12 签名密钥（本地冷备于 `F:\mora-cache\signing\`，零入库、零 C 盘写入）并写入 `ANDROID_KEYSTORE_BASE64`/`PASSWORD`/`ALIAS`/`KEY_PASSWORD` Secrets。
+  - 强化 CI workflow：`release` 构建强制校验固定签名密钥存在、通过 `keytool -list` 预检、断言 `buildTypes.release` 已切换至 `signingConfigs.release`，并在出包后打印 APK 签名指纹，彻底消除测试/发版覆盖安装冲突。
+- **词书与配套离线语音托管（GitHub Release `data-v1` + `@mora/core/catalog`）**：
+  - 发布公开数据资产 Release `data-v1`（托管 `catalog.json`、`words.db` 10.7 MB、`ky-cet6-v1.mpack` 241.76 MB）。
+  - 新增纯 TS 共享模块 `packages/core/src/catalog/`（含单测）：定义 `ResourceCatalogV1Schema`、内置离线兜底清单、`GitHub 直连 / 镜像线路 1 / 镜像线路 2 / 自定义地址` URL 拼接与防穿越校验。
+- **双端词书中心重构与旧局域网传包清理（`apps/desktop` & `apps/mobile`）**：
+  - 删除 `apps/desktop/src-tauri/src/lan_share.rs` 及 `apps/mobile/src/sync/lanPack*`；保留本机文件导入作为无网兜底。
+  - 桌面端 Rust 层（`tools.rs`、`lib.rs`）升级纯 Rust 流式 `Sha256Hasher`，新增 `fetch_catalog_json`、`download_offline_asset`（后台流式写 `.part`、发射 `mora://download-progress`、SHA-256 + SQLite/`MPK1` CRC32 校验后原子落盘）与 `delete_audio_pack`；`SettingsView.tsx` 新增「词书与离线语音」子页。
+  - 移动端新增 `src/sync/catalogDownload.ts`（流式下载 + 字节数/SQLite/`MPK1` 头部 CRC32 校验 + 语音包移除），补齐 `mobileRepo.ts` 与 `useMobileStudyStore.ts` 的词书列表与在学词书切换持久化和首页词书联动，重构 `settings.tsx` 为「词书与离线语音」在线管理面板。
+
+### C19 — moton16,2026-12-29,antigravity — 跨端克制动效、词拍轻音效、Android 原生触感与背词正误区分优化
+
+- **Android 原生零焦点冲突音效与触觉反馈（`apps/mobile/modules/mora-native`）**：
+  - 新增 `MoraSoundFeedback.kt` 并挂载于 `MoraAudioModule.kt`：采用原生 `SoundPool`（`USAGE_ASSISTANCE_SONIFICATION` / `CONTENT_TYPE_SONIFICATION`，不抢占 AudioFocus，避免中断单词朗读与后台音乐），首次启动纯代码合成 5 个极简木纸风格 16-bit PCM WAV 音色（`tap` / `soft` / `correct` / `wrong` / `complete`）至应用缓存目录预加载；遵循系统静音/震动模式并在连接耳机/蓝牙音频时放行。
+  - 触觉反馈通过 `View.performHapticFeedback` 实现 6 档语义映射（API 30+ 自动启用 `CONFIRM` / `REJECT`，低版本优雅降级），零 `VIBRATE` 权限入侵且遵循系统触感总开关；JS 侧 `MoraAudio.ts` 具备能力探测与旧 Dev Client APK 安全降级。
+- **移动端微交互体系与背词闭环升级（`apps/mobile/src/`）**：
+  - 盘活已安装的 `react-native-reanimated` v4：新增 `feedback/feedbackCore.ts`（含单测）、`feedback/mobileFeedback.ts`、`motion/useMoraMotion.ts`（融合 `theme.motion`、`AccessibilityInfo.isReduceMotionEnabled()` 与本地「减弱动效」开关）、`components/MoraPressable.tsx`（70ms 物理微缩 + 低饱和 Android ripple）、`components/MoraSwitch.tsx`（140ms 滑块开关）及 `components/MoraMotionParts.tsx`（阶段圆点弹跳、语义结果胶囊、动画 Toast、进度条与 7 日柱动画、选项正误微弹/轻抖反馈容器、发音脉动）。
+  - 彻底解决背词“死寂感”与“正误无区分”：`learn.tsx` 1 阶四选一新增 170ms/260ms 非阻塞原地对错确认节拍（选对绿底微弹、选错红底 5px 轻抖并高亮正确项，再点可立刻跳过），揭晓页补齐全阶段语义结果胶囊与 `FadeInDown` 展开、词头 `LinearTransition` 消除单帧跳帧、切词淡入与自动朗读、完成结算和弦；`review.tsx` 保持底栏三键等宽等权的同时落地三档差异化触感/音效与揭晓页评定状态胶囊（含例句降档「模糊」回显）。
+  - 修复 `audioResolver.ts` 切词/降级时 `expo-speech` 与 `.mpack` 播放器可能重叠出声的竞态缺陷；修复 `article.tsx` 随文测验无解析时不显示正误结果徽标的逻辑漏洞并补齐选项语义高亮与错题轻抖；升级 `dictation.tsx` 核查对/错语义底色与反馈、`FloatingScratchpadOverlay.tsx` 外层平滑滑入滑出（不碰 `StylusInkView` 触摸层）、`MobileWordAuxCard.tsx`、`AuditHistoryDrawer.tsx`、首页/内容/统计与设置页交互（新增仅本地落盘 `user_settings.local_ui_prefs` 的「自动朗读单词 / 按键音效 / 触觉反馈 / 减弱动效」开关，不污染 WebDAV 同步）。
+- **桌面端同步对齐（`apps/desktop/src/`）**：
+  - 新增 `platform/uiFeedback.ts`（含单测）：独立 Web Audio `AudioContext` 合成与 Android 声学一致的 5 档词拍轻音，与 `sharedAudioEl` 朗读通道完全隔离；`useMoraUiStore.ts` 本地持久化音效/自动朗读/减弱动效偏好并接通 `applyTheme.ts` 与 `mora.css`（补齐全局 `:active` 微缩、切词/揭晓/轻抖/微弹/抽屉/Toast 动效及 `@media (prefers-reduced-motion: reduce)` 无障碍护栏）。
+  - 同步升级 `LearnView.tsx`、`ReviewView.tsx`、`WordDisplay.tsx`、`ContentInboxView.tsx`、`DictationView.tsx` 与 `SettingsView.tsx`，实现双端一致的正误区分、自动朗读与完成反馈。
+- **验证**：
+  - 全量通过 Biome（168 文件 0 错误 0 警告）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` 生产构建、Android Expo Metro + Hermes 字节码打包干跑（2,159 模块零报错）以及桌面/平板/手机三档视口浏览器交互与正误反馈实测（0 控制台报错）。

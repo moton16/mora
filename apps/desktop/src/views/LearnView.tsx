@@ -1,6 +1,6 @@
 import { getCurrentLearnWord } from '@mora/core/machine';
 import { ArrowLeft, Headphones, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
 import { WordDisplay } from '../components/WordDisplay.tsx';
@@ -10,6 +10,8 @@ import {
   useMoraStudyStore,
 } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample, useMoraHotkeys } from '../hotkeys/useMoraHotkeys.ts';
+import { stopDesktopAudio } from '../platform/audioPlayer.ts';
+import { playDesktopUiSound } from '../platform/uiFeedback.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface LearnViewProps {
@@ -21,6 +23,9 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const toggleAccentMode = useMoraUiStore((s) => s.toggleAccentMode);
   const showSyllablesOnReveal = useMoraUiStore((s) => s.showSyllablesOnReveal);
   const toggleSyllablesOnReveal = useMoraUiStore((s) => s.toggleSyllablesOnReveal);
+  const soundEffectsEnabled = useMoraUiStore((s) => s.soundEffectsEnabled);
+  const autoPlayAudio = useMoraUiStore((s) => s.autoPlayAudio);
+  const reducedMotion = useMoraUiStore((s) => s.reducedMotion);
   const setRoute = useMoraUiStore((s) => s.setRoute);
   const showHotkeysModal = useMoraUiStore((s) => s.showHotkeysModal);
   const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
@@ -44,6 +49,26 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const [blindListening, setBlindListening] = useState(false);
   const [auxTab, setAuxTab] = useState<AuxTabId>('colloc');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [pendingChoiceId, setPendingChoiceId] = useState<string | null>(null);
+  const [speakPulse, setSpeakPulse] = useState(0);
+
+  const choiceTimerRef = useRef<number | null>(null);
+  const autoSpokeKeyRef = useRef<string | null>(null);
+  const summaryChimeRef = useRef(false);
+
+  const clearPendingChoiceTimer = useCallback(() => {
+    if (choiceTimerRef.current !== null) {
+      window.clearTimeout(choiceTimerRef.current);
+      choiceTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingChoiceTimer();
+      stopDesktopAudio();
+    };
+  }, [clearPendingChoiceTimer]);
 
   useEffect(() => {
     if (!lastToast) return;
@@ -78,6 +103,48 @@ export function LearnView({ isCompact }: LearnViewProps) {
         : null;
   const noteValue = notesById[current.id] ?? current.noteMd;
   const completedInGroup = learnSession.graduatedCount + learnSession.masteredCount;
+  const cardKey = currentItem
+    ? `${currentItem.wordId}-${currentItem.stage}-${currentItem.attempts}`
+    : 'summary';
+
+  useEffect(() => {
+    if (!cardKey) return;
+    clearPendingChoiceTimer();
+    setPendingChoiceId(null);
+  }, [cardKey, clearPendingChoiceTimer]);
+
+  // Auto-pronounce new prompt card when enabled
+  useEffect(() => {
+    if (learnSession.status !== 'active' || !currentItem || revealed) return;
+    if (!autoPlayAudio) return;
+    if (autoSpokeKeyRef.current === cardKey) return;
+    autoSpokeKeyRef.current = cardKey;
+    setSpeakPulse((n) => n + 1);
+    speakWordSample(current.word, accentMode, {
+      targetType: 'word',
+      targetId: current.numericId,
+    });
+  }, [
+    learnSession.status,
+    currentItem,
+    revealed,
+    autoPlayAudio,
+    cardKey,
+    current.word,
+    current.numericId,
+    accentMode,
+  ]);
+
+  // Calm completion chime
+  useEffect(() => {
+    const isSummary = learnSession.status === 'summary' || !currentItem;
+    if (isSummary && !summaryChimeRef.current) {
+      summaryChimeRef.current = true;
+      playDesktopUiSound('complete', soundEffectsEnabled);
+    } else if (!isSummary) {
+      summaryChimeRef.current = false;
+    }
+  }, [learnSession.status, currentItem, soundEffectsEnabled]);
 
   // Map @mora/core shuffled choices back to POS metadata for Stage 1 display
   const stageChoices = useMemo(() => {
@@ -93,6 +160,15 @@ export function LearnView({ isCompact }: LearnViewProps) {
     });
   }, [currentItem, current]);
 
+  const flushPendingChoice = useCallback(() => {
+    if (pendingChoiceId === null) return false;
+    clearPendingChoiceTimer();
+    const committed = pendingChoiceId;
+    setPendingChoiceId(null);
+    dispatchLearn({ type: 'SELECT_CHOICE', choiceId: committed });
+    return true;
+  }, [pendingChoiceId, clearPendingChoiceTimer, dispatchLearn]);
+
   const handleContinue = useCallback(() => {
     dispatchLearn({ type: 'NEXT' });
     setAuxTab('colloc');
@@ -101,32 +177,59 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const handlePickOption = useCallback(
     (optionId: string) => {
       if (revealed) return;
-      dispatchLearn({ type: 'SELECT_CHOICE', choiceId: optionId });
+      if (flushPendingChoice()) return;
+
+      const opt = stageChoices.find((c) => c.id === optionId);
+      const isCorrect = Boolean(opt?.isCorrect);
+      playDesktopUiSound(isCorrect ? 'correct' : 'wrong', soundEffectsEnabled);
+
+      if (reducedMotion) {
+        dispatchLearn({ type: 'SELECT_CHOICE', choiceId: optionId });
+        return;
+      }
+
+      setPendingChoiceId(optionId);
+      choiceTimerRef.current = window.setTimeout(
+        () => {
+          choiceTimerRef.current = null;
+          setPendingChoiceId(null);
+          dispatchLearn({ type: 'SELECT_CHOICE', choiceId: optionId });
+        },
+        isCorrect ? 170 : 260,
+      );
     },
-    [revealed, dispatchLearn],
+    [revealed, flushPendingChoice, stageChoices, soundEffectsEnabled, reducedMotion, dispatchLearn],
   );
 
   const handleShowAnswer = useCallback(() => {
     if (revealed) return;
+    clearPendingChoiceTimer();
+    setPendingChoiceId(null);
+    playDesktopUiSound('soft', soundEffectsEnabled);
     dispatchLearn({ type: 'PEEK_ANSWER' });
-  }, [revealed, dispatchLearn]);
+  }, [revealed, clearPendingChoiceTimer, soundEffectsEnabled, dispatchLearn]);
 
   const handleStageJudgment = useCallback(
     (known: boolean) => {
       if (revealed) return;
+      playDesktopUiSound(known ? 'correct' : 'wrong', soundEffectsEnabled);
       dispatchLearn({ type: known ? 'MARK_KNOWN' : 'MARK_UNKNOWN' });
     },
-    [revealed, dispatchLearn],
+    [revealed, soundEffectsEnabled, dispatchLearn],
   );
 
   const handleMarkWrong = useCallback(() => {
+    playDesktopUiSound('wrong', soundEffectsEnabled);
     dispatchLearn({ type: 'OOPS_FORGOT' });
-  }, [dispatchLearn]);
+  }, [soundEffectsEnabled, dispatchLearn]);
 
   const handleMasterWord = useCallback(() => {
+    clearPendingChoiceTimer();
+    setPendingChoiceId(null);
+    playDesktopUiSound('correct', soundEffectsEnabled);
     dispatchLearn({ type: 'MARK_MASTERED' });
     setAuxTab('colloc');
-  }, [dispatchLearn]);
+  }, [clearPendingChoiceTimer, soundEffectsEnabled, dispatchLearn]);
 
   const cycleAuxTab = useCallback(() => {
     setAuxTab((prev) => {
@@ -152,6 +255,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
       },
       onSpace: () => {
         if (learnSession.status !== 'active') return;
+        if (flushPendingChoice()) return;
         if (revealed) {
           handleContinue();
         } else if (stage === 1) {
@@ -159,16 +263,23 @@ export function LearnView({ isCompact }: LearnViewProps) {
         }
       },
       onEnter: () => {
-        if (learnSession.status === 'active' && revealed) {
+        if (learnSession.status !== 'active') return;
+        if (flushPendingChoice()) return;
+        if (revealed) {
           handleContinue();
         }
       },
-      onQ: () =>
-        speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId }),
-      onW: () =>
-        speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId }),
+      onQ: () => {
+        setSpeakPulse((n) => n + 1);
+        speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId });
+      },
+      onW: () => {
+        setSpeakPulse((n) => n + 1);
+        speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId });
+      },
       onE: () => {
         if (learnSession.status === 'active' && stage === 2 && !revealed) {
+          playDesktopUiSound('soft', soundEffectsEnabled);
           dispatchLearn({ type: 'SHOW_ZH_HINT' });
         }
       },
@@ -185,6 +296,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
         } else if (scratchpadOpen) {
           setScratchpadOpen(false);
         } else {
+          stopDesktopAudio();
           setRoute('home');
         }
       },
@@ -196,6 +308,8 @@ export function LearnView({ isCompact }: LearnViewProps) {
       stageChoices,
       current.word,
       current.numericId,
+      soundEffectsEnabled,
+      flushPendingChoice,
       handlePickOption,
       handleStageJudgment,
       handleContinue,
@@ -214,6 +328,32 @@ export function LearnView({ isCompact }: LearnViewProps) {
   useMoraHotkeys(hotkeys, showHotkeysModal);
 
   const stageDotsFilled = revealed && lastOutcome === 'pass' ? stage : stage - 1;
+
+  // Build concise semantic outcome pill for reveal view across all 3 stages
+  let outcomeBadge: { tone: 'good' | 'hard' | 'again'; label: string } | null = null;
+  if (revealed) {
+    if (stage === 1) {
+      if (selectedOptionId) {
+        const picked = stageChoices.find((d) => d.id === selectedOptionId);
+        if (picked?.isCorrect && lastOutcome === 'pass') {
+          outcomeBadge = { tone: 'good', label: '选对了' };
+        } else if (picked && !picked.isCorrect) {
+          outcomeBadge = { tone: 'again', label: `答错了 · 已选「${picked.zh}」，稍后重练` };
+        } else {
+          outcomeBadge = { tone: 'again', label: '已改为未掌握 · 稍后重练' };
+        }
+      } else {
+        outcomeBadge = { tone: 'hard', label: '已查看答案 · 稍后重练' };
+      }
+    } else if (lastOutcome === 'pass') {
+      outcomeBadge = {
+        tone: 'good',
+        label: stage === 3 ? '已记住 · 即将加入复习' : '已记住 · 下轮巩固',
+      };
+    } else {
+      outcomeBadge = { tone: 'again', label: '暂不熟悉 · 稍后重练' };
+    }
+  }
 
   if (learnSession.status === 'summary' || !currentItem) {
     return (
@@ -235,7 +375,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
         </header>
 
         <div className="mora-study-scroll">
-          <div className="mora-study-canvas is-front">
+          <div className="mora-study-canvas is-front mora-card-enter">
             <section className="mora-surface-card mora-sentence-prompt-card">
               <div className="mora-home-progress-label">本组新学已完成</div>
               <p className="mora-home-status">
@@ -255,6 +395,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
               type="button"
               className="mora-bar-action"
               onClick={() => {
+                autoSpokeKeyRef.current = null;
                 startLearnSession();
                 setAuxTab('colloc');
               }}
@@ -275,7 +416,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
           <button
             type="button"
             className="mora-icon-btn"
-            onClick={() => setRoute('home')}
+            onClick={() => {
+              stopDesktopAudio();
+              setRoute('home');
+            }}
             aria-label="返回首页"
           >
             <ArrowLeft size={18} strokeWidth={1.7} />
@@ -383,7 +527,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
       </header>
 
       <div className="mora-study-scroll">
-        <div className={`mora-study-canvas ${revealed ? 'is-revealed' : 'is-front'}`}>
+        <div
+          key={cardKey}
+          className={`mora-study-canvas mora-card-enter ${revealed ? 'is-revealed' : 'is-front'}`}
+        >
           <WordDisplay
             word={current.word}
             wordNumericId={current.numericId}
@@ -395,22 +542,31 @@ export function LearnView({ isCompact }: LearnViewProps) {
             showSyllables={revealed && showSyllablesOnReveal}
             blindListening={blindListening && !revealed}
             stageProgress={stageDotsFilled}
+            speakPulse={speakPulse}
           />
 
           {!revealed && stage === 1 && (
             <div className="mora-choice-list">
-              {stageChoices.map((opt, idx) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  className="mora-choice-item"
-                  onClick={() => handlePickOption(opt.id)}
-                >
-                  <span className="mora-choice-pos">{opt.pos}</span>
-                  <span className="mora-choice-zh">{opt.zh}</span>
-                  {!isCompact && <span className="mora-key-hint">{idx + 1}</span>}
-                </button>
-              ))}
+              {stageChoices.map((opt, idx) => {
+                let stateClass = '';
+                if (pendingChoiceId !== null) {
+                  if (opt.isCorrect) stateClass = 'is-correct';
+                  else if (opt.id === pendingChoiceId) stateClass = 'is-wrong';
+                  else stateClass = 'is-dim';
+                }
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className={`mora-choice-item ${stateClass}`}
+                    onClick={() => handlePickOption(opt.id)}
+                  >
+                    <span className="mora-choice-pos">{opt.pos}</span>
+                    <span className="mora-choice-zh">{opt.zh}</span>
+                    {!isCompact && <span className="mora-key-hint">{idx + 1}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
 
@@ -443,7 +599,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
                 <button
                   type="button"
                   className="mora-hint-circle-btn"
-                  onClick={() => dispatchLearn({ type: 'SHOW_ZH_HINT' })}
+                  onClick={() => {
+                    playDesktopUiSound('soft', soundEffectsEnabled);
+                    dispatchLearn({ type: 'SHOW_ZH_HINT' });
+                  }}
                 >
                   <span className="mora-hint-circle-icon">
                     <Lightbulb size={16} strokeWidth={1.7} />
@@ -463,16 +622,12 @@ export function LearnView({ isCompact }: LearnViewProps) {
           )}
 
           {revealed && (
-            <>
-              {stage === 1 && selectedOptionId && (
+            <div className="mora-reveal-enter">
+              {outcomeBadge && (
                 <div className="mora-choice-feedback">
-                  {stageChoices.find((d) => d.id === selectedOptionId)?.isCorrect ? (
-                    <span className="mora-feedback-tag is-good">选择正确</span>
-                  ) : (
-                    <span className="mora-feedback-tag is-again">
-                      已选：{stageChoices.find((d) => d.id === selectedOptionId)?.zh}
-                    </span>
-                  )}
+                  <span className={`mora-feedback-tag is-${outcomeBadge.tone}`}>
+                    {outcomeBadge.label}
+                  </span>
                 </div>
               )}
 
@@ -485,7 +640,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
                 derivationStatuses={derivationStatuses}
                 onToggleMasterDerivation={toggleMasterDerivation}
               />
-            </>
+            </div>
           )}
         </div>
       </div>

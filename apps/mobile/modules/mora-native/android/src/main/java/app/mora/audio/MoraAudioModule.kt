@@ -21,7 +21,18 @@ import java.io.File
 
 class MoraAudioModule : Module() {
     private var clipPlayer: ExoPlayer? = null
+    private var soundFeedback: MoraSoundFeedback? = null
     private val mainHandler = Handler(Looper.getMainLooper())
+
+    private fun ensureSoundFeedback(): MoraSoundFeedback? {
+        val existing = soundFeedback
+        if (existing != null) return existing
+        val ctx = appContext.reactContext ?: return null
+        val created = MoraSoundFeedback(ctx)
+        created.warmUp()
+        soundFeedback = created
+        return created
+    }
 
     private fun ensureClipPlayer(): ExoPlayer {
         val existing = clipPlayer
@@ -49,10 +60,30 @@ class MoraAudioModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("MoraAudio")
 
+        OnCreate {
+            ensureSoundFeedback()
+        }
+
         OnDestroy {
+            soundFeedback?.release()
+            soundFeedback = null
             mainHandler.post {
                 clipPlayer?.release()
                 clipPlayer = null
+            }
+        }
+
+        Function("playUiSound") { cue: String ->
+            ensureSoundFeedback()?.playCue(cue)
+        }
+
+        Function("triggerHaptic") { kind: String ->
+            val fb = ensureSoundFeedback() ?: return@Function
+            val view = appContext.currentActivity?.window?.decorView
+            if (view != null) {
+                mainHandler.post {
+                    fb.performHaptic(view, kind)
+                }
             }
         }
 

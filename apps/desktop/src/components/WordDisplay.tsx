@@ -1,4 +1,5 @@
 import { Volume2 } from 'lucide-react';
+import { useState } from 'react';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 
 interface WordDisplayProps {
@@ -13,6 +14,8 @@ interface WordDisplayProps {
   blindListening?: boolean;
   /** Optional 0..3 vertical stage dots beside the word (Learn flow only) */
   stageProgress?: number;
+  /** External counter incremented when auto-play or shortcut fires pronunciation */
+  speakPulse?: number;
 }
 
 export function WordDisplay({
@@ -26,19 +29,26 @@ export function WordDisplay({
   showSyllables,
   blindListening = false,
   stageProgress,
+  speakPulse = 0,
 }: WordDisplayProps) {
+  const [localPulse, setLocalPulse] = useState(0);
   const phonetic = accentMode === 'us' ? phoneticUs : phoneticUk;
   const parts = syllables.split('·');
+  const combinedPulse = speakPulse + localPulse;
+
+  const handlePlay = () => {
+    setLocalPulse((n) => n + 1);
+    speakWordSample(word, accentMode, { targetType: 'word', targetId: wordNumericId });
+  };
 
   return (
     <div className="mora-word-header">
       {blindListening ? (
         <button
+          key={`blind-${combinedPulse}`}
           type="button"
-          className="mora-blind-audio-btn"
-          onClick={() =>
-            speakWordSample(word, accentMode, { targetType: 'word', targetId: wordNumericId })
-          }
+          className={`mora-blind-audio-btn ${combinedPulse > 0 ? 'is-pulsing' : ''}`}
+          onClick={handlePlay}
         >
           <Volume2 size={22} strokeWidth={1.7} />
           <span>点击重播发音</span>
@@ -87,11 +97,10 @@ export function WordDisplay({
           {accentMode === 'us' ? '美' : '英'}
         </button>
         <button
+          key={`play-${combinedPulse}`}
           type="button"
-          className="mora-phonetic-play"
-          onClick={() =>
-            speakWordSample(word, accentMode, { targetType: 'word', targetId: wordNumericId })
-          }
+          className={`mora-phonetic-play ${combinedPulse > 0 ? 'is-pulsing' : ''}`}
+          onClick={handlePlay}
           title="播放发音"
         >
           <Volume2 size={14} strokeWidth={1.7} />

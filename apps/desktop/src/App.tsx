@@ -66,6 +66,7 @@ export function App() {
   const groupSize = useMoraUiStore((s) => s.groupSize);
   const fontStyle = useMoraUiStore((s) => s.fontStyle);
   const wordSize = useMoraUiStore((s) => s.wordSize);
+  const reducedMotion = useMoraUiStore((s) => s.reducedMotion);
   const syncStudyPreferences = useMoraStudyStore((s) => s.syncPreferences);
   const bootstrapDesktop = useMoraStudyStore((s) => s.bootstrapDesktop);
   const realArticles = useMoraStudyStore((s) => s.articles);
@@ -113,8 +114,8 @@ export function App() {
   );
 
   useEffect(() => {
-    applyThemeToCssVars(activeTheme, glassSolution, { fontStyle, wordSize });
-  }, [activeTheme, glassSolution, fontStyle, wordSize]);
+    applyThemeToCssVars(activeTheme, glassSolution, { fontStyle, wordSize, reducedMotion });
+  }, [activeTheme, glassSolution, fontStyle, wordSize, reducedMotion]);
 
   const globalHotkeys = useMemo(
     () => ({
