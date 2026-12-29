@@ -1,3 +1,5 @@
+@file:OptIn(UnstableApi::class)
+
 package app.mora.audio
 
 import android.content.Intent
@@ -10,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -167,7 +170,7 @@ class MoraPlaybackService : MediaSessionService() {
             .setUri(wordUri)
             .setMimeType(MimeTypes.AUDIO_OGG)
             .build()
-        add(mediaSourceFactory.createMediaSource(wordItem))
+        add(mediaSourceFactory.createMediaSource(wordItem), 1_500L)
 
         if (pauseAfterWordMs > 0L) {
             // Media3 SilenceMediaSource takes microseconds (durationUs)
@@ -178,7 +181,7 @@ class MoraPlaybackService : MediaSessionService() {
                 .setUri(exampleUri)
                 .setMimeType(MimeTypes.AUDIO_OGG)
                 .build()
-            add(mediaSourceFactory.createMediaSource(exItem))
+            add(mediaSourceFactory.createMediaSource(exItem), 3_500L)
         }
         if (pauseAfterItemMs > 0L) {
             add(SilenceMediaSource(pauseAfterItemMs * 1_000L))

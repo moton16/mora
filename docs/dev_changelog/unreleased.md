@@ -76,3 +76,8 @@
 
 - **GitHub Actions CI（`.github/workflows/android-build.yml`）**：移除 `pnpm/action-setup@v4` 的显式 `version` 参数以避免与根 `package.json` `packageManager` 字段冲突；将 `concurrency.group` 按构建变体（`debug`/`release`）隔离。
 - **Android 局域网传输兼容（`apps/mobile/app.json`）**：在 `expo-build-properties.android` 开启 `usesCleartextTraffic: true`，确保 Android 9+ 允许手机/平板通过局域网 HTTP 拉取桌面端 `words.db`/`.mpack` 与调用 LAN TTS。
+
+### C17 — moton16,2026-12-29,antigravity — 修复 mora-native Android 命名空间冲突并补齐 Media3 UnstableApi 注解
+
+- **Gradle 插件与命名空间修复（`apps/mobile/modules/mora-native/android/build.gradle`）**：将含 Java 保留字的 `app.mora.native` 更名为 `app.mora.bridge`，切换至 Expo SDK 57 标准 `expo-module-gradle-plugin` 并声明 `expoModule { canBePublished false }`。
+- **Media3 Kotlin 兼容性补强（`MoraAudioModule.kt` / `MoraPlaybackService.kt` / `MpackDataSource.kt` / `RoutingDataSource.kt`）**：补充 `@file:OptIn(UnstableApi::class)`，并为 `ConcatenatingMediaSource2.Builder.add()` 传入词条/例句初始占位时长（`1_500L`/`3_500L` ms）规避运行期校验异常；同步完成本地 Android Metro + Hermes 字节码打包干跑（2,153 模块，6 MB `.hbc` 零错误）。
