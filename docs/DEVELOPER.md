@@ -32,7 +32,7 @@ D:\code\coding\mora\
 ├── scripts/
 │   └── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
 ├── packages/
-│   ├── core/                        # 唯一共享纯 TS 领域层（当前已落地 Theme Token v1 / WCAG 对比度 / 响应式断点）
+│   ├── core/                        # 唯一共享纯 TS 领域层（domain / db / fsrs / machine / sync / theme / layout）
 │   └── agent-bridge/                # 无头 MCP Server + CLI 占位包（Phase 2）
 ├── apps/
 │   ├── desktop/                     # React 19 + Vite 前端（当前已落地全流程交互式 UI 预览与主题实验室；Phase 3 接 Tauri 2 壳）
@@ -50,20 +50,23 @@ D:\code\coding\mora\
 ## 3. 架构分层与核心数据流
 
 ```text
-                ┌─────────────────────────────────────────────┐
-                │          packages/core (@mora/core)         │
-                │  Theme Token v1 · WCAG Contrast · Layout    │
-                │  (Phase 1+ : FSRS-6 · Machine · Sync · DB)  │
-                └──────────────┬───────────────┬──────────────┘
-                               │               │
-            ┌──────────────────▼───┐       ┌───▼──────────────────┐
-            │    apps/desktop      │       │     apps/mobile      │
-            │  Vite + React 19     │       │  Expo SDK 57 (RN)    │
-            │  CSS Custom Props    │       │  StyleSheet + Skia   │
-            │  Keyboard Hotkeys    │       │  Kotlin Stylus/Media │
-            └──────────────────────┘       └──────────────────────┘
+                ┌─────────────────────────────────────────────────────┐
+                │              packages/core (@mora/core)             │
+                │  DbExecutor & user.db DDL · FSRS-6 五层调度与仿真    │
+                │  Learn/Review/Sibling Spread · HLC Event Reducer    │
+                │  Theme Token v1 · WCAG Contrast · Layout Breakpoint │
+                └─────────────────┬─────────────────┬─────────────────┘
+                                  │                 │
+               ┌──────────────────▼───┐         ┌───▼──────────────────┐
+               │    apps/desktop      │         │     apps/mobile      │
+               │  Vite + React 19     │         │  Expo SDK 57 (RN)    │
+               │  CSS Custom Props    │         │  StyleSheet + Skia   │
+               │  Keyboard Hotkeys    │         │  Kotlin Stylus/Media │
+               └──────────────────────┘         └──────────────────────┘
 ```
 
+- **五层抗高利贷与防饿死调度流**：`fsrs_cards` → `createMoraFsrs6Engine()`（显式锁定 `ts-fsrs` `FSRS6Model` 21 维参数、默认 `DR=0.87`、禁用随机 Fuzz）→ `buildDailyReviewQueue()`（动态新词闸门绿/黄/红区 → `70/30` 常规或 `60/40` 恢复期双池配额 + Utility-Aging 排序 + 前 3 词高 $R$ 热身与 `3:1` 交错 + Leech 单日限流）→ 复习提交时由 `chooseLoadAwareFuzz()` 选定确定性 `fuzz_offset_days` 随事件落盘。
+- **学习流与 Event-Sourced HLC 同步收敛流**：`selectSpreadNewWords()`（词族/词根/Damerau-Levenshtein 形近错开）→ `reduceLearnSession()`（三阶渐进、回炉重排不写 FSRS，3/3 毕业仅写 1 条初始记录） / `reduceReviewSession()`（裸词开场零剧透、呼出例句自动降档 `Hard`、揭晓后延迟提交可悔棋）→ `HlcClock` 签发 `SyncEventEnvelope` → 跨端拉取后经 `buildRevertedMap()` + `reduceCardState()` / `reduceUserNotes()` / `reduceUserSettings()` / `reduceAgentArticles()` 确定性物化（`origin='user'` `review.logged` 永不被撤回，冲突域精确隔离，`user_notes` 并发分叉保留兄弟副本）。
 - **主题热切换数据流**：`PRESET_THEMES` / 外部 JSON → `parseThemeJson()`（Zod `MoraThemeTokensV1Schema` 校验 + WCAG 对比度体检）→ Zustand `useThemeStore` → `applyThemeToCssVars()`（桌面端注入 `:root` CSS Variables；移动端由 `ThemeProvider` 注入 `StyleSheet`）。
 - **壁纸毛玻璃对比度校对流**：壁纸样本亮度 `(avgLuma, p10Luma, p90Luma)` → `solveGlassScrim()` 分别在浅蒙版（防 `p10` 暗区压字）与深蒙版（防 `p90` 亮区压字）区间求解满足 `CR >= autoContrastFloor (4.5)` 的最小 `alpha` → 实时下发蒙版背景色与前景字色。
 
@@ -73,6 +76,11 @@ D:\code\coding\mora\
 
 | 模块 | 职责 | 关键入口 | 改动时的坑 / 不变量 |
 |---|---|---|---|
+| `packages/core/src/domain` | 纯 TS FIPS 180-4 SHA-256 / FNV-1a、词元规范化、`GlobalWordId`（`b:<int>` / `c:<sha256_12>`）与 `DeviceId` 校验 | `packages/core/src/domain/index.ts` | 禁止引入 `node:crypto` 或异步 Web Crypto；超纲词哈希口径不可随意更改以免破坏双端离线去重 |
+| `packages/core/src/db` | 跨三端异步 `DbExecutor` / `WriteTxExecutor` / `TxExecutor` 契约、`USER_DB_INIT_PRAGMAS`、`user.db` v1 完整 16 表 DDL 与 `initializeUserDb` 迁移入口 | `packages/core/src/db/index.ts` | 保持零 SQLite 驱动依赖；`agent_audit_logs` 严格锁定 13 列、`sync_events` 使用 `v`/`hlc_ts`/`hlc_counter`；Tauri 适配器调用 `transaction()` 须抛 `TAURI_TX_READ_UNSUPPORTED` |
+| `packages/core/src/fsrs` | 显式锁定 FSRS-6 21 维引擎（`ts-fsrs ^6.0.0`）、五层抗高利贷与防饿死虚拟队列、Load-Aware Fuzz、Leech 护栏与多日仿真器 | `packages/core/src/fsrs/index.ts` | **严禁裸用 `DefaultScheduler()`**（`ts-fsrs` v6 默认 FSRS-7）；引擎禁用随机 fuzz、`learningSteps=[]` 与 Learn 会内重试彻底解耦；`buildDailyReviewQueue` 严禁原地修改卡片 `due_at`/`S`/`D` |
+| `packages/core/src/machine` | Learn 三阶渐进状态机、Review 裸词+例句降档 `Hard`+悔棋状态机、双键词族+Damerau-Levenshtein 形近错开（Sibling Spreading） | `packages/core/src/machine/index.ts` | Learn 回炉仅流转内存队列，仅 3/3 毕业发射 1 条 `fsrs_graduate`；Review 正面 `isReviewSpoilerAllowed` 恒为 `false`；呼出例句后 `Good`/`Easy` 强制降档 `Hard` |
+| `packages/core/src/sync` | 13位ms+4位hex HLC 时钟、UUIDv7、全量 `SyncEventEnvelope` Schema、统一冲突域常量、`reduceCardState`/笔记/设置/短文确定性 Reducer 与 WebDAV 速率预算评估 | `packages/core/src/sync/index.ts` | 重放严格按 `(event_time, hlc, event_id)` 全序；`origin='user'` `review.logged` 永不被 `op.reverted` 取消；`card.starred` 不阻断排期/标熟撤回；`origin='agent'` 禁覆盖 `origin='user'` 笔记 |
 | `packages/core/src/theme` | Theme Token v1 Schema、4 套内置预设主题（宣纸/松烟/暖雾/暮色）、WCAG 2.1 全 7 项对比度审计与壁纸最小蒙版 Alpha 求解器、JSON 导入校验 | `packages/core/src/theme/index.ts` | 保持零 DOM/RN 依赖；新增字段须提供默认值以维持 Schema v1 向前兼容；`auditThemeContrast` 必须覆盖 `textMuted` 与全部状态字色（均 `>= 4.5:1`） |
 | `packages/core/src/layout` | 三档响应式断点（`compact < 640` / `medium 640~1023` / `expanded >= 1024`）纯函数计算 | `packages/core/src/layout/index.ts` | 断点须基于真实容器宽（`ResizeObserver`），禁止对容器宽加 `transition`；侧轨阈值锁定 `>= 1024` |
 | `apps/desktop/src/theme` | Theme Token → CSS Custom Properties 映射、主题与学习偏好 Zustand Store、内置光影壁纸预设 | `apps/desktop/src/theme/applyTheme.ts` | 所有样式变量以 `--mora-*` 命名并与 `MoraThemeTokensV1` 一一对应，禁止在组件里硬编码主题色 |
@@ -104,7 +112,7 @@ pnpm install
 pnpm lint
 pnpm typecheck
 
-# 单元测试（Vitest：主题 Schema、WCAG 对比度、蒙版求解、断点）
+# 单元测试（Vitest：DbExecutor/user.db DDL、FSRS-6 五层调度与 180 天仿真、Learn/Review/词族错开、HLC 同步 Reducer、Theme/WCAG、断点）
 pnpm test
 
 # 启动前端 UI 与设计语言预览工作台

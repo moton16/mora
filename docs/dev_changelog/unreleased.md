@@ -102,3 +102,20 @@
 
 - **验证**：
   - `AGENTS.md` 行数核查 `<= 15` 行，`biome check .` 全绿，仓库工作树无遗漏文档冲突。
+
+
+### C8 — local,2026-12-28,Antigravity — feat(core): 落地 Phase 1 `@mora/core` 纯 TS 核心引擎（DbExecutor/DDL、FSRS-6 五层调度、Learn/Review/词族错开、HLC 同步 Reducer）
+> **代码改动概况**：
+> - `packages/core/package.json` & `src/index.ts`：引入 `ts-fsrs ^6.0.0`（根 `devDependencies` 补齐 `@types/node ^24` 供测试侧 `node:sqlite` 校验），新增 `./domain`、`./db`、`./fsrs`、`./machine`、`./sync` 子路径导出，并保持非测试源码零平台 IO / 零 Node 内置 / 零 DOM / 零 RN 依赖。
+> - `packages/core/src/domain/`（`hash.ts`、`wordId.ts`）：纯 TS FIPS 180-4 同步 `sha256Hex` 与 `fnv1a32`、`normalizeLemma`、`b:<int>` / `c:<sha256_12>` 全局 `GlobalWordId` 与 `DeviceId` 校验。
+> - `packages/core/src/db/`（`executor.ts`、`schema.ts`）：落地跨三端异步 `DbExecutor` / `WriteTxExecutor` / `TxExecutor`、`MoraDbError(TAURI_TX_READ_UNSUPPORTED)`、`USER_DB_INIT_PRAGMAS`、`computeBusyRetryDelayMs`（`50/150/450ms ±25%`）、`runBufferedWriteTransaction` 与完整 `user.db` v1 16 表幂等 DDL（`agent_audit_logs` 锁定 13 列、`sync_events` 对齐 `v`/`hlc_ts`/`hlc_counter`、`user_notes` 并发冲突列、`agent_articles` 独立 `read_hlc`、`initializeUserDb` 原子建库）。
+> - `packages/core/src/fsrs/`（`types.ts`、`engine.ts`、`fuzz.ts`、`queue.ts`、`simulator.ts`）：基于 `defineScheduler({ model: FSRS6Model, chrono: dateChrono })` 显式锁定 FSRS-6 21 维参数（严禁裸调默认 FSRS-7 的 `DefaultScheduler()`，禁用随机 Fuzz，`learningSteps/relearningSteps = []`），落地默认 `DR=0.87`、动态新词闸门（绿/黄/红区 + 7 天前瞻波峰预警 + 软覆盖）、`70/30` 常规与 `60/40` 恢复期双池 + Utility-Aging 精确评分 + 前 3 词高 $R$ 热身与 `3:1` 交错、负荷感知 Fuzz（`ivl >= 3d` + 周末轻松日加权）、Leech 单日限流（`lapses >= 6 && S < 3`）及多策略 180 天蒙特卡洛仿真器。
+> - `packages/core/src/machine/`（`learn.ts`、`review.ts`、`siblingSpreading.ts`）：落地 Learn 三阶渐进状态机（Stage 1 四选一乱序防背位重排 + 2 词后回炉 + 可选听音选义、Stage 2 例句提示、Stage 3 裸词毕业仅写 1 条初始 FSRS 记录、迟延提交可「记错了」回炉及标熟撤销）、Review 状态机（正面零剧透门禁、例句脚手架自动降档 `Hard`、悔棋重排不重复写 FSRS）及双键（`familyRootId` + `etymSpreadKey`）叠加 Damerau-Levenshtein 形近错开算法。
+> - `packages/core/src/sync/`（`hlc.ts`、`events.ts`、`reducer.ts`、`contracts.ts`）：落地定长 `<13ms>:<4hex>:<device_id>` `HlcClock`（含时钟漂移吸收、16 位计数器溢出与极端时钟钳制）、纯 TS RFC 9562 `generateUuidV7`、全量 26 类 `SyncEventEnvelopeSchema`、B1/B2 统一语义域冲突常量 `CONFLICTING_USER_TYPES`、强最终一致 `reduceCardState`（`review.logged` `origin='user'` 永不被撤回、按 `(event_id, word_id)` 细粒度部分撤回、Active-Global-Weights FSRS-6 权重解析、防幽灵复活）、`reduceUserNotes`（物理隔离 + 确定性兄弟冲突副本）、`reduceUserSettings`（字段级 LWW）、`reduceAgentArticles`（独立 `read_hlc`）以及坚果云 30 分钟滑动窗口限流/熔断评估器。
+> - 测试与文档：`db.test.ts`（含真实 `node:sqlite` 内存库全量 DDL 验证 + 零平台依赖静态边界门禁）、`fsrs.test.ts`（含 180 天过载与 7 天断更恢复仿真对比 `mora`/`fifo`/`r_asc`/`r_desc`）、`machine.test.ts`、`sync.test.ts`；同步更新 `docs/DEVELOPER.md`。
+
+- **验证**：
+  - `pnpm lint`（Biome）：**69 files checked, 0 errors, 0 warnings**
+  - `pnpm typecheck`（Turbo）：**4/4 packages passed**（`@mora/core`、`@mora/agent-bridge`、`@mora/desktop`、`@mora/mobile`）
+  - `pnpm test`（Vitest）：**6 test files, 32 passed**（含 180 天 `cap=60` 过载仿真 `mora` `endBacklog=0 / starvedMature=0% / belowHalfR=0%` 对比 `fifo` `978`、`r_asc` `29.0%` 饿死、`r_desc` `611` 积压，及 7 天断更 7 天清零对比 `fifo` 30 天）
+  - `pnpm --filter @mora/desktop build`：**1749 modules, built cleanly**（现有 UI 布局与设计规范零改动）。
