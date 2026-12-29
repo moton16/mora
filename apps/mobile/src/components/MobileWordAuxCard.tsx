@@ -1,0 +1,539 @@
+import type { MoraFsrsCard } from '@mora/core/fsrs';
+import { useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import type { MobileWordCard, WordStatus } from '../data/starterWords.ts';
+import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+
+export type MobileAuxTabId = 'colloc' | 'derive' | 'root' | 'confusion' | 'note';
+
+export const MOBILE_AUX_TABS: readonly { id: MobileAuxTabId; label: string }[] = [
+  { id: 'colloc', label: '搭配' },
+  { id: 'derive', label: '派生' },
+  { id: 'root', label: '词根' },
+  { id: 'confusion', label: '辨析' },
+  { id: 'note', label: '笔记' },
+] as const;
+
+interface MobileWordAuxCardProps {
+  word: MobileWordCard;
+  activeTab: MobileAuxTabId;
+  onTabChange: (tab: MobileAuxTabId) => void;
+  noteValue: string;
+  onNoteChange: (next: string) => void;
+  cardsById: Record<string, MoraFsrsCard>;
+  derivationStatuses: Record<string, WordStatus>;
+  onToggleMasterDerivation: (wordId: string) => void;
+  onSpeakDerivation?: (wordText: string) => void;
+  memoryStats?: {
+    stabilityDays: number;
+    retrievabilityPct: number;
+    nextIntervalDays: number;
+  } | null;
+}
+
+function resolveLiveDerivationStatus(
+  id: string,
+  fallback: WordStatus,
+  cardsById: Record<string, MoraFsrsCard>,
+  derivationStatuses: Record<string, WordStatus>,
+): WordStatus {
+  const card = cardsById[id];
+  if (card) {
+    if (card.is_mastered === 1) return 'mastered';
+    if (card.is_leech === 1) return 'leech';
+    if (card.reps > 0) return 'learning';
+    return 'new';
+  }
+  return derivationStatuses[id] ?? fallback;
+}
+
+/**
+ * Design System v2 5-Tab Mnemonic Card for Learn & Review reveal screens:
+ * - Tabs: 搭配 / 派生（活态联动标熟）/ 词根 / 辨析 / 笔记
+ * - Memory metrics stay hidden behind the footer toggle in Review mode.
+ */
+export function MobileWordAuxCard({
+  word,
+  activeTab,
+  onTabChange,
+  noteValue,
+  onNoteChange,
+  cardsById,
+  derivationStatuses,
+  onToggleMasterDerivation,
+  onSpeakDerivation,
+  memoryStats = null,
+}: MobileWordAuxCardProps) {
+  const theme = useMoraTheme();
+  const [infoOpen, setInfoOpen] = useState(false);
+
+  const statusDotColor = (status: WordStatus): string => {
+    if (status === 'mastered') return theme.colors.statusGood;
+    if (status === 'leech') return theme.colors.statusAgain;
+    if (status === 'learning') return theme.colors.accentPrimary;
+    return theme.colors.borderSubtle;
+  };
+
+  return (
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: theme.colors.bgCard,
+          borderRadius: theme.radius.card,
+        },
+      ]}
+    >
+      <View style={styles.body}>
+        {activeTab === 'colloc' && (
+          <View style={styles.listStack}>
+            {word.collocations.length > 0 ? (
+              word.collocations.map((item, idx) => (
+                <View
+                  key={`${item.phrase}-${item.zh}`}
+                  style={[
+                    styles.collocRow,
+                    idx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: theme.colors.borderSubtle,
+                      paddingTop: 12,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.collocEn, { color: theme.colors.textPrimary }]}>
+                    {item.phrase}
+                  </Text>
+                  <Text style={[styles.collocZh, { color: theme.colors.textSecondary }]}>
+                    {item.zh}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyHint, { color: theme.colors.textMuted }]}>
+                暂无常用搭配
+              </Text>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'derive' && (
+          <View style={styles.listStack}>
+            {word.derivations.length > 0 ? (
+              word.derivations.map((rel, idx) => {
+                const status = resolveLiveDerivationStatus(
+                  rel.id,
+                  rel.status,
+                  cardsById,
+                  derivationStatuses,
+                );
+                const isMastered = status === 'mastered';
+                return (
+                  <View
+                    key={rel.id}
+                    style={[
+                      styles.deriveRow,
+                      idx > 0 && {
+                        borderTopWidth: StyleSheet.hairlineWidth,
+                        borderTopColor: theme.colors.borderSubtle,
+                        paddingTop: 12,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.statusDot, { backgroundColor: statusDotColor(status) }]} />
+                    <Pressable
+                      onPress={() => onSpeakDerivation?.(rel.word)}
+                      style={styles.deriveMain}
+                    >
+                      <View style={styles.deriveTop}>
+                        <Text style={[styles.deriveWord, { color: theme.colors.textPrimary }]}>
+                          {rel.word}
+                        </Text>
+                        <Text style={[styles.derivePos, { color: theme.colors.textMuted }]}>
+                          {rel.pos}
+                        </Text>
+                      </View>
+                      {rel.zh.length > 0 && (
+                        <Text
+                          numberOfLines={2}
+                          style={[styles.deriveZh, { color: theme.colors.textSecondary }]}
+                        >
+                          {rel.zh}
+                        </Text>
+                      )}
+                    </Pressable>
+                    <Pressable
+                      onPress={() => onToggleMasterDerivation(rel.id)}
+                      style={[
+                        styles.masterBtn,
+                        {
+                          backgroundColor: isMastered
+                            ? theme.colors.bgCardElevated
+                            : theme.colors.bgCanvas,
+                          borderRadius: theme.radius.pill,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.masterBtnText,
+                          {
+                            color: isMastered
+                              ? theme.colors.statusGood
+                              : theme.colors.textSecondary,
+                          },
+                        ]}
+                      >
+                        {isMastered ? '已熟' : '标熟'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                );
+              })
+            ) : (
+              <Text style={[styles.emptyHint, { color: theme.colors.textMuted }]}>
+                暂无关联派生词
+              </Text>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'root' && (
+          <View style={styles.rootStack}>
+            {word.etymology.origin.length > 0 && (
+              <Text style={[styles.originLabel, { color: theme.colors.textMuted }]}>
+                词源：{word.etymology.origin}
+              </Text>
+            )}
+            {word.etymology.morphemes.length > 0 && (
+              <View style={styles.chipWrap}>
+                {word.etymology.morphemes.map((part) => (
+                  <View
+                    key={part}
+                    style={[
+                      styles.rootChip,
+                      {
+                        backgroundColor: theme.colors.bgCardElevated,
+                        borderRadius: theme.radius.pill,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.rootChipText, { color: theme.colors.textPrimary }]}>
+                      {part}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            )}
+            <Text style={[styles.rootChain, { color: theme.colors.textPrimary }]}>
+              {word.etymology.chain || '暂无词根拆解'}
+            </Text>
+          </View>
+        )}
+
+        {activeTab === 'confusion' && (
+          <View style={styles.listStack}>
+            {word.confusions.length > 0 ? (
+              word.confusions.map((item, idx) => (
+                <View
+                  key={`${item.word}-${item.diff}`}
+                  style={[
+                    styles.confusionRow,
+                    idx > 0 && {
+                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopColor: theme.colors.borderSubtle,
+                      paddingTop: 12,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.confusionWord, { color: theme.colors.accentPrimary }]}>
+                    {item.word}
+                  </Text>
+                  <Text style={[styles.confusionDiff, { color: theme.colors.textSecondary }]}>
+                    {item.diff}
+                  </Text>
+                </View>
+              ))
+            ) : (
+              <Text style={[styles.emptyHint, { color: theme.colors.textMuted }]}>
+                暂无易混词辨析
+              </Text>
+            )}
+          </View>
+        )}
+
+        {activeTab === 'note' && (
+          <View style={styles.noteWrap}>
+            <TextInput
+              value={noteValue}
+              onChangeText={onNoteChange}
+              multiline
+              textAlignVertical="top"
+              placeholder="写下你的记忆联想或例句笔记…"
+              placeholderTextColor={theme.colors.textMuted}
+              style={[
+                styles.noteInput,
+                {
+                  backgroundColor: theme.colors.bgCardElevated,
+                  color: theme.colors.textPrimary,
+                  borderRadius: theme.radius.button,
+                },
+              ]}
+            />
+          </View>
+        )}
+      </View>
+
+      {memoryStats && infoOpen && (
+        <View
+          style={[
+            styles.memoryBox,
+            {
+              backgroundColor: theme.colors.bgCardElevated,
+              borderTopColor: theme.colors.borderSubtle,
+            },
+          ]}
+        >
+          <View style={styles.memoryCell}>
+            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>记忆稳定度</Text>
+            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+              {memoryStats.stabilityDays} 天
+            </Text>
+          </View>
+          <View style={styles.memoryCell}>
+            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>当前回忆率</Text>
+            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+              {memoryStats.retrievabilityPct}%
+            </Text>
+          </View>
+          <View style={styles.memoryCell}>
+            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>
+              预计下次复习
+            </Text>
+            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+              {memoryStats.nextIntervalDays} 天后
+            </Text>
+          </View>
+        </View>
+      )}
+
+      <View style={[styles.footer, { borderTopColor: theme.colors.borderSubtle }]}>
+        <View style={styles.tabRow}>
+          {MOBILE_AUX_TABS.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <Pressable
+                key={tab.id}
+                onPress={() => onTabChange(tab.id)}
+                style={[
+                  styles.tabBtn,
+                  active && {
+                    backgroundColor: theme.colors.bgCardElevated,
+                    borderRadius: theme.radius.pill,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.tabLabel,
+                    {
+                      color: active ? theme.colors.accentPrimary : theme.colors.textMuted,
+                      fontWeight: active ? '600' : '500',
+                    },
+                  ]}
+                >
+                  {tab.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {memoryStats && (
+          <Pressable
+            onPress={() => setInfoOpen((v) => !v)}
+            style={[
+              styles.infoBtn,
+              infoOpen && {
+                backgroundColor: theme.colors.bgCardElevated,
+                borderRadius: theme.radius.pill,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.infoBtnText,
+                { color: infoOpen ? theme.colors.accentPrimary : theme.colors.textMuted },
+              ]}
+            >
+              详情
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    width: '100%',
+    overflow: 'hidden',
+  },
+  body: {
+    padding: 16,
+    minHeight: 88,
+  },
+  listStack: {
+    gap: 12,
+  },
+  collocRow: {
+    gap: 4,
+  },
+  collocEn: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  collocZh: {
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  deriveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  statusDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  deriveMain: {
+    flex: 1,
+    gap: 4,
+  },
+  deriveTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 8,
+  },
+  deriveWord: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  derivePos: {
+    fontSize: 12,
+    fontWeight: '400',
+  },
+  deriveZh: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  masterBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  masterBtnText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  rootStack: {
+    gap: 12,
+  },
+  originLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  rootChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  rootChipText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  rootChain: {
+    fontSize: 14,
+    lineHeight: 22,
+  },
+  confusionRow: {
+    gap: 4,
+  },
+  confusionWord: {
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  confusionDiff: {
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  noteWrap: {
+    width: '100%',
+  },
+  noteInput: {
+    minHeight: 84,
+    padding: 12,
+    fontSize: 14,
+    lineHeight: 21,
+  },
+  emptyHint: {
+    fontSize: 13,
+    paddingVertical: 8,
+  },
+  memoryBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  memoryCell: {
+    flex: 1,
+    gap: 4,
+  },
+  memoryLabel: {
+    fontSize: 11,
+    fontWeight: '400',
+  },
+  memoryVal: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  tabRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 4,
+    flex: 1,
+  },
+  tabBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  tabLabel: {
+    fontSize: 13,
+  },
+  infoBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  infoBtnText: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+});

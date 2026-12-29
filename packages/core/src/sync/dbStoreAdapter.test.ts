@@ -10,6 +10,7 @@ import {
   TAURI_TX_READ_UNSUPPORTED,
   USER_DB_INIT_PRAGMAS,
 } from '../db/index.ts';
+import { revertAuditOperation } from './auditRevert.ts';
 import type { WebDavTransport } from './contracts.ts';
 import { DbSyncStoreAdapter } from './dbStoreAdapter.ts';
 import { SyncEngine } from './engine.ts';
@@ -260,5 +261,135 @@ describe('DbSyncStoreAdapter', () => {
 
     await dbA.close();
     await dbB.close();
+  });
+
+  it('performs cross-platform partial revert via atomicBatch while skipping user-reviewed cards', async () => {
+    const db = createTauriLikeMemoryExecutor();
+    await initializeUserDb(db);
+
+    const agentDev = 'agent-11223344';
+    const mobDev = 'mob-55667788';
+    const baseMs = 1_798_500_000_000;
+    const agentClock = new HlcClock(agentDev);
+    const mobClock = new HlcClock(mobDev);
+    const opId = 'op_test_partial_01';
+
+    const ev1: SyncEventEnvelope = {
+      v: SYNC_PROTOCOL_VERSION,
+      event_id: generateUuidV7(baseMs),
+      device_id: agentDev,
+      seq: 1,
+      type: 'card.mastered',
+      entity_type: 'card',
+      entity_id: 'b:1001',
+      hlc: agentClock.tick(baseMs),
+      event_time: baseMs,
+      op_id: opId,
+      origin: 'agent',
+      payload: { source: 'agent_batch' },
+    };
+    const ev2: SyncEventEnvelope = {
+      v: SYNC_PROTOCOL_VERSION,
+      event_id: generateUuidV7(baseMs + 5),
+      device_id: agentDev,
+      seq: 2,
+      type: 'card.mastered',
+      entity_type: 'card',
+      entity_id: 'b:1002',
+      hlc: agentClock.tick(baseMs + 5),
+      event_time: baseMs + 5,
+      op_id: opId,
+      origin: 'agent',
+      payload: { source: 'agent_batch' },
+    };
+    // User later reviewed b:1002 -> must protect b:1002 during revert
+    const userReview: SyncEventEnvelope = {
+      v: SYNC_PROTOCOL_VERSION,
+      event_id: generateUuidV7(baseMs + 2000),
+      device_id: mobDev,
+      seq: 1,
+      type: 'review.logged',
+      entity_type: 'card',
+      entity_id: 'b:1002',
+      hlc: mobClock.tick(baseMs + 2000),
+      event_time: baseMs + 2000,
+      origin: 'user',
+      payload: { rating: 3, used_hint: 0, mode: 'review', fuzz_offset_days: 0 },
+    };
+
+    for (const ev of [ev1, ev2, userReview]) {
+      const h = parseHlc(ev.hlc);
+      await db.execute(
+        `INSERT INTO sync_events (
+          event_id, v, device_id, seq, type, entity_type, entity_id,
+          hlc, hlc_ts, hlc_counter, event_time, op_id, origin, payload_json, applied_at, received_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?);`,
+        [
+          ev.event_id,
+          ev.v,
+          ev.device_id,
+          ev.seq,
+          ev.type,
+          ev.entity_type,
+          ev.entity_id,
+          ev.hlc,
+          h.ts,
+          h.counter,
+          ev.event_time,
+          ev.op_id ?? null,
+          ev.origin,
+          JSON.stringify(ev.payload),
+          baseMs,
+          baseMs,
+        ],
+      );
+    }
+
+    await db.execute(
+      `INSERT INTO fsrs_cards (word_id, state, is_mastered, updated_at) VALUES ('b:1001', 0, 1, ?), ('b:1002', 2, 1, ?);`,
+      [baseMs, baseMs + 2000],
+    );
+    await db.execute(
+      `INSERT INTO agent_audit_logs (
+        op_id, tool_name, device_id, reason, summary, before_snapshot_json, after_snapshot_json,
+        affected_event_ids_json, affected_entity_ids_json, revert_status, created_at
+      ) VALUES (?,?,?,?,?,?,?,?,?,'active',?);`,
+      [
+        opId,
+        'mora_batch_master',
+        agentDev,
+        'skip easy words',
+        '批量标熟 2 个基础词',
+        '{}',
+        '{}',
+        JSON.stringify([ev1.event_id, ev2.event_id]),
+        JSON.stringify(['b:1001', 'b:1002']),
+        baseMs,
+      ],
+    );
+
+    const res = await revertAuditOperation(db, {
+      deviceId: mobDev,
+      clock: mobClock,
+      seq: 2,
+      opId,
+      nowMs: baseMs + 5000,
+    });
+
+    expect(res.ok).toBe(true);
+    expect(res.status).toBe('partial');
+    expect(res.revertedCount).toBe(1);
+    expect(res.skippedCount).toBe(1);
+
+    const card1 = await db.queryOne<{ is_mastered: number }>(
+      `SELECT is_mastered FROM fsrs_cards WHERE word_id = 'b:1001';`,
+    );
+    const card2 = await db.queryOne<{ is_mastered: number }>(
+      `SELECT is_mastered FROM fsrs_cards WHERE word_id = 'b:1002';`,
+    );
+    expect(card1?.is_mastered).toBe(0);
+    expect(card2?.is_mastered).toBe(1);
+
+    await db.close();
   });
 });

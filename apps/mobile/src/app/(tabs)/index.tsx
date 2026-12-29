@@ -2,7 +2,7 @@ import { buildStudyCalendar } from '@mora/core/fsrs';
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { WEEKLY_CADENCE } from '../../data/starterWords.ts';
+import { SAMPLE_MOBILE_ARTICLE, WEEKLY_CADENCE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { selectMobileHomePlan, useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
@@ -51,6 +51,8 @@ export default function HomeScreen() {
           pt.isToday ? { ...pt, count: Math.max(pt.count, completed) } : pt,
         );
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
+
+  const latestArticle = study.articles[0] ?? SAMPLE_MOBILE_ARTICLE;
 
   const openLearn = () => {
     if (study.learnSession.status !== 'active') study.startLearn();
@@ -200,7 +202,7 @@ export default function HomeScreen() {
           </View>
 
           <Pressable
-            onPress={() => router.replace('/content')}
+            onPress={() => router.push({ pathname: '/article', params: { id: latestArticle.id } })}
             style={[
               styles.articleStrip,
               {
@@ -213,7 +215,7 @@ export default function HomeScreen() {
               numberOfLines={1}
               style={[styles.articleStripText, { color: theme.colors.textSecondary }]}
             >
-              巩固短文 · The Quiet Geology of Daily Habit
+              巩固短文 · {latestArticle.title}
             </Text>
           </Pressable>
         </View>
@@ -350,7 +352,7 @@ export default function HomeScreen() {
               </Text>
             </Pressable>
             <Pressable
-              onPress={() => router.replace('/content')}
+              onPress={() => router.push('/dictation')}
               style={[
                 styles.quickTile,
                 { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },

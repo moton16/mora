@@ -8,9 +8,17 @@ export interface MobileWordExample {
   zh: string;
 }
 
+export interface MobileDerivationItem {
+  id: string;
+  word: string;
+  pos: string;
+  zh: string;
+  status: WordStatus;
+}
+
 export interface MobileWordCard {
   id: GlobalWordId;
-  numericId: number;
+  numericId: number | null;
   word: string;
   syllables: string;
   phoneticUs: string;
@@ -30,10 +38,33 @@ export interface MobileWordCard {
     morphemes: string[];
     chain: string;
   };
-  derivations: { id: string; word: string; pos: string; zh: string; status: WordStatus }[];
+  derivations: MobileDerivationItem[];
   collocations: { phrase: string; zh: string }[];
+  confusions: { word: string; diff: string }[];
   noteMd: string;
   seedStabilityDays: number;
+}
+
+export interface MobileArticleItem {
+  id: string;
+  title: string;
+  articleType: 'story' | 'dialogue' | 'confusion_guide' | 'quiz';
+  contentMd: string;
+  targetWordIds: string[];
+  isRead: boolean;
+  createdAt: number;
+  isSample?: boolean;
+}
+
+export interface MobileAuditLogItem {
+  opId: string;
+  toolName: string;
+  reason: string;
+  summary: string;
+  affectedCount: number;
+  revertStatus: 'active' | 'partial' | 'full';
+  revertedAt: number | null;
+  createdAt: number;
 }
 
 export interface WeeklyCadencePoint {
@@ -78,6 +109,18 @@ export const STARTER_WORDS: readonly MobileWordCard[] = [
     exampleEn:
       'Rivers gradually deposit rich layers of silt along the valley floor after spring floods.',
     exampleZh: '春季洪水过后，河流逐渐在河谷底部沉积下肥沃的淤泥层。',
+    examples: [
+      {
+        id: null,
+        en: 'Rivers gradually deposit rich layers of silt along the valley floor after spring floods.',
+        zh: '春季洪水过后，河流逐渐在河谷底部沉积下肥沃的淤泥层。',
+      },
+      {
+        id: null,
+        en: 'Tenants are usually asked to leave a one-month security deposit before moving in.',
+        zh: '租客入住前通常需要交一个月的押金。',
+      },
+    ],
     etymology: {
       origin: 'Latin dēpōnere',
       morphemes: ['de- 向下', 'posit 放置'],
@@ -91,6 +134,17 @@ export const STARTER_WORDS: readonly MobileWordCard[] = [
     collocations: [
       { phrase: 'security deposit', zh: '保证金，租房押金' },
       { phrase: 'mineral deposits', zh: '矿藏，矿床' },
+      { phrase: 'deposit funds into', zh: '将资金存入……' },
+    ],
+    confusions: [
+      {
+        word: 'dispose',
+        diff: 'dis-（分开）+ pose 表示处理掉；deposit 是 de-（向下）+ pos，表示放下存留。',
+      },
+      {
+        word: 'deport',
+        diff: 'port（搬运）表示运走、驱逐出境，与 pos（放置）词根不同。',
+      },
     ],
     noteMd: '考研阅读常考地质与生态义「沉积物」。',
     seedStabilityDays: 18.4,
@@ -134,6 +188,12 @@ export const STARTER_WORDS: readonly MobileWordCard[] = [
       { phrase: 'be subject to', zh: '易遭受；取决于' },
       { phrase: 'research subject', zh: '研究对象' },
     ],
+    confusions: [
+      {
+        word: 'object',
+        diff: 'ob-（相对）+ ject 表示摆在眼前的物体或反对；subject 侧重处于支配之下或讨论主题。',
+      },
+    ],
     noteMd: '形容词 be subject to 为阅读高频短语。',
     seedStabilityDays: 7.5,
   },
@@ -174,6 +234,12 @@ export const STARTER_WORDS: readonly MobileWordCard[] = [
       { phrase: 'reach a compromise', zh: '达成妥协' },
       { phrase: 'compromise safety', zh: '危及安全' },
     ],
+    confusions: [
+      {
+        word: 'comprise',
+        diff: 'comprise 表示「包含，由……组成」；compromise 比它多出 -om-，来自 promise，表妥协或危及。',
+      },
+    ],
     noteMd: '熟词僻义：及物动词常考「损害，危及」。',
     seedStabilityDays: 24.0,
   },
@@ -205,7 +271,57 @@ export const STARTER_WORDS: readonly MobileWordCard[] = [
     },
     derivations: [{ id: 'b:6110', word: 'ubiquity', pos: 'n.', zh: '普遍存在', status: 'new' }],
     collocations: [{ phrase: 'ubiquitous presence', zh: '无处不在的身影' }],
+    confusions: [
+      {
+        word: 'ambiguous',
+        diff: 'ambi-（两边）表示模棱两可；ubi-（哪里）表示哪里都有、随处可见。',
+      },
+    ],
     noteMd: '社会与科技类阅读高频形容词。',
     seedStabilityDays: 11.5,
   },
 ];
+
+export const SAMPLE_MOBILE_ARTICLE: MobileArticleItem = {
+  id: 'sample-article-1',
+  title: 'The Quiet Geology of Daily Habit',
+  articleType: 'story',
+  targetWordIds: ['b:1517', 'b:6109', 'b:1105', 'b:5671'],
+  isRead: false,
+  createdAt: Date.now() - 3600 * 1000,
+  isSample: true,
+  contentMd: [
+    'Most lasting knowledge arrives like river silt: each quiet morning session leaves a thin [deposit](mora://w/b:1517) that barely looks visible at noon, yet reshapes the entire valley over a winter.',
+    '',
+    'When screens grow loud and [ubiquitous](mora://w/b:6109), beginners are often [subject](mora://w/b:5671) to constant interruption. Still, steady learners refuse to [compromise](mora://w/b:1105) the few quiet minutes that keep memory alive.',
+    '',
+    '```mora-quiz',
+    JSON.stringify([
+      {
+        stem: 'Which word in the passage means "to lay down gradually over time"?',
+        options: [
+          '[deposit](mora://w/b:1517)',
+          '[compromise](mora://w/b:1105)',
+          '[subject](mora://w/b:5671)',
+          '[ubiquitous](mora://w/b:6109)',
+        ],
+        answer_index: 0,
+        explanation_md:
+          '[deposit](mora://w/b:1517) 源自 de-（向下）+ posit（放置），除“存款/押金”外常考“沉淀、沉积”。',
+      },
+      {
+        stem: 'In "refuse to ____ the quiet minutes", which verb fits "危及、损害"?',
+        options: [
+          '[ubiquitous](mora://w/b:6109)',
+          '[compromise](mora://w/b:1105)',
+          '[deposit](mora://w/b:1517)',
+          '[subject](mora://w/b:5671)',
+        ],
+        answer_index: 1,
+        explanation_md:
+          '[compromise](mora://w/b:1105) 作及物动词在阅读中常考熟词僻义「危及，损害」。',
+      },
+    ]),
+    '```',
+  ].join('\n'),
+};

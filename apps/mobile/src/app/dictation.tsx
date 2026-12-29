@@ -1,0 +1,1050 @@
+import {
+  createDictationSession,
+  getCurrentDictationEntry,
+  getDictationSummary,
+  reduceDictationSession,
+} from '@mora/core/machine';
+import { useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { DictationCanvasSlot } from '../../modules/mora-native/src/index.ts';
+import type { MobileWordCard } from '../data/starterWords.ts';
+import { useBreakpoint } from '../layout/useBreakpoint.ts';
+import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
+import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+
+const LINE_SPACING_DP = 56;
+const DICTATION_GROUP_SIZE = 8;
+
+function pickDictationWords(
+  words: readonly MobileWordCard[],
+  cardsById: ReturnType<typeof useMobileStudyStore.getState>['cardsById'],
+  batchOffset: number,
+): MobileWordCard[] {
+  const active = words.filter((w) => cardsById[w.id]?.is_mastered !== 1);
+  const pool = active.length > 0 ? active : words;
+  if (pool.length <= DICTATION_GROUP_SIZE) return [...pool];
+  const start = (batchOffset * DICTATION_GROUP_SIZE) % pool.length;
+  const out: MobileWordCard[] = [];
+  for (let i = 0; i < DICTATION_GROUP_SIZE; i++) {
+    const item = pool[(start + i) % pool.length];
+    if (item) out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Fullscreen Handwriting Dictation Board (Phase 2 Mobile & Tablet):
+ * - Left 60% native Kotlin `DictationCanvasSlot` with ruled lines & stylus palm-rejection (`collapsable={false}`)
+ * - Right 40% playback controls during writing -> standard spelling verification list during checking
+ * - Zero OCR, zero ink persistence; missed words receive a 7-day priority boost upon completion.
+ */
+export default function DictationScreen() {
+  const theme = useMoraTheme();
+  const layout = useBreakpoint();
+  const router = useRouter();
+  const study = useMobileStudyStore();
+
+  const [batchIndex, setBatchIndex] = useState(0);
+  const [clearCounter, setClearCounter] = useState(0);
+  const [strokeCount, setStrokeCount] = useState(0);
+  const [allowFingerDraw, setAllowFingerDraw] = useState(layout.tier === 'compact');
+
+  const cohort = useMemo(
+    () => pickDictationWords(study.words, study.cardsById, batchIndex),
+    [study.words, study.cardsById, batchIndex],
+  );
+
+  const [session, setSession] = useState(() => createDictationSession(cohort.map((w) => w.id)));
+
+  const cohortById = useMemo(() => {
+    const map: Record<string, MobileWordCard> = {};
+    for (const w of cohort) map[w.id] = w;
+    return map;
+  }, [cohort]);
+
+  useEffect(() => {
+    setSession(createDictationSession(cohort.map((w) => w.id)));
+    setClearCounter((c) => c + 1);
+    setStrokeCount(0);
+  }, [cohort]);
+
+  useEffect(() => {
+    if (layout.tier === 'compact') setAllowFingerDraw(true);
+  }, [layout.tier]);
+
+  const currentEntry = getCurrentDictationEntry(session);
+  const currentWord = currentEntry ? (cohortById[currentEntry.wordId] ?? null) : null;
+
+  const speakCurrentWord = useCallback(() => {
+    if (!currentWord) return;
+    void study.speakWord(currentWord);
+  }, [currentWord, study]);
+
+  useEffect(() => {
+    if (session.phase === 'writing' && currentWord) {
+      void study.speakWord(currentWord);
+    }
+  }, [session.phase, currentWord, study.speakWord]);
+
+  const dispatch = (action: Parameters<typeof reduceDictationSession>[1]) => {
+    const res = reduceDictationSession(session, action);
+    setSession(res.state);
+    for (const eff of res.effects) {
+      if (eff.type === 'boost_wrong_words') {
+        void study.applyDictationBoost(eff.wordIds);
+      }
+    }
+  };
+
+  const summary = getDictationSummary(session);
+  const isChecking = session.phase === 'checking';
+  const showSideBySide = layout.tier !== 'compact' || isChecking;
+  const boardMinHeight = Math.max(360, session.items.length * LINE_SPACING_DP + 40);
+
+  if (session.phase === 'completed') {
+    return (
+      <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
+        <View style={styles.topBar}>
+          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+            <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
+          </Pressable>
+          <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>听写完成</Text>
+          <View style={styles.topSpacer} />
+        </View>
+
+        <View style={styles.summaryCenter}>
+          <Text style={[styles.summaryHeadline, { color: theme.colors.textPrimary }]}>
+            本组核查完成
+          </Text>
+          <View style={styles.summaryRow}>
+            <View
+              style={[
+                styles.summaryTile,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+              ]}
+            >
+              <Text style={[styles.summaryLabel, { color: theme.colors.textMuted }]}>拼写正确</Text>
+              <Text style={[styles.summaryVal, { color: theme.colors.statusGood }]}>
+                {summary.correctCount}
+              </Text>
+            </View>
+            <View
+              style={[
+                styles.summaryTile,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+              ]}
+            >
+              <Text style={[styles.summaryLabel, { color: theme.colors.textMuted }]}>待加强</Text>
+              <Text style={[styles.summaryVal, { color: theme.colors.statusAgain }]}>
+                {summary.wrongCount}
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.summaryHint, { color: theme.colors.textSecondary }]}>
+            {summary.wrongCount > 0
+              ? `已将 ${summary.wrongCount} 个待加强词加入近期优先复习`
+              : '这组词拼写都很扎实'}
+          </Text>
+        </View>
+
+        <View style={styles.bottomBar}>
+          <Pressable
+            onPress={() => router.back()}
+            style={[
+              styles.bottomBtn,
+              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
+            ]}
+          >
+            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+              返回内容
+            </Text>
+            <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
+          </Pressable>
+          <Pressable
+            onPress={() => setBatchIndex((n) => n + 1)}
+            style={[
+              styles.bottomBtn,
+              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
+            ]}
+          >
+            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+              再听一组
+            </Text>
+            <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
+          </Pressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
+      <View style={styles.topBar}>
+        <View style={styles.topGroup}>
+          <Pressable onPress={() => router.back()} style={styles.topBtn}>
+            <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
+          </Pressable>
+          <Text style={[styles.progressText, { color: theme.colors.textMuted }]}>
+            {isChecking
+              ? `对照核查 · ${session.items.length} 词`
+              : `${session.currentIndex + 1} / ${session.items.length}`}
+          </Text>
+        </View>
+
+        <View style={styles.topGroup}>
+          <Pressable onPress={study.toggleAccentMode} style={styles.topBtn}>
+            <Text style={[styles.topBtnText, { color: theme.colors.accentPrimary }]}>
+              {study.accentMode === 'us' ? '美音' : '英音'}
+            </Text>
+          </Pressable>
+          {!isChecking && (
+            <Pressable onPress={() => setAllowFingerDraw((v) => !v)} style={styles.topBtn}>
+              <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>
+                {allowFingerDraw ? '笔/指书写' : '仅手写笔'}
+              </Text>
+            </Pressable>
+          )}
+          {!isChecking && (
+            <Pressable
+              onPress={() => {
+                setClearCounter((n) => n + 1);
+                setStrokeCount(0);
+              }}
+              style={styles.topBtn}
+            >
+              <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>清空</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+
+      {/* Compact writing control ribbon (gives full width to canvas below) */}
+      {!showSideBySide && currentWord && (
+        <View
+          style={[
+            styles.compactControlCard,
+            { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+          ]}
+        >
+          <View style={styles.compactControlTop}>
+            <Pressable
+              onPress={speakCurrentWord}
+              style={[
+                styles.speakPill,
+                { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.pill },
+              ]}
+            >
+              <Text style={[styles.speakPillText, { color: theme.colors.accentPrimary }]}>
+                第 {session.currentIndex + 1} 词 · 重播发音
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => dispatch({ type: 'TOGGLE_MEANING_HINT' })}
+              style={styles.hintToggleBtn}
+            >
+              <Text style={[styles.hintToggleText, { color: theme.colors.textSecondary }]}>
+                {session.showMeaningHint ? '隐藏释义' : '提示释义'}
+              </Text>
+            </Pressable>
+          </View>
+
+          {session.showMeaningHint && (
+            <Text
+              numberOfLines={2}
+              style={[styles.hintMeaning, { color: theme.colors.textPrimary }]}
+            >
+              {currentWord.defs.map((d) => `${d.pos} ${d.zh}`).join('  ')}
+            </Text>
+          )}
+
+          <View style={styles.compactNavRow}>
+            <Pressable
+              disabled={session.currentIndex === 0}
+              onPress={() => dispatch({ type: 'PREV_WORD' })}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.colors.bgCardElevated,
+                  borderRadius: theme.radius.button,
+                  opacity: session.currentIndex === 0 ? 0.45 : 1,
+                },
+              ]}
+            >
+              <Text style={[styles.stepBtnText, { color: theme.colors.textPrimary }]}>上一词</Text>
+            </Pressable>
+
+            {session.currentIndex < session.items.length - 1 ? (
+              <Pressable
+                onPress={() => dispatch({ type: 'NEXT_WORD' })}
+                style={[
+                  styles.stepBtn,
+                  {
+                    backgroundColor: theme.colors.bgCardElevated,
+                    borderRadius: theme.radius.button,
+                  },
+                ]}
+              >
+                <Text style={[styles.stepBtnText, { color: theme.colors.accentPrimary }]}>
+                  下一词
+                </Text>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => dispatch({ type: 'ENTER_CHECK' })}
+                style={[
+                  styles.stepBtn,
+                  {
+                    backgroundColor: theme.colors.bgCardElevated,
+                    borderRadius: theme.radius.button,
+                  },
+                ]}
+              >
+                <Text style={[styles.stepBtnText, { color: theme.colors.statusGood }]}>
+                  对照核查
+                </Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* Main Split Area: Left 60% Native Ink Canvas / Right 40% Controls or Standard Spelling */}
+      <View style={[styles.splitContainer, showSideBySide ? styles.splitRow : styles.splitCol]}>
+        <View
+          style={[
+            styles.canvasPane,
+            showSideBySide ? styles.left60 : styles.fullPane,
+            { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+          ]}
+        >
+          <View style={[styles.paneHead, { borderBottomColor: theme.colors.borderSubtle }]}>
+            <Text style={[styles.paneTitle, { color: theme.colors.textSecondary }]}>
+              {isChecking ? '原笔迹（已锁定）' : '手写默写纸'}
+            </Text>
+            <Text style={[styles.paneMeta, { color: theme.colors.textMuted }]}>
+              {strokeCount > 0 ? `已写 ${strokeCount} 笔` : '按行号顺排书写'}
+            </Text>
+          </View>
+
+          <ScrollView
+            style={styles.canvasScroll}
+            contentContainerStyle={{ minHeight: boardMinHeight }}
+          >
+            <View style={[styles.ruledSurface, { minHeight: boardMinHeight }]}>
+              <View pointerEvents="none" style={styles.lineIndexRail}>
+                {session.items.map((item, idx) => {
+                  const isActiveLine = !isChecking && idx === session.currentIndex;
+                  return (
+                    <View
+                      key={item.wordId}
+                      style={[
+                        styles.lineIndexRow,
+                        {
+                          height: LINE_SPACING_DP,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.lineIndexNum,
+                          {
+                            color: isActiveLine
+                              ? theme.colors.accentPrimary
+                              : theme.colors.textMuted,
+                            fontWeight: isActiveLine ? '600' : '400',
+                          },
+                        ]}
+                      >
+                        {item.lineNumber}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <DictationCanvasSlot
+                style={styles.inkSlot}
+                clearTrigger={`dictation-${batchIndex}-${clearCounter}`}
+                readOnly={isChecking}
+                allowFingerDraw={allowFingerDraw}
+                penColor={theme.colors.inkDefault}
+                strokeWidth={2.5}
+                showRuledLines={true}
+                lineSpacing={LINE_SPACING_DP}
+                lineColor={theme.colors.borderSubtle}
+                onInkChange={(e) => setStrokeCount(e.nativeEvent.strokeCount)}
+              />
+            </View>
+          </ScrollView>
+        </View>
+
+        {showSideBySide && (
+          <View
+            style={[
+              styles.right40,
+              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
+            ]}
+          >
+            {!isChecking && currentWord ? (
+              <View style={styles.writingSidePane}>
+                <View style={[styles.paneHead, { borderBottomColor: theme.colors.borderSubtle }]}>
+                  <Text style={[styles.paneTitle, { color: theme.colors.textSecondary }]}>
+                    当前播报
+                  </Text>
+                  <Text style={[styles.paneMeta, { color: theme.colors.textMuted }]}>
+                    第 {session.currentIndex + 1} / {session.items.length} 行
+                  </Text>
+                </View>
+
+                <View style={styles.writingSideBody}>
+                  <Text style={[styles.bigLineNum, { color: theme.colors.textPrimary }]}>
+                    #{session.currentIndex + 1}
+                  </Text>
+
+                  <Pressable
+                    onPress={speakCurrentWord}
+                    style={[
+                      styles.sidePrimaryAction,
+                      {
+                        backgroundColor: theme.colors.bgCardElevated,
+                        borderRadius: theme.radius.button,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.sideActionText, { color: theme.colors.accentPrimary }]}>
+                      重播当前单词
+                    </Text>
+                  </Pressable>
+
+                  <Pressable
+                    onPress={() => dispatch({ type: 'TOGGLE_MEANING_HINT' })}
+                    style={[
+                      styles.sideSecondaryAction,
+                      {
+                        backgroundColor: theme.colors.bgCanvas,
+                        borderRadius: theme.radius.button,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.sideSubActionText, { color: theme.colors.textSecondary }]}>
+                      {session.showMeaningHint ? '隐藏中文释义' : '提示中文释义'}
+                    </Text>
+                  </Pressable>
+
+                  {session.showMeaningHint && (
+                    <View
+                      style={[
+                        styles.meaningBox,
+                        {
+                          backgroundColor: theme.colors.bgCardElevated,
+                          borderRadius: theme.radius.button,
+                        },
+                      ]}
+                    >
+                      {currentWord.defs.map((d) => (
+                        <Text
+                          key={`${d.pos}-${d.zh}`}
+                          style={[styles.hintMeaning, { color: theme.colors.textPrimary }]}
+                        >
+                          <Text style={{ color: theme.colors.textMuted }}>{d.pos} </Text>
+                          {d.zh}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+
+                  <View style={styles.wordDotsGrid}>
+                    {session.items.map((item, idx) => {
+                      const active = idx === session.currentIndex;
+                      return (
+                        <Pressable
+                          key={item.wordId}
+                          onPress={() => dispatch({ type: 'JUMP_WORD', index: idx })}
+                          style={[
+                            styles.wordDotChip,
+                            {
+                              backgroundColor: active
+                                ? theme.colors.bgCardElevated
+                                : theme.colors.bgCanvas,
+                              borderRadius: theme.radius.pill,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.wordDotText,
+                              {
+                                color: active ? theme.colors.accentPrimary : theme.colors.textMuted,
+                                fontWeight: active ? '600' : '400',
+                              },
+                            ]}
+                          >
+                            {item.lineNumber}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                <View style={styles.writingSideFoot}>
+                  <View style={styles.compactNavRow}>
+                    <Pressable
+                      disabled={session.currentIndex === 0}
+                      onPress={() => dispatch({ type: 'PREV_WORD' })}
+                      style={[
+                        styles.stepBtn,
+                        {
+                          backgroundColor: theme.colors.bgCardElevated,
+                          borderRadius: theme.radius.button,
+                          opacity: session.currentIndex === 0 ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.stepBtnText, { color: theme.colors.textPrimary }]}>
+                        上一词
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      disabled={session.currentIndex === session.items.length - 1}
+                      onPress={() => dispatch({ type: 'NEXT_WORD' })}
+                      style={[
+                        styles.stepBtn,
+                        {
+                          backgroundColor: theme.colors.bgCardElevated,
+                          borderRadius: theme.radius.button,
+                          opacity: session.currentIndex === session.items.length - 1 ? 0.45 : 1,
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.stepBtnText, { color: theme.colors.accentPrimary }]}>
+                        下一词
+                      </Text>
+                    </Pressable>
+                  </View>
+
+                  <Pressable
+                    onPress={() => dispatch({ type: 'ENTER_CHECK' })}
+                    style={[
+                      styles.enterCheckBtn,
+                      {
+                        backgroundColor: theme.colors.bgCardElevated,
+                        borderRadius: theme.radius.button,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+                      结束默写，对照拼写
+                    </Text>
+                    <View
+                      style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]}
+                    />
+                  </Pressable>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.checkingPane}>
+                <View style={[styles.paneHead, { borderBottomColor: theme.colors.borderSubtle }]}>
+                  <Text style={[styles.paneTitle, { color: theme.colors.textSecondary }]}>
+                    标准拼写
+                  </Text>
+                  <Text style={[styles.paneMeta, { color: theme.colors.textMuted }]}>
+                    对 {summary.correctCount} · 错 {summary.wrongCount}
+                  </Text>
+                </View>
+
+                <ScrollView contentContainerStyle={styles.checkListContent}>
+                  {session.items.map((item) => {
+                    const w = cohortById[item.wordId];
+                    if (!w) return null;
+                    const isRight = item.mark === 'correct';
+                    const isWrong = item.mark === 'wrong';
+                    return (
+                      <View
+                        key={item.wordId}
+                        style={[styles.checkRow, { borderBottomColor: theme.colors.borderSubtle }]}
+                      >
+                        <Pressable
+                          onPress={() => void study.speakWord(w)}
+                          style={styles.checkWordBlock}
+                        >
+                          <View style={styles.checkWordTop}>
+                            <Text style={[styles.checkNum, { color: theme.colors.textMuted }]}>
+                              {item.lineNumber}.
+                            </Text>
+                            <Text
+                              style={[styles.checkSpelling, { color: theme.colors.textPrimary }]}
+                            >
+                              {w.word}
+                            </Text>
+                          </View>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.checkDef, { color: theme.colors.textSecondary }]}
+                          >
+                            {w.defs[0]?.zh ?? ''}
+                          </Text>
+                        </Pressable>
+
+                        <View style={styles.markBtnPair}>
+                          <Pressable
+                            onPress={() =>
+                              dispatch({
+                                type: 'MARK_RESULT',
+                                wordId: item.wordId,
+                                mark: 'correct',
+                              })
+                            }
+                            style={[
+                              styles.markBtn,
+                              {
+                                backgroundColor: isRight
+                                  ? theme.colors.bgCardElevated
+                                  : theme.colors.bgCanvas,
+                                borderRadius: theme.radius.button,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.markBtnText,
+                                {
+                                  color: isRight ? theme.colors.statusGood : theme.colors.textMuted,
+                                  fontWeight: isRight ? '600' : '400',
+                                },
+                              ]}
+                            >
+                              对
+                            </Text>
+                            <View
+                              style={[
+                                styles.markDash,
+                                {
+                                  backgroundColor: isRight
+                                    ? theme.colors.statusGood
+                                    : 'transparent',
+                                },
+                              ]}
+                            />
+                          </Pressable>
+
+                          <Pressable
+                            onPress={() =>
+                              dispatch({
+                                type: 'MARK_RESULT',
+                                wordId: item.wordId,
+                                mark: 'wrong',
+                              })
+                            }
+                            style={[
+                              styles.markBtn,
+                              {
+                                backgroundColor: isWrong
+                                  ? theme.colors.bgCardElevated
+                                  : theme.colors.bgCanvas,
+                                borderRadius: theme.radius.button,
+                              },
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.markBtnText,
+                                {
+                                  color: isWrong
+                                    ? theme.colors.statusAgain
+                                    : theme.colors.textMuted,
+                                  fontWeight: isWrong ? '600' : '400',
+                                },
+                              ]}
+                            >
+                              错
+                            </Text>
+                            <View
+                              style={[
+                                styles.markDash,
+                                {
+                                  backgroundColor: isWrong
+                                    ? theme.colors.statusAgain
+                                    : 'transparent',
+                                },
+                              ]}
+                            />
+                          </Pressable>
+                        </View>
+                      </View>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+            )}
+          </View>
+        )}
+      </View>
+
+      {/* Bottom Action Bar */}
+      <View style={styles.bottomBar}>
+        {!isChecking ? (
+          <Pressable
+            onPress={() => dispatch({ type: 'ENTER_CHECK' })}
+            style={[
+              styles.bottomBtn,
+              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
+            ]}
+          >
+            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+              进入对照核查
+            </Text>
+            <View style={[styles.accentDash, { backgroundColor: theme.colors.accentPrimary }]} />
+          </Pressable>
+        ) : (
+          <>
+            <Pressable
+              onPress={() => dispatch({ type: 'BACK_TO_WRITE' })}
+              style={[
+                styles.bottomBtn,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
+              ]}
+            >
+              <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+                返回继续写
+              </Text>
+              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
+            </Pressable>
+            <Pressable
+              onPress={() => dispatch({ type: 'FINISH', nowMs: Date.now() })}
+              style={[
+                styles.bottomBtn,
+                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
+              ]}
+            >
+              <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+                完成核查
+              </Text>
+              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
+            </Pressable>
+          </>
+        )}
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  topBar: {
+    height: 48,
+    paddingHorizontal: 16,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  topGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  topBtnText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  topSpacer: { width: 48 },
+  pageTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  progressText: {
+    fontSize: 13,
+    fontVariant: ['tabular-nums'],
+  },
+  compactControlCard: {
+    marginHorizontal: 16,
+    marginBottom: 12,
+    padding: 12,
+    gap: 10,
+  },
+  compactControlTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  speakPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  speakPillText: {
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  hintToggleBtn: {
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  hintToggleText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  hintMeaning: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  compactNavRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  stepBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+  },
+  stepBtnText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  splitContainer: {
+    flex: 1,
+    paddingHorizontal: 16,
+    gap: 12,
+  },
+  splitRow: {
+    flexDirection: 'row',
+  },
+  splitCol: {
+    flexDirection: 'column',
+  },
+  canvasPane: {
+    overflow: 'hidden',
+  },
+  fullPane: {
+    flex: 1,
+  },
+  left60: {
+    flex: 6,
+  },
+  right40: {
+    flex: 4,
+    overflow: 'hidden',
+  },
+  paneHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  paneTitle: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  paneMeta: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  canvasScroll: {
+    flex: 1,
+  },
+  ruledSurface: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  lineIndexRail: {
+    width: 28,
+    paddingLeft: 8,
+  },
+  lineIndexRow: {
+    justifyContent: 'flex-end',
+    paddingBottom: 6,
+  },
+  lineIndexNum: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  inkSlot: {
+    flex: 1,
+  },
+  writingSidePane: {
+    flex: 1,
+    justifyContent: 'space-between',
+  },
+  writingSideBody: {
+    flex: 1,
+    padding: 16,
+    gap: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  bigLineNum: {
+    fontSize: 32,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  sidePrimaryAction: {
+    width: '100%',
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  sideActionText: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  sideSecondaryAction: {
+    width: '100%',
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  sideSubActionText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  meaningBox: {
+    width: '100%',
+    padding: 12,
+    gap: 4,
+  },
+  wordDotsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  wordDotChip: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wordDotText: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  writingSideFoot: {
+    padding: 12,
+    gap: 8,
+  },
+  enterCheckBtn: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    gap: 6,
+  },
+  checkingPane: {
+    flex: 1,
+  },
+  checkListContent: {
+    paddingHorizontal: 12,
+    paddingBottom: 16,
+  },
+  checkRow: {
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  checkWordBlock: {
+    gap: 4,
+  },
+  checkWordTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 4,
+  },
+  checkNum: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
+  },
+  checkSpelling: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  checkDef: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  markBtnPair: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  markBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    gap: 4,
+  },
+  markBtnText: {
+    fontSize: 13,
+  },
+  markDash: {
+    width: 14,
+    height: 2,
+    borderRadius: 1,
+  },
+  bottomBar: {
+    flexDirection: 'row',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+  },
+  bottomBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 14,
+    gap: 6,
+  },
+  bottomBtnText: {
+    fontSize: 15,
+    fontWeight: '500',
+  },
+  accentDash: {
+    width: 18,
+    height: 3,
+    borderRadius: 2,
+  },
+  summaryCenter: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+    gap: 20,
+  },
+  summaryHeadline: {
+    fontSize: 22,
+    fontWeight: '600',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    gap: 16,
+    width: '100%',
+    maxWidth: 360,
+  },
+  summaryTile: {
+    flex: 1,
+    padding: 20,
+    alignItems: 'center',
+    gap: 8,
+  },
+  summaryLabel: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  summaryVal: {
+    fontSize: 32,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  summaryHint: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
+});

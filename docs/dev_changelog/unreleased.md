@@ -32,3 +32,22 @@
 - **验证与实拍**：
   - `pnpm lint`（137 文件 0 错误）、`pnpm -r typecheck`（4 包全过）、`pnpm test`（13 文件 / 51 测试全过）、`cargo test`（5/5 通过，含真盘 `ky-cet6-v1.mpack` 校验）、`cargo build`、`@mora/desktop` 与 `@mora/agent-bridge` 构建全部通过。
   - 完成桌面（`1280×800`）、平板横屏（`1140×740`）、手机（`390×844`）三端视口浏览器实拍核验，发现并修复了手机端 14 天预测横轴日期挤压、底部详情断字及上限虚线贴近柱顶数字三项布局问题，最终 0 console error 通过复测。
+
+### C14 — moton16,2026-12-28,antigravity — Phase 2 端侧收口：移动端听写画板、真库短文与双端 mora-quiz 随文测验、整理记录跨端撤回及揭晓页 5 Tab 助记卡
+
+- **核心层共享引擎（`packages/core`）**：
+  - 新增 `@mora/core/article`（`src/article/parser.ts`、`article.test.ts`）：纯 TS 零依赖解析巩固短文 Markdown（标题、段落、有序/无序列表、引用、普通代码块、行内代码与转义保护、`[surface](mora://w/<word_id>)` 点词查义链接与 ```` ```mora-quiz ```` 互动测验块，非法 JSON 安全降级为普通代码块）。
+  - 新增 `packages/core/src/machine/dictation.ts` 与 `dictation.test.ts`：听写纯状态机（`writing` → `checking` → `completed`、释义提示开关、逐词核对标记与结束时发射 `boost_wrong_words` 副作用）。
+  - 新增 `packages/core/src/sync/auditRevert.ts`：将桌面端与移动端共用的跨端部分撤回逻辑下沉为纯 `DbExecutor` + `atomicBatch()` 函数 `revertAuditOperation()`（永不取消 `origin='user'` `review.logged`，精确按冲突域跳过用户后续改动并回写 `op.reverted` 与物化表），同步在 `dbStoreAdapter.test.ts` 补齐部分撤回单测；顺手修复 `dbStoreAdapter.ts` 中 `getAllEvents()` 将 `'fsrs_params.updated'` 误写为 `'fsrs.params_updated'` 的字段名笔误。
+- **移动端数据仓库与四块端侧 UI（`apps/mobile/src/`）**：
+  - 新增 `src/db/mobileRepo.ts` 并升级 `useMobileStudyStore.ts`：接入真实 `words.db`/`user.db` 批量与按需水合（搭配、辨析、词根、同族词、Agent 助记层、用户笔记、`agent_articles`、`agent_audit_logs`），补全笔记 650ms 防抖持久化、同族词实时标熟/取消标熟（`card.mastered`/`card.unmastered`）、短文已读同步（`article.read_changed`）、整理记录一键撤回与听写错词 7 日优先复习（`card.boosted` `source: 'dictation'`）。
+  - 新增全屏听写画板 `src/app/dictation.tsx`（注册至 `_layout.tsx` 隐藏底栏）：左 60% 原生横线手写笔槽（`DictationCanvasSlot`，`collapsable={false}`、`56dp` 行距、支持笔/指切换，核对阶段自动切 `readOnly` 锁定笔迹允许手指滚屏，零 OCR 零笔迹落盘），右 40% 发音控制与标准拼写人工对照自核列表，手机竖屏听写态全宽书写、核对态平滑切换 60/40 并排对照。
+  - 新增真库巩固短文原生阅读器 `src/app/article.tsx`：接入真实 `agent_articles` 多篇切换与自动标记已读，渲染 `[surface](mora://w/<word_id>)` 按需水合点词查义（手机端 Bottom Sheet / 平板横屏 `>= 1024px` 固定右侧 38% 释义与本篇目标词栏）及互动 `mora-quiz` 随文测验。
+  - 新增 `src/components/AuditHistoryDrawer.tsx` 挂载于 `content.tsx` 顶栏（手机 Bottom Sheet / 平板右抽屉），展示 `agent_audit_logs` 并支持一键跨端部分撤回。
+  - 新增 `src/components/MobileWordAuxCard.tsx` 并替换 `learn.tsx` / `review.tsx` 原精简词源卡片：补齐 5 Tab 助记卡（搭配 / 派生活态联动标熟 / 词根 / 辨析 / 笔记持久化）及 Review 专属可折叠记忆详情。
+- **桌面端同步升级（`apps/desktop/src/`）**：
+  - `desktopRepo.ts` 的 `revertAuditOperationDesktop` 重构为调用共享 `revertAuditOperation()`（删减 330+ 行重复实现）。
+  - `ContentInboxView.tsx`、`sampleWords.ts` 与 `mora.css` 接入 `@mora/core/article`，补齐多篇短文切换胶囊、富文本块渲染与 `mora-quiz` 随文互动测验（答题实时反馈、解析内点词查义、计分与一键重做）。
+- **验证与三端实测**：
+  - `pnpm lint`（148 文件 0 错误）、`pnpm -r typecheck`（4 包全过）、`pnpm test`（15 文件 / 56 测试全过）、`@mora/desktop` 与 `@mora/agent-bridge` 生产构建全部通过；UI 静态扫描 0 emoji、0 硬编码色值、0 `@mora/core` 平台依赖泄露。
+  - 通过浏览器在桌面（`1280×800`）、平板横屏（`1140×740`）、手机（`390×844`）三个视口完整实测内容页短文点词查义、`mora-quiz` 正误反馈/解析查词/重做与整理记录抽屉，均 0 控制台报错且无横向溢出。

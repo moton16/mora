@@ -338,6 +338,40 @@ export const SAMPLE_CONSOLIDATION_ARTICLE = {
   title: 'The Quiet Geology of Daily Habit',
   subtitle: '串联近 7 天易忘的 4 个词',
   createdAt: '今天 07:40',
+  contentMd: [
+    'Most lasting knowledge arrives like river silt: each quiet morning session leaves a thin [deposit](mora://w/b:1042) that barely looks visible at noon, yet reshapes the entire valley over a winter.',
+    '',
+    'When screens grow loud and [ubiquitous](mora://w/b:4021), it takes deliberate restraint to [compose](mora://w/b:3114) your attention and notice the [subtle](mora://w/b:2088) difference between recognizing a word in context and truly owning it.',
+    '',
+    '```mora-quiz',
+    JSON.stringify([
+      {
+        stem: 'Which word best matches "to lay down gradually over time" in the first paragraph?',
+        options: [
+          '[deposit](mora://w/b:1042)',
+          '[compose](mora://w/b:3114)',
+          '[subtle](mora://w/b:2088)',
+          '[ubiquitous](mora://w/b:4021)',
+        ],
+        answer_index: 0,
+        explanation_md:
+          '[deposit](mora://w/b:1042) 源自 de-（向下）+ pos（放置），除“存款/押金”外常考“沉淀、沉积”。',
+      },
+      {
+        stem: 'In the second paragraph, which word means "seeming to be everywhere at once"?',
+        options: [
+          '[subtle](mora://w/b:2088)',
+          '[ubiquitous](mora://w/b:4021)',
+          '[compose](mora://w/b:3114)',
+          '[deposit](mora://w/b:1042)',
+        ],
+        answer_index: 1,
+        explanation_md:
+          '[ubiquitous](mora://w/b:4021) 来自拉丁语 ubīque（哪里都有），表“无处不在的”。',
+      },
+    ]),
+    '```',
+  ].join('\n'),
   paragraphs: [
     [
       {

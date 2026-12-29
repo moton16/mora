@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FloatingScratchpadOverlay } from '../components/FloatingScratchpadOverlay.tsx';
+import { type MobileAuxTabId, MobileWordAuxCard } from '../components/MobileWordAuxCard.tsx';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
@@ -14,6 +15,7 @@ export default function LearnScreen() {
   const router = useRouter();
   const study = useMobileStudyStore();
   const [scratchOpen, setScratchOpen] = useState(false);
+  const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
 
   const session = study.learnSession;
   const currentItem = getCurrentLearnWord(session);
@@ -257,21 +259,17 @@ export default function LearnScreen() {
                 ))}
               </View>
 
-              {current.etymology.chain.length > 0 && (
-                <View
-                  style={[
-                    styles.exampleCard,
-                    { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-                  ]}
-                >
-                  <Text style={[styles.etymTitle, { color: theme.colors.textMuted }]}>
-                    词根演变
-                  </Text>
-                  <Text style={[styles.exampleZh, { color: theme.colors.textPrimary }]}>
-                    {current.etymology.chain}
-                  </Text>
-                </View>
-              )}
+              <MobileWordAuxCard
+                word={current}
+                activeTab={auxTab}
+                onTabChange={setAuxTab}
+                noteValue={study.notesById[current.id] ?? current.noteMd}
+                onNoteChange={(next) => study.setWordNote(current.id, next)}
+                cardsById={study.cardsById}
+                derivationStatuses={study.derivationStatuses}
+                onToggleMasterDerivation={(wid) => void study.toggleMasterDerivation(wid)}
+                onSpeakDerivation={(txt) => void study.speakText(txt)}
+              />
             </View>
           )}
         </View>
@@ -423,7 +421,6 @@ const styles = StyleSheet.create({
   exampleDivider: { gap: 4, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   exampleEn: { fontSize: 15, lineHeight: 23 },
   exampleZh: { fontSize: 14, lineHeight: 21 },
-  etymTitle: { fontSize: 12, fontWeight: '500' },
   hintBtn: { paddingHorizontal: 16, paddingVertical: 10 },
   hintBtnText: { fontSize: 13, fontWeight: '500' },
   bareHint: { fontSize: 14, marginTop: 12 },

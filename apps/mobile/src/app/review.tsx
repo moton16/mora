@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FloatingScratchpadOverlay } from '../components/FloatingScratchpadOverlay.tsx';
+import { type MobileAuxTabId, MobileWordAuxCard } from '../components/MobileWordAuxCard.tsx';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { selectLiveMemoryStats, useMobileStudyStore } from '../store/useMobileStudyStore.ts';
 import { useMoraTheme } from '../theme/ThemeProvider.tsx';
@@ -23,7 +24,7 @@ export default function ReviewScreen() {
   const router = useRouter();
   const study = useMobileStudyStore();
   const [scratchOpen, setScratchOpen] = useState(false);
-  const [infoOpen, setInfoOpen] = useState(false);
+  const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
 
   const session = study.reviewSession;
   const currentEntry = getCurrentReviewEntry(session);
@@ -218,37 +219,18 @@ export default function ReviewScreen() {
                 ))}
               </View>
 
-              {current.etymology.chain.length > 0 && (
-                <View
-                  style={[
-                    styles.exampleCard,
-                    { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-                  ]}
-                >
-                  <View style={styles.auxHead}>
-                    <Text style={[styles.etymTitle, { color: theme.colors.textMuted }]}>
-                      词根演变
-                    </Text>
-                    <Pressable onPress={() => setInfoOpen((v) => !v)}>
-                      <Text style={[styles.infoToggle, { color: theme.colors.textMuted }]}>
-                        记忆详情
-                      </Text>
-                    </Pressable>
-                  </View>
-                  <Text style={[styles.exampleZh, { color: theme.colors.textPrimary }]}>
-                    {current.etymology.chain}
-                  </Text>
-                  {infoOpen && (
-                    <View style={[styles.memBox, { borderTopColor: theme.colors.borderSubtle }]}>
-                      <Text style={[styles.memLine, { color: theme.colors.textSecondary }]}>
-                        记忆稳定度 {memStats.stabilityDays} 天 · 当前回忆率{' '}
-                        {memStats.retrievabilityPct}% · 预计下次复习 {memStats.nextIntervalDays}{' '}
-                        天后
-                      </Text>
-                    </View>
-                  )}
-                </View>
-              )}
+              <MobileWordAuxCard
+                word={current}
+                activeTab={auxTab}
+                onTabChange={setAuxTab}
+                noteValue={study.notesById[current.id] ?? current.noteMd}
+                onNoteChange={(next) => study.setWordNote(current.id, next)}
+                cardsById={study.cardsById}
+                derivationStatuses={study.derivationStatuses}
+                onToggleMasterDerivation={(wid) => void study.toggleMasterDerivation(wid)}
+                onSpeakDerivation={(txt) => void study.speakText(txt)}
+                memoryStats={memStats}
+              />
             </View>
           )}
         </View>
@@ -321,7 +303,6 @@ export default function ReviewScreen() {
           <>
             <Pressable
               onPress={() => {
-                setInfoOpen(false);
                 void study.dispatchReview({ type: 'CONFIRM_NEXT', nowMs: Date.now() });
               }}
               style={[
@@ -421,11 +402,6 @@ const styles = StyleSheet.create({
   revealStack: { width: '100%', gap: 12 },
   defBlock: { width: '100%', gap: 6, paddingHorizontal: 4 },
   defLine: { fontSize: 16, lineHeight: 24, fontWeight: '500' },
-  auxHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  etymTitle: { fontSize: 12, fontWeight: '500' },
-  infoToggle: { fontSize: 12, fontWeight: '500' },
-  memBox: { paddingTop: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  memLine: { fontSize: 12, fontVariant: ['tabular-nums'] },
   bottomBar: {
     flexDirection: 'row',
     gap: 12,

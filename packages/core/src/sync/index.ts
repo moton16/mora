@@ -1,3 +1,4 @@
+export * from './auditRevert.ts';
 export * from './contracts.ts';
 export * from './dbStoreAdapter.ts';
 export * from './engine.ts';

@@ -1,4 +1,10 @@
 import {
+  type ArticleBlock,
+  type ArticleInlineSegment,
+  type ParsedQuizItem,
+  parseArticleMarkdown,
+} from '@mora/core/article';
+import {
   BarChart3,
   BookMarked,
   BookOpen,
@@ -26,51 +32,6 @@ import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
-interface ParsedSegment {
-  id: string;
-  text: string;
-  wordId?: string;
-}
-
-interface ParsedParagraph {
-  id: string;
-  segments: ParsedSegment[];
-}
-
-function parseArticleMarkdownParagraphs(md: string): ParsedParagraph[] {
-  const rawParas = md
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0 && !p.startsWith('```'));
-
-  const linkRe = /\[([^\]]+)\]\(mora:\/\/w\/([^)]+)\)/g;
-  return rawParas.map((para, pIndex) => {
-    const clean = para.replace(/^#+\s+/, '');
-    const segs: ParsedSegment[] = [];
-    let lastIdx = 0;
-    let segOrdinal = 0;
-    for (const match of clean.matchAll(linkRe)) {
-      const idx = match.index ?? 0;
-      if (idx > lastIdx) {
-        segs.push({ id: `p${pIndex}-t${segOrdinal++}`, text: clean.slice(lastIdx, idx) });
-      }
-      segs.push({
-        id: `p${pIndex}-w${segOrdinal++}-${match[2] ?? ''}`,
-        text: match[1] ?? '',
-        wordId: match[2] ?? undefined,
-      });
-      lastIdx = idx + match[0].length;
-    }
-    if (lastIdx < clean.length) {
-      segs.push({ id: `p${pIndex}-t${segOrdinal++}`, text: clean.slice(lastIdx) });
-    }
-    return {
-      id: `para-${pIndex}-${clean.slice(0, 16)}`,
-      segments: segs.length > 0 ? segs : [{ id: `p${pIndex}-only`, text: clean }],
-    };
-  });
-}
-
 function formatShortTimestamp(ms: number): string {
   const d = new Date(ms);
   const hh = String(d.getHours()).padStart(2, '0');
@@ -85,26 +46,74 @@ export function ContentInboxView() {
 
   const study = useMoraStudyStore();
 
+  const [selectedArticleId, setSelectedArticleId] = useState<string | null>(null);
   const [lookupWord, setLookupWord] = useState<PreviewWordCard | null>(null);
   const [articleExpanded, setArticleExpanded] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [sampleRevertedIds, setSampleRevertedIds] = useState<Record<string, boolean>>({});
   const [revertingOpId, setRevertingOpId] = useState<string | null>(null);
   const [activeSheet, setActiveSheet] = useState<string | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
 
-  const realArticle = study.articles[0] ?? null;
+  const activeRealArticle = useMemo(() => {
+    if (study.articles.length === 0) return null;
+    if (selectedArticleId) {
+      return study.articles.find((a) => a.id === selectedArticleId) ?? study.articles[0] ?? null;
+    }
+    return study.articles[0] ?? null;
+  }, [selectedArticleId, study.articles]);
+
+  const activeArticleKey = activeRealArticle?.id ?? SAMPLE_CONSOLIDATION_ARTICLE.id;
 
   useEffect(() => {
     markArticleReadUi();
-    if (realArticle && !realArticle.isRead) {
-      void study.markDesktopArticleRead(realArticle.id);
+    if (activeRealArticle && !activeRealArticle.isRead) {
+      void study.markDesktopArticleRead(activeRealArticle.id);
     }
-  }, [markArticleReadUi, realArticle, study.markDesktopArticleRead]);
+  }, [markArticleReadUi, activeRealArticle, study.markDesktopArticleRead]);
 
-  const parsedRealParagraphs = useMemo(
-    () => (realArticle ? parseArticleMarkdownParagraphs(realArticle.contentMd) : null),
-    [realArticle],
+  const parsedArticle = useMemo(
+    () =>
+      parseArticleMarkdown(
+        activeRealArticle ? activeRealArticle.contentMd : SAMPLE_CONSOLIDATION_ARTICLE.contentMd,
+      ),
+    [activeRealArticle],
   );
+
+  const quizBlocks = useMemo(
+    () =>
+      parsedArticle.blocks.filter(
+        (b): b is Extract<ArticleBlock, { kind: 'quiz' }> => b.kind === 'quiz',
+      ),
+    [parsedArticle.blocks],
+  );
+
+  const allQuizItems = useMemo(() => quizBlocks.flatMap((b) => b.items), [quizBlocks]);
+
+  const quizStats = useMemo(() => {
+    let answered = 0;
+    let correct = 0;
+    for (const item of allQuizItems) {
+      const key = `${activeArticleKey}:${item.id}`;
+      const picked = quizAnswers[key];
+      if (picked !== undefined) {
+        answered += 1;
+        if (picked === item.answerIndex) correct += 1;
+      }
+    }
+    return { total: allQuizItems.length, answered, correct };
+  }, [activeArticleKey, allQuizItems, quizAnswers]);
+
+  const handleResetQuiz = () => {
+    setQuizAnswers((prev) => {
+      const next: Record<string, number> = {};
+      const prefix = `${activeArticleKey}:`;
+      for (const [k, v] of Object.entries(prev)) {
+        if (!k.startsWith(prefix)) next[k] = v;
+      }
+      return next;
+    });
+  };
 
   const currentBook =
     study.wordbooks.find((b) => b.id === study.activeBookId) ?? study.wordbooks[0];
@@ -198,6 +207,125 @@ export function ContentInboxView() {
     setLookupWord(found ?? study.wordsById[wordId] ?? DEFAULT_SAMPLE_WORD);
   };
 
+  const renderInline = (segments: ArticleInlineSegment[], interactiveWords: boolean) =>
+    segments.map((seg) => {
+      if (seg.kind === 'word') {
+        if (!interactiveWords) {
+          return <strong key={seg.id}>{seg.text}</strong>;
+        }
+        return (
+          <button
+            key={seg.id}
+            type="button"
+            className={`mora-inline-word ${lookupWord?.id === seg.wordId ? 'is-active' : ''}`}
+            onClick={() => void handleLookupWordId(seg.wordId)}
+          >
+            {seg.text}
+          </button>
+        );
+      }
+      if (seg.kind === 'bold') {
+        return <strong key={seg.id}>{seg.text}</strong>;
+      }
+      if (seg.kind === 'code') {
+        return (
+          <code key={seg.id} className="mora-article-inline-code">
+            {seg.text}
+          </code>
+        );
+      }
+      return <span key={seg.id}>{seg.text}</span>;
+    });
+
+  const renderQuizItem = (item: ParsedQuizItem, ordinal: number) => {
+    const answerKey = `${activeArticleKey}:${item.id}`;
+    const picked = quizAnswers[answerKey];
+    const isAnswered = picked !== undefined;
+    return (
+      <div key={item.id} className="mora-quiz-item">
+        <p className="mora-quiz-stem">
+          <span className="mora-quiz-num">{ordinal + 1}.</span>
+          {renderInline(item.stemSegments, true)}
+        </p>
+        <div className="mora-quiz-options">
+          {item.options.map((opt) => {
+            const isCorrectOpt = opt.index === item.answerIndex;
+            const isPickedOpt = picked === opt.index;
+            const stateClass = !isAnswered
+              ? ''
+              : isCorrectOpt
+                ? 'is-correct'
+                : isPickedOpt
+                  ? 'is-wrong'
+                  : 'is-dim';
+            return (
+              <button
+                key={`${item.id}-opt-${opt.index}`}
+                type="button"
+                className={`mora-quiz-option ${stateClass}`}
+                disabled={isAnswered}
+                onClick={() =>
+                  setQuizAnswers((prev) => ({
+                    ...prev,
+                    [answerKey]: opt.index,
+                  }))
+                }
+              >
+                <span className="mora-quiz-label">{opt.label}</span>
+                <span>{renderInline(opt.segments, false)}</span>
+              </button>
+            );
+          })}
+        </div>
+        {isAnswered && item.explanationSegments.length > 0 && (
+          <p className="mora-quiz-explain">{renderInline(item.explanationSegments, true)}</p>
+        )}
+      </div>
+    );
+  };
+
+  const renderArticleBlock = (block: ArticleBlock) => {
+    if (block.kind === 'heading') {
+      return (
+        <h3 key={block.id} className="mora-article-h">
+          {renderInline(block.segments, true)}
+        </h3>
+      );
+    }
+    if (block.kind === 'paragraph') {
+      return (
+        <p key={block.id} className="mora-article-p">
+          {renderInline(block.segments, true)}
+        </p>
+      );
+    }
+    if (block.kind === 'list') {
+      const ListTag = block.ordered ? 'ol' : 'ul';
+      return (
+        <ListTag key={block.id} className="mora-article-list">
+          {block.items.map((itemSegs) => (
+            <li key={itemSegs[0]?.id ?? block.id}>{renderInline(itemSegs, true)}</li>
+          ))}
+        </ListTag>
+      );
+    }
+    if (block.kind === 'blockquote') {
+      return (
+        <blockquote key={block.id} className="mora-article-quote">
+          {renderInline(block.segments, true)}
+        </blockquote>
+      );
+    }
+    if (block.kind === 'code') {
+      return (
+        <pre key={block.id} className="mora-article-code">
+          <code>{block.code}</code>
+        </pre>
+      );
+    }
+    return null;
+  };
+
   const handleRevertRealAudit = async (opId: string) => {
     setRevertingOpId(opId);
     try {
@@ -270,17 +398,19 @@ export function ContentInboxView() {
                 <span>今日巩固短文</span>
                 <span>·</span>
                 <span>
-                  {realArticle
-                    ? formatShortTimestamp(realArticle.createdAt)
+                  {activeRealArticle
+                    ? formatShortTimestamp(activeRealArticle.createdAt)
                     : SAMPLE_CONSOLIDATION_ARTICLE.createdAt}
                 </span>
               </div>
               <h2 className="mora-article-title">
-                {realArticle ? realArticle.title : SAMPLE_CONSOLIDATION_ARTICLE.title}
+                {activeRealArticle ? activeRealArticle.title : SAMPLE_CONSOLIDATION_ARTICLE.title}
               </h2>
               <p className="mora-article-sub">
-                {realArticle
-                  ? `串联 ${realArticle.targetWordIds.length} 个目标词`
+                {activeRealArticle
+                  ? `串联 ${activeRealArticle.targetWordIds.length} 个目标词${
+                      quizStats.total > 0 ? ` · ${quizStats.total} 道小题` : ''
+                    }`
                   : SAMPLE_CONSOLIDATION_ARTICLE.subtitle}
               </p>
             </div>
@@ -291,48 +421,59 @@ export function ContentInboxView() {
             />
           </button>
 
+          {articleExpanded && study.articles.length > 1 && (
+            <div className="mora-article-tabs" role="tablist" aria-label="短文列表">
+              {study.articles.slice(0, 8).map((art) => {
+                const isSelected = activeRealArticle?.id === art.id;
+                return (
+                  <button
+                    key={art.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`mora-article-tab ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setSelectedArticleId(art.id);
+                      setLookupWord(null);
+                    }}
+                  >
+                    {!art.isRead && <span className="mora-article-unread-dot" aria-hidden="true" />}
+                    <span>{art.title}</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {articleExpanded && (
             <div className="mora-article-body">
-              {parsedRealParagraphs
-                ? parsedRealParagraphs.map((para) => (
-                    <p key={para.id} className="mora-article-p">
-                      {para.segments.map((seg) => {
-                        const targetWordId = seg.wordId;
-                        return targetWordId ? (
-                          <button
-                            key={seg.id}
-                            type="button"
-                            className={`mora-inline-word ${lookupWord?.id === targetWordId ? 'is-active' : ''}`}
-                            onClick={() => void handleLookupWordId(targetWordId)}
-                          >
-                            {seg.text}
-                          </button>
-                        ) : (
-                          <span key={seg.id}>{seg.text}</span>
-                        );
-                      })}
-                    </p>
-                  ))
-                : SAMPLE_CONSOLIDATION_ARTICLE.paragraphs.map((para, pIdx) => (
-                    <p key={`para-${pIdx === 0 ? 'a' : 'b'}`} className="mora-article-p">
-                      {para.map((seg) => {
-                        const targetWordId = seg.wordId;
-                        return targetWordId ? (
-                          <button
-                            key={targetWordId}
-                            type="button"
-                            className={`mora-inline-word ${lookupWord?.id === targetWordId ? 'is-active' : ''}`}
-                            onClick={() => void handleLookupWordId(targetWordId)}
-                          >
-                            {seg.text}
-                          </button>
-                        ) : (
-                          <span key={seg.text}>{seg.text}</span>
-                        );
-                      })}
-                    </p>
-                  ))}
+              {parsedArticle.blocks
+                .filter((b) => b.kind !== 'quiz')
+                .map((block) => renderArticleBlock(block))}
+
               <p className="mora-article-hint">点按加粗词即可查义</p>
+
+              {allQuizItems.length > 0 && (
+                <section className="mora-quiz-section" aria-label="随文测验">
+                  <div className="mora-quiz-head">
+                    <div className="mora-quiz-head-left">
+                      <h3 className="mora-quiz-title">随文测验</h3>
+                      <span className="mora-quiz-score">
+                        {quizStats.answered > 0
+                          ? `已答 ${quizStats.answered}/${quizStats.total} · 答对 ${quizStats.correct}`
+                          : `共 ${quizStats.total} 题`}
+                      </span>
+                    </div>
+                    {quizStats.answered > 0 && (
+                      <button type="button" className="mora-subtle-btn" onClick={handleResetQuiz}>
+                        <RotateCcw size={13} strokeWidth={1.7} />
+                        <span>重做</span>
+                      </button>
+                    )}
+                  </div>
+                  {allQuizItems.map((item, idx) => renderQuizItem(item, idx))}
+                </section>
+              )}
             </div>
           )}
         </section>
@@ -473,7 +614,7 @@ export function ContentInboxView() {
                     );
                   })
                 ) : (
-                  <p className="mora-modal-desc">暂无外部学习助手整理记录。</p>
+                  <p className="mora-modal-desc">暂无整理记录。</p>
                 )
               ) : (
                 SAMPLE_ORGANIZE_LOGS.map((entry) => {

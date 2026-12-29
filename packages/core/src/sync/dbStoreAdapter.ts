@@ -498,7 +498,7 @@ export class DbSyncStoreAdapter implements ExtendedSyncStoreAdapter {
       `SELECT event_id, v, device_id, seq, type, entity_type, entity_id,
               hlc, event_time, op_id, batch_id, origin, payload_json
        FROM sync_events
-       WHERE type IN ('op.reverted', 'fsrs.params_updated')
+       WHERE type IN ('op.reverted', 'fsrs_params.updated')
        ORDER BY event_time ASC, hlc ASC, event_id ASC;`,
     );
     return rows.map(rowToEnvelope);
