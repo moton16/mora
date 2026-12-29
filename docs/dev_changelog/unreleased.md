@@ -71,3 +71,8 @@
   - 全量通过 Biome（159 文件 0 错误 0 警告）、4 包 `tsc --noEmit`、Node 24 Vitest（18 文件 / 65 测试，含 `D:\MoraData` 真库与 241.76 MB `.mpack` 核验）、Rust `cargo test --lib`（8/8 通过）、UI 文案静态扫描（0 emoji / 0 工程黑话）与三端视口（`1280×800` / `1140×740` / `390×844`）浏览器巡检（0 控制台报错）。
   - 实跑通过真库 `mora-mcp --stdio`（20 Tools + 6 Resources）、`mora` CLI、Obsidian 双重受控区块导出、Anki `.apkg`/CSV 互导重入、审计撤回、本地 HTTP WebDAV 三端并发收敛（解决 3 次真实 412 CAS 冲突）与 HTTP 429 熔断恢复（强制 60s 冷却、0 泄漏请求、半开探测闭合）。
   - 产出 Windows Tauri 2 Release 二进制与 NSIS 安装包 `F:\mora-cache\cargo-target\release\bundle\nsis\Mora_0.1.0-alpha.0_x64-setup.exe`（3.94 MiB）并完成真机冷启动与跨进程并发读库校验。
+
+### C16 — moton16,2026-12-29,antigravity — 修复 Android CI pnpm 版本重复声明并放行局域网明文传包
+
+- **GitHub Actions CI（`.github/workflows/android-build.yml`）**：移除 `pnpm/action-setup@v4` 的显式 `version` 参数以避免与根 `package.json` `packageManager` 字段冲突；将 `concurrency.group` 按构建变体（`debug`/`release`）隔离。
+- **Android 局域网传输兼容（`apps/mobile/app.json`）**：在 `expo-build-properties.android` 开启 `usesCleartextTraffic: true`，确保 Android 9+ 允许手机/平板通过局域网 HTTP 拉取桌面端 `words.db`/`.mpack` 与调用 LAN TTS。

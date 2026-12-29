@@ -29,7 +29,8 @@
             "compileSdkVersion": 36,
             "targetSdkVersion": 36,
             "minSdkVersion": 24,
-            "ndkVersion": "27.1.12297006"
+            "ndkVersion": "27.1.12297006",
+            "usesCleartextTraffic": true
           }
         }
       ]

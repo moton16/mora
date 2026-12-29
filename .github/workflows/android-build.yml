@@ -28,7 +28,7 @@ on:
       - ".github/workflows/android-build.yml"
 
 concurrency:
-  group: android-build-${{ github.ref }}
+  group: android-build-${{ github.ref }}-${{ github.event.inputs.variant || 'debug' }}
   cancel-in-progress: true
 
 jobs:
@@ -47,8 +47,6 @@ jobs:
 
       - name: Setup pnpm 11
         uses: pnpm/action-setup@v4
-        with:
-          version: "11.21.0"
 
       - name: Override workspace cache paths for Linux runner
         run: |
