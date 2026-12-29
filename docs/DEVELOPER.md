@@ -45,6 +45,7 @@ E:\coding\mora\
     ├── reference/
     │   └── design-system.md         # 视觉设计语言、色板语义、WCAG 算法与 Theme Token v1 规格
     └── dev_changelog/
+        ├── v0.1.md                  # v0.1.x 归档技术变更流水（含 v0.1.0-alpha.0）
         └── unreleased.md            # 未发版技术变更流水
 ```
 
