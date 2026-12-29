@@ -15,17 +15,28 @@ import {
   type CardBoostedPayload,
   type CardImportedPayload,
   CONFLICTING_USER_TYPES,
+  type CustomWordDeletedPayload,
+  type CustomWordUpsertedPayload,
   compareCardEvents,
   compareEventsByHlc,
   type FsrsParamsUpdatedPayload,
   type NoteDeletedPayload,
   type NoteUpsertedPayload,
   type OpRevertedPayload,
+  type OverlayDeletedPayload,
+  type OverlayKind,
+  type OverlayUpsertedPayload,
   type ReviewLoggedPayload,
   type ScheduleAdjustPayload,
   type ScheduleQuotaChangedPayload,
   type SettingsPatchedPayload,
   type SyncEventEnvelope,
+  type ThemeDeletedPayload,
+  type ThemeUpsertedPayload,
+  type WordbookDeletedPayload,
+  type WordbookItemAddedPayload,
+  type WordbookItemRemovedPayload,
+  type WordbookUpsertedPayload,
 } from './events.ts';
 import { clampEventTimeForFsrs, compareHlc, parseHlc } from './hlc.ts';
 
@@ -638,4 +649,311 @@ export function reduceAgentArticles(
   }
 
   return articles;
+}
+
+export interface ReducedCustomWord {
+  word_id: GlobalWordId;
+  word: string;
+  norm_lemma: string;
+  phonetic_us: string | null;
+  phonetic_uk: string | null;
+  syllable_display: string | null;
+  pos_defs_json: string;
+  source_ref: string | null;
+  origin: 'user' | 'ai' | 'agent';
+  license_tag: string;
+  hlc: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export function reduceCustomWords(
+  events: readonly SyncEventEnvelope[],
+  revertedMap: RevertedMap,
+): Map<string, ReducedCustomWord> {
+  const byId = new Map<string, SyncEventEnvelope>();
+  for (const ev of events) {
+    if (ev.type !== 'custom_word.upserted' && ev.type !== 'custom_word.deleted') continue;
+    if (!byId.has(ev.event_id)) byId.set(ev.event_id, ev);
+  }
+  const ordered = Array.from(byId.values()).sort(compareEventsByHlc);
+  const out = new Map<string, ReducedCustomWord>();
+
+  for (const ev of ordered) {
+    const rev = revertedMap.get(ev.event_id);
+    if (rev && (rev.entityFilter === null || rev.entityFilter.has(ev.entity_id))) {
+      continue;
+    }
+    if (ev.type === 'custom_word.upserted') {
+      const p = ev.payload as CustomWordUpsertedPayload;
+      out.set(p.word_id, {
+        word_id: p.word_id,
+        word: p.word,
+        norm_lemma: p.norm_lemma,
+        phonetic_us: p.phonetic_us ?? null,
+        phonetic_uk: p.phonetic_uk ?? null,
+        syllable_display: p.syllable_display ?? null,
+        pos_defs_json: p.pos_defs_json,
+        source_ref: p.source_ref ?? null,
+        origin: p.origin,
+        license_tag: p.license_tag,
+        hlc: ev.hlc,
+        updated_at: p.updated_at,
+        deleted_at: null,
+      });
+    } else if (ev.type === 'custom_word.deleted') {
+      const p = ev.payload as CustomWordDeletedPayload;
+      const cur = out.get(p.word_id);
+      if (cur) {
+        out.set(p.word_id, {
+          ...cur,
+          hlc: ev.hlc,
+          updated_at: p.deleted_at,
+          deleted_at: p.deleted_at,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface ReducedOverlay {
+  id: string;
+  word_id: GlobalWordId;
+  kind: OverlayKind;
+  payload_json: string;
+  origin: 'user' | 'ai' | 'agent';
+  batch_id: string | null;
+  license_tag: string;
+  rank_priority: number;
+  hlc: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export function reduceAgentWordOverlays(
+  events: readonly SyncEventEnvelope[],
+  revertedMap: RevertedMap,
+): Map<string, ReducedOverlay> {
+  const byId = new Map<string, SyncEventEnvelope>();
+  for (const ev of events) {
+    if (ev.type !== 'overlay.upserted' && ev.type !== 'overlay.deleted') continue;
+    if (!byId.has(ev.event_id)) byId.set(ev.event_id, ev);
+  }
+  const ordered = Array.from(byId.values()).sort(compareEventsByHlc);
+  const out = new Map<string, ReducedOverlay>();
+
+  for (const ev of ordered) {
+    const rev = revertedMap.get(ev.event_id);
+    if (rev && (rev.entityFilter === null || rev.entityFilter.has(ev.entity_id))) {
+      const blockers = CONFLICTING_USER_TYPES[ev.type];
+      const blocked =
+        rev.skipIfUserModified &&
+        Boolean(blockers) &&
+        ordered.some(
+          (u) =>
+            u.origin === 'user' &&
+            u.entity_id === ev.entity_id &&
+            blockers?.has(u.type) &&
+            compareEventsByHlc(u, ev) > 0 &&
+            !isUserBlockerItselfReverted(u, ev.entity_id, revertedMap),
+        );
+      if (!blocked) continue;
+    }
+
+    if (ev.type === 'overlay.upserted') {
+      const p = ev.payload as OverlayUpsertedPayload;
+      out.set(p.id, {
+        id: p.id,
+        word_id: p.word_id,
+        kind: p.kind,
+        payload_json: p.payload_json,
+        origin: p.origin,
+        batch_id: p.batch_id ?? ev.batch_id ?? null,
+        license_tag: p.license_tag,
+        rank_priority: p.rank_priority,
+        hlc: ev.hlc,
+        updated_at: p.updated_at,
+        deleted_at: null,
+      });
+    } else if (ev.type === 'overlay.deleted') {
+      const p = ev.payload as OverlayDeletedPayload;
+      const cur = out.get(p.id);
+      if (cur) {
+        out.set(p.id, {
+          ...cur,
+          hlc: ev.hlc,
+          updated_at: p.deleted_at,
+          deleted_at: p.deleted_at,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface ReducedWordbook {
+  id: string;
+  name: string;
+  category: string | null;
+  description: string | null;
+  source_type: 'builtin' | 'custom' | 'agent';
+  hlc: string;
+  created_at: number | null;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export function reduceWordbooks(
+  events: readonly SyncEventEnvelope[],
+  revertedMap: RevertedMap,
+): Map<string, ReducedWordbook> {
+  const byId = new Map<string, SyncEventEnvelope>();
+  for (const ev of events) {
+    if (ev.type !== 'wordbook.upserted' && ev.type !== 'wordbook.deleted') continue;
+    if (!byId.has(ev.event_id)) byId.set(ev.event_id, ev);
+  }
+  const ordered = Array.from(byId.values()).sort(compareEventsByHlc);
+  const out = new Map<string, ReducedWordbook>();
+
+  for (const ev of ordered) {
+    const rev = revertedMap.get(ev.event_id);
+    if (rev && (rev.entityFilter === null || rev.entityFilter.has(ev.entity_id))) {
+      continue;
+    }
+    if (ev.type === 'wordbook.upserted') {
+      const p = ev.payload as WordbookUpsertedPayload;
+      out.set(p.id, {
+        id: p.id,
+        name: p.name,
+        category: p.category ?? null,
+        description: p.description ?? null,
+        source_type: p.source_type,
+        hlc: ev.hlc,
+        created_at: p.created_at ?? null,
+        updated_at: p.updated_at,
+        deleted_at: null,
+      });
+    } else if (ev.type === 'wordbook.deleted') {
+      const p = ev.payload as WordbookDeletedPayload;
+      const cur = out.get(p.id);
+      if (cur) {
+        out.set(p.id, {
+          ...cur,
+          hlc: ev.hlc,
+          updated_at: p.deleted_at,
+          deleted_at: p.deleted_at,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface ReducedWordbookItem {
+  book_id: string;
+  word_id: GlobalWordId;
+  ord: number;
+  added_at: number | null;
+  hlc: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export function reduceWordbookItems(
+  events: readonly SyncEventEnvelope[],
+  revertedMap: RevertedMap,
+): Map<string, ReducedWordbookItem> {
+  const byId = new Map<string, SyncEventEnvelope>();
+  for (const ev of events) {
+    if (ev.type !== 'wordbook.item_added' && ev.type !== 'wordbook.item_removed') continue;
+    if (!byId.has(ev.event_id)) byId.set(ev.event_id, ev);
+  }
+  const ordered = Array.from(byId.values()).sort(compareEventsByHlc);
+  const out = new Map<string, ReducedWordbookItem>();
+
+  for (const ev of ordered) {
+    const rev = revertedMap.get(ev.event_id);
+    if (rev && (rev.entityFilter === null || rev.entityFilter.has(ev.entity_id))) {
+      continue;
+    }
+    if (ev.type === 'wordbook.item_added') {
+      const p = ev.payload as WordbookItemAddedPayload;
+      const key = `${p.book_id}::${p.word_id}`;
+      out.set(key, {
+        book_id: p.book_id,
+        word_id: p.word_id,
+        ord: p.ord,
+        added_at: p.added_at ?? null,
+        hlc: ev.hlc,
+        updated_at: p.updated_at,
+        deleted_at: null,
+      });
+    } else if (ev.type === 'wordbook.item_removed') {
+      const p = ev.payload as WordbookItemRemovedPayload;
+      const key = `${p.book_id}::${p.word_id}`;
+      const cur = out.get(key);
+      if (cur) {
+        out.set(key, {
+          ...cur,
+          hlc: ev.hlc,
+          updated_at: p.deleted_at,
+          deleted_at: p.deleted_at,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export interface ReducedCustomTheme {
+  id: string;
+  name: string;
+  tokens_json: string;
+  hlc: string;
+  updated_at: number;
+  deleted_at: number | null;
+}
+
+export function reduceCustomThemes(
+  events: readonly SyncEventEnvelope[],
+  revertedMap: RevertedMap,
+): Map<string, ReducedCustomTheme> {
+  const byId = new Map<string, SyncEventEnvelope>();
+  for (const ev of events) {
+    if (ev.type !== 'theme.upserted' && ev.type !== 'theme.deleted') continue;
+    if (!byId.has(ev.event_id)) byId.set(ev.event_id, ev);
+  }
+  const ordered = Array.from(byId.values()).sort(compareEventsByHlc);
+  const out = new Map<string, ReducedCustomTheme>();
+
+  for (const ev of ordered) {
+    const rev = revertedMap.get(ev.event_id);
+    if (rev && (rev.entityFilter === null || rev.entityFilter.has(ev.entity_id))) {
+      continue;
+    }
+    if (ev.type === 'theme.upserted') {
+      const p = ev.payload as ThemeUpsertedPayload;
+      out.set(p.id, {
+        id: p.id,
+        name: p.name,
+        tokens_json: p.tokens_json,
+        hlc: ev.hlc,
+        updated_at: p.updated_at,
+        deleted_at: null,
+      });
+    } else if (ev.type === 'theme.deleted') {
+      const p = ev.payload as ThemeDeletedPayload;
+      const cur = out.get(p.id);
+      if (cur) {
+        out.set(p.id, {
+          ...cur,
+          hlc: ev.hlc,
+          updated_at: p.deleted_at,
+          deleted_at: p.deleted_at,
+        });
+      }
+    }
+  }
+  return out;
 }

@@ -215,7 +215,9 @@ def _gpu_synth_worker(args: tuple[list[SynthJob], str, str, bool]) -> dict[str, 
         arr = np.asarray(samples, dtype=np.float32)
         if not np.all(np.isfinite(arr)) or len(arr) == 0:
             raise RuntimeError(f"Invalid audio samples generated for {job.job_key}")
-        sf.write(job.wav_path, arr, sr, subtype="FLOAT")
+        tmp_wav = f"{job.wav_path}.tmp"
+        sf.write(tmp_wav, arr, sr, subtype="FLOAT", format="WAV")
+        os.replace(tmp_wav, job.wav_path)
         audio_s += len(arr) / sr
         synth_ok += 1
 
@@ -228,24 +230,50 @@ def _gpu_synth_worker(args: tuple[list[SynthJob], str, str, bool]) -> dict[str, 
     }
 
 
+def _is_valid_cached_wav(path: pathlib.Path) -> bool:
+    try:
+        sz = path.stat().st_size
+        if sz < 1024:
+            return False
+        with open(path, "rb") as f:
+            hdr = f.read(12)
+        if len(hdr) < 12 or hdr[:4] != b"RIFF" or hdr[8:12] != b"WAVE":
+            return False
+        riff_sz = struct.unpack("<I", hdr[4:8])[0]
+        return riff_sz + 8 == sz
+    except OSError:
+        return False
+
+
+def _is_valid_cached_ogg(path: pathlib.Path) -> bool:
+    try:
+        if path.stat().st_size < 180:
+            return False
+        with open(path, "rb") as f:
+            return f.read(4) == b"OggS"
+    except OSError:
+        return False
+
+
 def _encode_single_ogg(args: tuple[SynthJob, str]) -> tuple[str, int]:
     job, ffmpeg_bin = args
     wav = pathlib.Path(job.wav_path)
     ogg = pathlib.Path(job.ogg_path)
+    tmp_ogg = ogg.with_suffix(".ogg.tmp")
     ogg.parent.mkdir(parents=True, exist_ok=True)
 
     def run_ff(cmd: list[str]) -> subprocess.CompletedProcess[str]:
         return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
 
     if job.target_type == "word":
-        res = run_ff([ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav), "-af", WORD_AF, *OGG_OPUS_ARGS, str(ogg)])
-        if res.returncode != 0 or not ogg.exists() or ogg.stat().st_size < 180:
+        res = run_ff([ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav), "-af", WORD_AF, *OGG_OPUS_ARGS, "-f", "ogg", str(tmp_ogg)])
+        if res.returncode != 0 or not _is_valid_cached_ogg(tmp_ogg):
             # Fallback without silence trim if ultra-short clip trimmed too tightly
             res2 = run_ff([
                 ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav),
-                "-af", "volume=5dB,alimiter=limit=-1.5dB:attack=5:release=50", *OGG_OPUS_ARGS, str(ogg),
+                "-af", "volume=5dB,alimiter=limit=-1.5dB:attack=5:release=50", *OGG_OPUS_ARGS, "-f", "ogg", str(tmp_ogg),
             ])
-            if res2.returncode != 0:
+            if res2.returncode != 0 or not _is_valid_cached_ogg(tmp_ogg):
                 raise RuntimeError(f"ffmpeg word encode failed ({job.job_key}): {res2.stderr}")
     else:
         # 2-pass loudnorm (-16 LUFS, TP -1.5) for examples
@@ -273,15 +301,16 @@ def _encode_single_ogg(args: tuple[SynthJob, str]) -> tuple[str, int]:
                     )
             except Exception:
                 pass
-        res = run_ff([ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav), "-af", af, *OGG_OPUS_ARGS, str(ogg)])
-        if res.returncode != 0 or not ogg.exists() or ogg.stat().st_size < 180:
+        res = run_ff([ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav), "-af", af, *OGG_OPUS_ARGS, "-f", "ogg", str(tmp_ogg)])
+        if res.returncode != 0 or not _is_valid_cached_ogg(tmp_ogg):
             res2 = run_ff([
                 ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav),
-                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", *OGG_OPUS_ARGS, str(ogg),
+                "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", *OGG_OPUS_ARGS, "-f", "ogg", str(tmp_ogg),
             ])
-            if res2.returncode != 0:
+            if res2.returncode != 0 or not _is_valid_cached_ogg(tmp_ogg):
                 raise RuntimeError(f"ffmpeg example encode failed ({job.job_key}): {res2.stderr}")
 
+    os.replace(tmp_ogg, ogg)
     return job.job_key, ogg.stat().st_size
 
 
@@ -363,12 +392,6 @@ def select_target_words(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Ro
     """Selects words for audio packing; prioritizes enriched / high-frequency core words when limit > 0."""
     sql = """
     SELECT w.id, w.word, w.primary_pos, w.frq_rank,
-           (SELECT ex.id FROM word_examples ex
-            WHERE ex.word_id = w.id
-            ORDER BY ex.is_primary DESC, ex.register_score DESC LIMIT 1) AS primary_ex_id,
-           (SELECT ex.en_text FROM word_examples ex
-            WHERE ex.word_id = w.id
-            ORDER BY ex.is_primary DESC, ex.register_score DESC LIMIT 1) AS primary_ex_en,
            CASE WHEN EXISTS (SELECT 1 FROM word_examples ex WHERE ex.word_id = w.id AND ex.source = 'agent') THEN 0 ELSE 1 END AS enrich_prio
     FROM words w
     ORDER BY
@@ -379,6 +402,39 @@ def select_target_words(conn: sqlite3.Connection, limit: int) -> list[sqlite3.Ro
     if limit > 0:
         sql += f" LIMIT {int(limit)}"
     return conn.execute(sql).fetchall()
+
+
+def select_word_examples(
+    conn: sqlite3.Connection,
+    word_ids: list[int],
+    examples_per_word: int,
+) -> dict[int, list[sqlite3.Row]]:
+    """Fetches examples per word ordered by is_primary DESC, register_score DESC, id ASC.
+    When `examples_per_word <= 0`, returns ALL examples for every selected word.
+    """
+    if not word_ids:
+        return {}
+    by_word: dict[int, list[sqlite3.Row]] = {wid: [] for wid in word_ids}
+    # Chunk to stay well under SQLite variable limits
+    chunk_size = 900
+    for i in range(0, len(word_ids), chunk_size):
+        chunk = word_ids[i:i + chunk_size]
+        placeholders = ",".join("?" for _ in chunk)
+        rows = conn.execute(
+            f"""
+            SELECT id, word_id, en_text
+            FROM word_examples
+            WHERE word_id IN ({placeholders})
+            ORDER BY word_id ASC, is_primary DESC, register_score DESC, id ASC
+            """,
+            chunk,
+        ).fetchall()
+        for r in rows:
+            wid = int(r["word_id"])
+            lst = by_word.get(wid)
+            if lst is not None and (examples_per_word <= 0 or len(lst) < examples_per_word):
+                lst.append(r)
+    return by_word
 
 
 def build_mpack(
@@ -394,6 +450,7 @@ def build_mpack(
     ffmpeg_workers: int,
     force_cpu: bool,
     include_examples: bool,
+    examples_per_word: int = 0,
 ) -> dict[str, Any]:
     if not PACK_ID_RE.match(pack_id):
         raise ValueError(f"pack_id {pack_id!r} violates ^[a-z0-9][a-z0-9_-]{{0,15}}$")
@@ -409,7 +466,10 @@ def build_mpack(
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     rows = select_target_words(conn, limit)
-    print(f"[1/5] Selected {len(rows)} words from {db_path} for pack '{pack_id}'")
+    word_ids = [int(r["id"]) for r in rows]
+    examples_map = select_word_examples(conn, word_ids, examples_per_word) if include_examples else {}
+    total_ex_selected = sum(len(v) for v in examples_map.values())
+    print(f"[1/5] Selected {len(rows)} words and {total_ex_selected} examples from {db_path} for pack '{pack_id}'")
 
     # Step 2: Offline espeak-ng G2P + heteronym IPA override injection
     print("[2/5] Precomputing IPA phonemes (with heteronym pre-vowel stress overrides)...")
@@ -446,28 +506,31 @@ def build_mpack(
                 ogg_path=str(ogg_dir / f"{key}.ogg"),
             ))
 
-        if include_examples and r["primary_ex_id"] and r["primary_ex_en"]:
-            ex_id = int(r["primary_ex_id"])
-            ex_en = str(r["primary_ex_en"]).strip()
-            ph_ex = tok.phonemize(ex_en, lang="en-us")
-            key = f"example_{ex_id}_us"
-            jobs.append(SynthJob(
-                job_key=key,
-                target_type="example",
-                target_id=ex_id,
-                accent="us",
-                voice="af_heart",
-                lang="en-us",
-                text=ex_en,
-                phonemes=ph_ex,
-                wav_path=str(wav_dir / f"{key}.wav"),
-                ogg_path=str(ogg_dir / f"{key}.ogg"),
-            ))
+        if include_examples:
+            for ex_row in examples_map.get(wid, ()):
+                ex_id = int(ex_row["id"])
+                ex_en = str(ex_row["en_text"]).strip()
+                if not ex_en:
+                    continue
+                ph_ex = tok.phonemize(ex_en, lang="en-us")
+                key = f"example_{ex_id}_us"
+                jobs.append(SynthJob(
+                    job_key=key,
+                    target_type="example",
+                    target_id=ex_id,
+                    accent="us",
+                    voice="af_heart",
+                    lang="en-us",
+                    text=ex_en,
+                    phonemes=ph_ex,
+                    wav_path=str(wav_dir / f"{key}.wav"),
+                    ogg_path=str(ogg_dir / f"{key}.ogg"),
+                ))
 
     print(f"      Prepared {len(jobs)} synth jobs in {time.perf_counter() - t_g2p:.2f}s (heteronym overrides: {override_hits})")
 
-    # Step 3: Kokoro-82M GPU synthesis (skip already-cached WAVs for resumability)
-    pending_synth = [j for j in jobs if not pathlib.Path(j.wav_path).exists()]
+    # Step 3: Kokoro-82M GPU synthesis (skip already-cached valid WAVs for safe resumability)
+    pending_synth = [j for j in jobs if not _is_valid_cached_wav(pathlib.Path(j.wav_path))]
     effective_workers = min(gpu_workers, max(1, len(pending_synth) // 120)) if pending_synth else 0
     synth_reports: list[dict[str, Any]] = []
     if pending_synth:
@@ -484,7 +547,7 @@ def build_mpack(
         print("[3/5] All WAV clips already cached in work_dir; skipping synthesis.")
 
     # Step 4: Parallel ffmpeg post-processing -> 24kbps VBR voip .ogg
-    pending_enc = [j for j in jobs if not pathlib.Path(j.ogg_path).exists()]
+    pending_enc = [j for j in jobs if not _is_valid_cached_ogg(pathlib.Path(j.ogg_path))]
     if pending_enc:
         print(f"[4/5] Encoding {len(pending_enc)} clips via ffmpeg (24kbps voip .ogg, {ffmpeg_workers} workers)...")
         t_enc = time.perf_counter()
@@ -559,6 +622,8 @@ def build_mpack(
         "mpack_path": str(mpack_path),
         "db_path": str(db_path),
         "words_packed": len(rows),
+        "examples_packed": total_ex_selected,
+        "examples_per_word": examples_per_word,
         "total_clips": len(jobs),
         "elapsed_s": round(time.perf_counter() - t_total, 2),
         "synth_workers": synth_reports,
@@ -578,6 +643,7 @@ def main() -> int:
     ap.add_argument("--voices", type=pathlib.Path, default=DEFAULT_VOICES)
     ap.add_argument("--ffmpeg", type=pathlib.Path, default=None)
     ap.add_argument("--limit", type=int, default=100, help="Word count limit (0 = full words.db)")
+    ap.add_argument("--examples-per-word", type=int, default=0, help="Max examples per word (0 = all examples in words.db)")
     ap.add_argument("--gpu-workers", type=int, default=3)
     ap.add_argument("--ffmpeg-workers", type=int, default=8)
     ap.add_argument("--cpu", action="store_true", help="Fallback to CPUExecutionProvider")
@@ -598,6 +664,7 @@ def main() -> int:
         ffmpeg_workers=args.ffmpeg_workers,
         force_cpu=args.cpu,
         include_examples=not args.no_examples,
+        examples_per_word=args.examples_per_word,
     )
     print("\n=== .mpack Build & Verification Complete ===")
     print(json.dumps(res, ensure_ascii=False, indent=2))

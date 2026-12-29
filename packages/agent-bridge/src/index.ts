@@ -1,5 +1,23 @@
-/**
- * @mora/agent-bridge placeholder entry.
- * Headless MCP Server & CLI will be implemented in Phase 2.
- */
 export const AGENT_BRIDGE_PROTOCOL_VERSION = 1 as const;
+
+export * from './config/bridge-config.ts';
+export * from './config/errors.ts';
+export * from './config/paths.ts';
+export * from './db/nodeSqliteExecutor.ts';
+export * from './db/userRepo.ts';
+export * from './export/anki-apkg.ts';
+export * from './export/anki-csv.ts';
+export * from './export/obsidian.ts';
+export * from './mcp/index.ts';
+export * from './mcp/server.ts';
+export * from './runtime.ts';
+export * from './services/article.service.ts';
+export * from './services/audit.service.ts';
+export * from './services/diagnose.service.ts';
+export * from './services/enrich.service.ts';
+export * from './services/lemma.service.ts';
+export * from './services/schedule.service.ts';
+export * from './services/words.service.ts';
+export * from './sync/coordinator.ts';
+export * from './sync/lock.ts';
+export * from './sync/nodeWebdav.ts';

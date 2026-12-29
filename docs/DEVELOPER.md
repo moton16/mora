@@ -36,7 +36,7 @@ E:\coding\mora\
 │   └── build-dict/                  # Python 3.12 离线词典 words.db、mora-enrich-v1 质控与 RTX 5060 Ti GPU .mpack 打包管线
 ├── packages/
 │   ├── core/                        # 唯一共享纯 TS 领域层（domain / db / fsrs / machine / mpack / sync / theme / layout）
-│   └── agent-bridge/                # 无头 MCP Server + CLI 占位包（Phase 2）
+│   └── agent-bridge/                # 无头 MCP Server (20 Tools/6 Resources) + mora CLI + WebDAV SyncCoordinator + Obsidian/Anki 互导（Phase 2）
 ├── apps/
 │   ├── desktop/                     # React 19 + Vite 前端（已接通 @mora/core 真实 FSRS-6/状态机/HLC 引擎；Phase 3 接 Tauri 2 壳）
 │   └── mobile/                      # Expo SDK 57（RN 0.86.3）+ Kotlin StylusInkView / Media3 1.11.2 MpackDataSource + ExpoDbExecutor + Design System v2 路由
@@ -81,10 +81,11 @@ E:\coding\mora\
 |---|---|---|---|
 | `packages/core/src/domain` | 纯 TS FIPS 180-4 SHA-256 / FNV-1a、词元规范化、`GlobalWordId`（`b:<int>` / `c:<sha256_12>`）与 `DeviceId` 校验 | `packages/core/src/domain/index.ts` | 禁止引入 `node:crypto` 或异步 Web Crypto；超纲词哈希口径不可随意更改以免破坏双端离线去重 |
 | `packages/core/src/db` | 跨三端异步 `DbExecutor` / `WriteTxExecutor` / `TxExecutor` 契约、`USER_DB_INIT_PRAGMAS`、`user.db` v1 完整 16 表 DDL 与 `initializeUserDb` 迁移入口 | `packages/core/src/db/index.ts` | 保持零 SQLite 驱动依赖；`agent_audit_logs` 严格锁定 13 列、`sync_events` 使用 `v`/`hlc_ts`/`hlc_counter`；Tauri 适配器调用 `transaction()` 须抛 `TAURI_TX_READ_UNSUPPORTED` |
-| `packages/core/src/fsrs` | 显式锁定 FSRS-6 21 维引擎（`ts-fsrs ^6.0.0`）、五层抗高利贷与防饿死虚拟队列、Load-Aware Fuzz、Leech 护栏与多日仿真器 | `packages/core/src/fsrs/index.ts` | **严禁裸用 `DefaultScheduler()`**（`ts-fsrs` v6 默认 FSRS-7）；引擎禁用随机 fuzz、`learningSteps=[]` 与 Learn 会内重试彻底解耦；`buildDailyReviewQueue` 严禁原地修改卡片 `due_at`/`S`/`D` |
+| `packages/core/src/fsrs` | 显式锁定 FSRS-6 21 维引擎（`ts-fsrs ^6.0.0`）、五层抗高利贷与防饿死虚拟队列、Load-Aware Fuzz、Leech 护栏、多日仿真器与 80/20 权重拟合器 | `packages/core/src/fsrs/index.ts` | **严禁裸用 `DefaultScheduler()`**（`ts-fsrs` v6 默认 FSRS-7）；引擎禁用随机 fuzz、`learningSteps=[]` 与 Learn 会内重试彻底解耦；`buildDailyReviewQueue` 严禁原地修改卡片 `due_at`/`S`/`D`；权重拟合强制 `>=500` 条日志 + 防过拟合门禁 |
 | `packages/core/src/machine` | Learn 三阶渐进状态机、Review 裸词+例句降档 `Hard`+悔棋状态机、双键词族+Damerau-Levenshtein 形近错开（Sibling Spreading） | `packages/core/src/machine/index.ts` | Learn 回炉仅流转内存队列，仅 3/3 毕业发射 1 条 `fsrs_graduate`；Review 正面 `isReviewSpoilerAllowed` 恒为 `false`；呼出例句后 `Good`/`Easy` 强制降档 `Hard` |
 | `packages/core/src/mpack` | `.mpack` v1 64 字节 LE `MPK1` 二进制头编解码、纯 TS IEEE CRC-32、20B 尾部校验表（`FNV-1a-32 target_hash`）、防溢出边界与跨端 URI 校验 | `packages/core/src/mpack/index.ts` | `pack_id` 严格锁定 `^[a-z0-9][a-z0-9_-]{0,15}$`；边界检查禁写 `offset + length <= end` 防整数溢出；禁止引入 `node:zlib` |
-| `packages/core/src/sync` | 13位ms+4位hex HLC 时钟、UUIDv7、全量 `SyncEventEnvelope` Schema、统一冲突域常量、`reduceCardState`/笔记/设置/短文确定性 Reducer 与 WebDAV 速率预算评估 | `packages/core/src/sync/index.ts` | 重放严格按 `(event_time, hlc, event_id)` 全序；`origin='user'` `review.logged` 永不被 `op.reverted` 取消；`card.starred` 不阻断排期/标熟撤回；`origin='agent'` 禁覆盖 `origin='user'` 笔记 |
+| `packages/core/src/sync` | 13位ms+4位hex HLC 时钟、UUIDv7、全量 `SyncEventEnvelope` Schema、统一冲突域常量、`reduceCardState`/全实体确定性 Reducer、WebDAV `SyncEngine` 状态机与速率预算评估 | `packages/core/src/sync/index.ts` | 重放严格按 `(event_time, hlc, event_id)` 全序；`origin='user'` `review.logged` 永不被 `op.reverted` 取消；`card.starred` 不阻断排期/标熟撤回；`origin='agent'` 禁覆盖 `origin='user'` 笔记 |
+| `packages/agent-bridge` | Phase 2 无头自治中枢：`NodeSqliteExecutor`（`node:sqlite` + `WAL`/`BEGIN IMMEDIATE`）、三级词形还原、20 个 MCP Tools + 6 个 Resources、`mora` CLI、跨端部分撤回、WebDAV `SyncCoordinator`、Obsidian 受控区块导出与 Anki `.apkg`/CSV 互导 | `packages/agent-bridge/src/index.ts` | `stdio` 严禁向 `stdout` 打印日志；同机强制独立 `device_id` (`agent-*`) 与 `.sync.lock`；禁覆写 `origin='user'` 笔记与 Obsidian 区块外正文；Anki `.apkg` 避用 `COLLATE unicase` |
 | `packages/core/src/theme` | Theme Token v1 Schema、4 套内置预设主题（宣纸/松烟/暖雾/暮色）、WCAG 2.1 全 7 项对比度审计与壁纸最小蒙版 Alpha 求解器、JSON 导入校验 | `packages/core/src/theme/index.ts` | 保持零 DOM/RN 依赖；新增字段须提供默认值以维持 Schema v1 向前兼容；`auditThemeContrast` 必须覆盖 `textMuted` 与全部状态字色（均 `>= 4.5:1`） |
 | `packages/core/src/layout` | 三档响应式断点（`compact < 640` / `medium 640~1023` / `expanded >= 1024`）纯函数计算 | `packages/core/src/layout/index.ts` | 断点须基于真实容器宽（`ResizeObserver`），禁止对容器宽加 `transition`；侧轨阈值锁定 `>= 1024` |
 | `apps/desktop/src/theme` | Theme Token → CSS Custom Properties 映射、主题与学习偏好 Zustand Store、内置光影壁纸预设 | `apps/desktop/src/theme/applyTheme.ts` | 所有样式变量以 `--mora-*` 命名并与 `MoraThemeTokensV1` 一一对应，禁止在组件里硬编码主题色 |
@@ -129,8 +130,13 @@ pnpm dev:desktop
 # 启动移动端 Metro（配合 GitHub Actions 云端产出的 Dev Client APK 真机热重载）
 pnpm dev:mobile
 
-# 桌面前端生产构建校验
+# 桌面前端与无头 Agent Bridge 生产构建校验
 pnpm --filter @mora/desktop build
+pnpm --filter @mora/agent-bridge build
+
+# 无头 CLI 与 MCP Server（stdio / 本地 HTTP）
+node packages/agent-bridge/dist/cli/index.js status --json
+node packages/agent-bridge/dist/mcp/index.js --stdio
 ```
 
 - **文档与提交约定**：每次代码改动后须及时 commit，并同步更新 `docs/dev_changelog/unreleased.md`（若架构、接口、Token Schema 或配置发生变化，须同提交更新本文档）；发版时整合同类 commit 归档至 `docs/dev_changelog/vX.Y.md`；`CHANGELOG.md` 严禁写入代码细节。

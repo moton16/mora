@@ -228,20 +228,34 @@ export default function LearnScreen() {
                 ))}
               </View>
 
-              <Pressable
-                onPress={() => void study.speakExample(current)}
+              <View
                 style={[
                   styles.exampleCard,
                   { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
                 ]}
               >
-                <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
-                  {current.exampleEn}
-                </Text>
-                <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
-                  {current.exampleZh}
-                </Text>
-              </Pressable>
+                {(current.examples && current.examples.length > 0
+                  ? current.examples
+                  : [{ id: current.exampleId, en: current.exampleEn, zh: current.exampleZh }]
+                ).map((ex, idx) => (
+                  <Pressable
+                    key={`${ex.id ?? idx}-${ex.en.slice(0, 16)}`}
+                    onPress={() => void study.speakExample(current, ex)}
+                    style={
+                      idx > 0
+                        ? [styles.exampleDivider, { borderTopColor: theme.colors.borderSubtle }]
+                        : styles.exampleEntry
+                    }
+                  >
+                    <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
+                      {ex.en}
+                    </Text>
+                    <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
+                      {ex.zh}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
 
               {current.etymology.chain.length > 0 && (
                 <View
@@ -404,7 +418,9 @@ const styles = StyleSheet.create({
   choicePos: { fontSize: 13, width: 32 },
   choiceZh: { flex: 1, fontSize: 15, fontWeight: '500' },
   stageBox: { width: '100%', alignItems: 'center', gap: 12 },
-  exampleCard: { width: '100%', padding: 16, gap: 8 },
+  exampleCard: { width: '100%', padding: 16, gap: 12 },
+  exampleEntry: { gap: 4 },
+  exampleDivider: { gap: 4, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   exampleEn: { fontSize: 15, lineHeight: 23 },
   exampleZh: { fontSize: 14, lineHeight: 21 },
   etymTitle: { fontSize: 12, fontWeight: '500' },

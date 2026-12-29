@@ -180,4 +180,60 @@ describe('@mora/core/mpack binary contract (C13)', () => {
       db.close();
     }
   });
+
+  it('cross-verifies the full D:\\MoraData ky-cet6-v1.mpack & words.db audio_entries when present', () => {
+    const mpackPath = 'D:\\MoraData\\audio\\packs\\ky-cet6-v1.mpack';
+    const dbPath = 'D:\\MoraData\\words.db';
+    if (!existsSync(mpackPath) || !existsSync(dbPath)) {
+      return;
+    }
+
+    const buf = new Uint8Array(readFileSync(mpackPath));
+    const header = parseMpackHeader(buf, { expectedPackId: 'ky-cet6-v1' });
+    expect(header.entryCount).toBeGreaterThanOrEqual(25000);
+    const footerStart = header.payloadOffset + header.payloadSize;
+    const footerBytes = buf.subarray(footerStart);
+    expect(footerBytes.byteLength).toBe(header.entryCount * 20);
+    expect(crc32(footerBytes)).toBe(header.indexCrc32);
+
+    const view = new DataView(footerBytes.buffer, footerBytes.byteOffset, footerBytes.byteLength);
+    const db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      const rows = db
+        .prepare(
+          'SELECT target_type, target_id, accent, pack_id, offset, length FROM audio_entries WHERE pack_id = ? ORDER BY offset ASC;',
+        )
+        .all('ky-cet6-v1') as Array<{
+        target_type: 'word' | 'example';
+        target_id: number;
+        accent: 'us' | 'uk';
+        pack_id: string;
+        offset: number;
+        length: number;
+      }>;
+
+      expect(rows).toHaveLength(header.entryCount);
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!row) continue;
+        const base = i * 20;
+        const footOffset = Number(view.getBigUint64(base, true));
+        const footLength = view.getUint32(base + 8, true);
+        const footCrc = view.getUint32(base + 12, true);
+        const footHash = view.getUint32(base + 16, true);
+
+        expect(footOffset).toBe(row.offset);
+        expect(footLength).toBe(row.length);
+        expect(footHash).toBe(computeMpackTargetHash(row.target_type, row.target_id, row.accent));
+        expect(String.fromCharCode(...buf.subarray(row.offset, row.offset + 4))).toBe('OggS');
+
+        // Spot-check full IEEE CRC-32 across first, last, and every 500th clip to keep test fast
+        if (i === 0 || i === rows.length - 1 || i % 500 === 0) {
+          expect(crc32(buf.subarray(row.offset, row.offset + row.length))).toBe(footCrc);
+        }
+      }
+    } finally {
+      db.close();
+    }
+  });
 });

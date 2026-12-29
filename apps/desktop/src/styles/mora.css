@@ -1514,10 +1514,56 @@ input:focus-visible {
 }
 
 .mora-example-card {
-  padding: 18px 20px;
+  padding: 16px 20px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
+}
+
+.mora-example-item {
+  width: 100%;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font: inherit;
+  color: inherit;
+}
+
+.mora-example-item.has-divider {
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--mora-border-subtle) 55%, transparent);
+}
+
+.mora-example-speak-icon {
+  display: inline;
+  margin-left: 8px;
+  vertical-align: -2px;
+  color: var(--mora-text-muted);
+  opacity: 0.7;
+  transition:
+    opacity var(--mora-duration-fast) ease,
+    color var(--mora-duration-fast) ease;
+}
+
+.mora-example-item:hover .mora-example-speak-icon,
+.mora-sentence-prompt-btn:hover .mora-example-speak-icon {
+  opacity: 1;
+  color: var(--mora-accent);
+}
+
+.mora-sentence-prompt-btn {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
 }
 
 .mora-example-en {

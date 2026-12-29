@@ -1,5 +1,5 @@
 import { getCurrentLearnWord } from '@mora/core/machine';
-import { ArrowLeft, Headphones, Lightbulb, MoreHorizontal, PenTool } from 'lucide-react';
+import { ArrowLeft, Headphones, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
@@ -412,10 +412,23 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
           {!revealed && stage === 2 && (
             <div className="mora-context-prompt">
-              <div className="mora-surface-card mora-sentence-prompt-card">
-                <p className="mora-example-en">{current.exampleEn}</p>
+              <button
+                type="button"
+                className="mora-surface-card mora-sentence-prompt-card mora-sentence-prompt-btn"
+                onClick={() => speakWordSample(current.exampleEn, 'us')}
+                title="点击朗读例句"
+              >
+                <p className="mora-example-en">
+                  {current.exampleEn}
+                  <Volume2
+                    size={14}
+                    strokeWidth={1.65}
+                    className="mora-example-speak-icon"
+                    aria-hidden="true"
+                  />
+                </p>
                 {showZhHint && <p className="mora-example-zh">{current.exampleZh}</p>}
-              </div>
+              </button>
 
               {!showZhHint && (
                 <button

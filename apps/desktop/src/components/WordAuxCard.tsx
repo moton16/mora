@@ -1,6 +1,7 @@
-import { Check, Info } from 'lucide-react';
+import { Check, Info, Volume2 } from 'lucide-react';
 import { useState } from 'react';
 import type { PreviewWordCard, WordStatus } from '../data/sampleWords.ts';
+import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 
 export type AuxTabId = 'colloc' | 'derive' | 'root' | 'confusion' | 'note';
 
@@ -62,9 +63,30 @@ export function WordAuxCard({
         ))}
       </div>
 
-      <section className="mora-surface-card mora-example-card">
-        <p className="mora-example-en">{renderBoldTarget(word.exampleEn, word.word)}</p>
-        <p className="mora-example-zh">{word.exampleZh}</p>
+      <section className="mora-surface-card mora-example-card" aria-label="双语例句">
+        {(word.examples && word.examples.length > 0
+          ? word.examples
+          : [{ en: word.exampleEn, zh: word.exampleZh }]
+        ).map((ex, idx) => (
+          <button
+            key={ex.en}
+            type="button"
+            className={`mora-example-item ${idx > 0 ? 'has-divider' : ''}`}
+            onClick={() => speakWordSample(ex.en, 'us')}
+            title="点击朗读例句"
+          >
+            <p className="mora-example-en">
+              {renderBoldTarget(ex.en, word.word)}
+              <Volume2
+                size={14}
+                strokeWidth={1.65}
+                className="mora-example-speak-icon"
+                aria-hidden="true"
+              />
+            </p>
+            <p className="mora-example-zh">{ex.zh}</p>
+          </button>
+        ))}
       </section>
 
       <section className="mora-surface-card mora-aux-card">

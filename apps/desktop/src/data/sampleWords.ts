@@ -51,6 +51,7 @@ export interface PreviewWordCard {
   distractors: { id: string; pos: string; zh: string }[];
   exampleEn: string;
   exampleZh: string;
+  examples?: { en: string; zh: string }[];
   etymology: {
     origin: string;
     morphemes: string[];
@@ -86,6 +87,16 @@ export const DEFAULT_SAMPLE_WORD: PreviewWordCard = {
   exampleEn:
     'Rivers gradually deposit rich layers of silt along the valley floor after spring floods.',
   exampleZh: '春季洪水过后，河流逐渐在河谷底部沉积下肥沃的淤泥层。',
+  examples: [
+    {
+      en: 'Rivers gradually deposit rich layers of silt along the valley floor after spring floods.',
+      zh: '春季洪水过后，河流逐渐在河谷底部沉积下肥沃的淤泥层。',
+    },
+    {
+      en: 'Tenants are usually asked to leave a one-month security deposit before moving in.',
+      zh: '租客入住前通常需要交一个月的押金。',
+    },
+  ],
   etymology: {
     origin: 'Latin dēpōnere',
     morphemes: ['de- 向下', 'pos- 放置', '-it'],
@@ -138,6 +149,16 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     exampleEn:
       'There is a subtle shift in tone between the opening chapter and the author’s final argument.',
     exampleZh: '开篇章节与作者最终论点之间的语气存在一种微妙的转变。',
+    examples: [
+      {
+        en: 'There is a subtle shift in tone between the opening chapter and the author’s final argument.',
+        zh: '开篇章节与作者最终论点之间的语气存在一种微妙的转变。',
+      },
+      {
+        en: 'Experienced editors can spot subtle contradictions that casual readers overlook.',
+        zh: '有经验的编辑能察觉普通读者容易忽略的细微矛盾。',
+      },
+    ],
     etymology: {
       origin: 'Latin subtīlis',
       morphemes: ['sub- 在下', 'tēla 织布经线'],
@@ -180,6 +201,16 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     ],
     exampleEn: 'She took a slow breath to compose herself before addressing the committee.',
     exampleZh: '在向委员会发言之前，她缓缓深吸一口气让自己镇定下来。',
+    examples: [
+      {
+        en: 'She took a slow breath to compose herself before addressing the committee.',
+        zh: '在向委员会发言之前，她缓缓深吸一口气让自己镇定下来。',
+      },
+      {
+        en: 'Water is composed of hydrogen and oxygen in a fixed proportion.',
+        zh: '水由氢和氧按固定比例构成。',
+      },
+    ],
     etymology: {
       origin: 'Latin compōnere',
       morphemes: ['com- 共同', 'pos- 放置'],
@@ -222,6 +253,16 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     ],
     exampleEn: 'Quiet glass-walled coffee shops have become ubiquitous across university towns.',
     exampleZh: '安静的玻璃墙咖啡馆在大学城里已经随处可见。',
+    examples: [
+      {
+        en: 'Quiet glass-walled coffee shops have become ubiquitous across university towns.',
+        zh: '安静的玻璃墙咖啡馆在大学城里已经随处可见。',
+      },
+      {
+        en: 'Short-form video algorithms have become ubiquitous in modern media consumption.',
+        zh: '短视频算法在现代媒体消费中已经无处不在。',
+      },
+    ],
     etymology: {
       origin: 'Latin ubīque',
       morphemes: ['ubi 哪里', '-que 都', '-ous ……的'],

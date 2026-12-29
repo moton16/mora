@@ -197,7 +197,7 @@ def validate_entry(entry: dict[str, Any], anchor: dict[str, Any] | None, seen_se
         return errs
 
     word = str(entry["word"]).strip().lower()
-    if not re.match(r"^[a-z][a-z\-']*$", word):
+    if not re.match(r"^[a-z][a-z\-'.]*$", word):
         errs.append(f"invalid headword format: {entry['word']!r}")
 
     wid = str(entry["word_id"])
@@ -338,7 +338,11 @@ def validate_entry(entry: dict[str, Any], anchor: dict[str, Any] | None, seen_se
                 for part in tl.split("-"):
                     flat_tokens.add(part)
             if not (flat_tokens & allowed_forms):
-                errs.append(f"examples[{i}].en_text missing target word {word!r}")
+                has_dotted_match = "." in word and bool(
+                    re.search(rf"(?<![A-Za-z]){re.escape(word)}(?![A-Za-z])", en, re.I)
+                )
+                if not has_dotted_match:
+                    errs.append(f"examples[{i}].en_text missing target word {word!r}")
 
             m_name = FILLER_NAME_RE.search(en)
             if m_name:

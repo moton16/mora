@@ -158,3 +158,32 @@
   - `vite build`（`@mora/desktop`）：**1803 modules, built cleanly in 1.99s**
   - `expo-modules-autolinking search --platform android --json`：精准识别本地模块 `mora-native`（`app.mora.ink.MoraInkModule`、`app.mora.audio.MoraAudioModule`），`duplicates: []`
   - 零 C 盘污染核验：`C:` 剩余 `26.50 GB`（零下降），`%USERPROFILE%\.expo` 不存在，全部 pnpm 依赖落 `F:\mora-cache\pnpm-store`。
+
+
+### C11 — local,2026-12-28,Antigravity — feat(phase2): 落地 Agent Bridge MCP/CLI、WebDAV 同步引擎、Obsidian/Anki 互导、FSRS-6 权重拟合、P1 222 词例句补全与全量多例句配音支持
+> **代码改动概况**：
+> - `packages/core/src/fsrs/optimizer.ts` & `src/sync/engine.ts` & `events.ts` & `reducer.ts`：
+>   - 新增 FSRS-6 21 维权重拟合器 `fitFsrs6Weights`（严格门禁 `>=500` 条有效日志、排除例句提示记录、时间序 80/20 交叉验证与防过拟合护栏）。
+>   - 新增纯 TS WebDAV `SyncEngine` 状态机（`manifest` / `head` / 冻结分段拉推、429/503 熔断与 `half_open` 探测含 404 空目录兼容、锁提供者抽象）及 5 类新实体事件与确定性 Reducer（`reduceCustomWords`、`reduceAgentWordOverlays`、`reduceWordbooks`、`reduceWordbookItems`、`reduceCustomThemes`）。
+>   - 新增单测：`packages/core/src/fsrs/optimizer.test.ts`、`packages/core/src/sync/engine.test.ts`；`packages/core/src/mpack/mpack.test.ts` 新增全量 `ky-cet6-v1.mpack` 与 `words.db` `audio_entries` 跨语言校验用例。
+> - `packages/agent-bridge/`：落地完整 Phase 2 无头自治中枢：
+>   - `db/`（`NodeSqliteExecutor` 基于 `node:sqlite` + `WAL`/`BEGIN IMMEDIATE`、`UserRepo`）与 `config/`（跨端独立 `agent-<8hex>` 设备 ID、零 C 盘路径校验）。
+>   - `services/`：三级词形还原（精确/词形变形表/规则回退）、学情诊断与 14 日负荷预测、批量加词/标熟/标星与超纲词入库、受控增强层与笔记写入（严禁覆盖 `origin='user'` 笔记）、巩固短文推送、排期平滑/FSRS 权重拟合与跨端细粒度部分撤回（`origin='user'` `review.logged` 永不撤回）。
+>   - `sync/`（文件锁 `.sync.lock`、Node WebDAV 传输层、`SyncCoordinator`）与 `export/`（Obsidian 受控区块 `<!-- mora:begin/end -->` 双向同步与冲突保护、Anki 现代 `.apkg` zstd+protobuf 与 Tab CSV 互导）。
+>   - `mcp/`（20 Tools + 6 Resources，`stdio` 零 stdout 污染 / 本地 HTTP）与 `cli/`（`mora` 全命令集，esbuild 产出 `dist/cli/index.js` + `dist/mcp/index.js`），配套集成测试 `src/bridge.test.ts`。
+> - 离线词库与全量多例句配音管线（`scripts/build-dict/`）：
+>   - 并行补全 P1 222 个例句缺口词并合入 `D:\MoraData\words.db`（`222/222 merged, 0 rejected, 444 examples inserted`，全库 6,559 词例句缺口清零，总例句达 12,756 条）；修复 `validate_enrichment.py` 支持含点号词头（如 `i.e.`）。
+>   - 升级 `build_mpack.py` 支持 `--examples-per-word 0` 打包每词全部例句配音，并加固 WAV/OGG 原子落盘（`.tmp` + `os.replace`）与 RIFF/OggS 续跑完整性校验。
+> - 桌面端与移动端多例句朗读 UI（`apps/desktop/src/`、`apps/mobile/src/`）：
+>   - 移动端（`starterWords.ts`、`useMobileStudyStore.ts`、`review.tsx`、`learn.tsx`）加载每词全部 `word_examples` 并支持逐句点击播放 `.mpack`/回退配音；桌面端（`sampleWords.ts`、`WordAuxCard.tsx`、`ReviewView.tsx`、`LearnView.tsx`、`mora.css`）同步升级揭晓多例句逐句点击朗读及提示句朗读，严格遵守 Design System v2 间距、去框化与无黑话红线。
+> - 文档更新：`docs/DEVELOPER.md`、`scripts/build-dict/README.md`、`CHANGELOG.md`。
+
+- **验证**：
+  - `biome check .`：**122 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit`：**4/4 packages passed**（`@mora/core`、`@mora/agent-bridge`、`@mora/desktop`、`@mora/mobile`）
+  - `vitest run`（Node 24）：**10 test files, 47 passed**
+  - `pnpm --filter @mora/agent-bridge build`：`dist/cli/index.js`（411.7 kB）+ `dist/mcp/index.js`（346.9 kB）
+  - `pnpm --filter @mora/desktop build`：**1805 modules, built cleanly in 2.10s**
+  - 真实 `D:\MoraData\words.db` 端到端实测：编译版 `mora` CLI 与 `mora-mcp --stdio` JSON-RPC 实测通过（20 Tools / 6 Resources、`mora_lookup_word("depositing")` 命中 `b:1517` 4 例句 8 关系、`mora_lookup_word("i.e.")` 命中 `b:2814` 2 例句、`mora://stats/today` 与 `mora://words/depositing` 正常返回，stdout 零杂音），并顺手修复 `word_relations.word_id` 列名错配。
+  - 浏览器三端实拍核验 `http://localhost:5173/`（桌面 `1280×800` / 平板 `1140×740` / 手机 `390×844`）：多例句揭晓卡、提示句点击朗读、Review 零剧透与 Learn 揭晓全通过，**0 console errors**，移动端 0 `<kbd>` 键帽。
+  - 注：全量 `ky-cet6-v1.mpack`（6,559 词 × 美/英 + 12,756 例句）正在本机 RTX 5060 Ti 后台合成中，完成后补记实测校验指标。

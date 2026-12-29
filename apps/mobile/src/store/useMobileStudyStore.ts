@@ -34,7 +34,11 @@ import { File, Paths } from 'expo-file-system';
 import { create } from 'zustand';
 import { type InstalledMpackInfo, MoraAudio } from '../../modules/mora-native/src/index.ts';
 import { playWordOrExampleAudio } from '../audio/audioResolver.ts';
-import { type MobileWordCard, STARTER_WORDS } from '../data/starterWords.ts';
+import {
+  type MobileWordCard,
+  type MobileWordExample,
+  STARTER_WORDS,
+} from '../data/starterWords.ts';
 import { ExpoDbExecutor } from '../db/expoDbExecutor.ts';
 
 export type MemoryPace = 'relaxed' | 'balanced' | 'solid';
@@ -115,13 +119,18 @@ async function loadWordsFromOfflineDb(wordsDb: DbExecutor, limit = 60): Promise<
     const primaryZh = defs[0]?.zh ?? r.word;
     const primaryPos = defs[0]?.pos ?? `${r.primary_pos ?? 'n'}.`;
 
-    const ex = await wordsDb.queryOne<RawExampleRow>(
+    const exRows = await wordsDb.query<RawExampleRow>(
       `SELECT id, en_text, zh_text FROM word_examples
        WHERE word_id = ?
-       ORDER BY is_primary DESC, register_score DESC
-       LIMIT 1;`,
+       ORDER BY is_primary DESC, register_score DESC, id ASC;`,
       [r.id],
     );
+    const examples: MobileWordExample[] = exRows.map((row) => ({
+      id: row.id,
+      en: row.en_text,
+      zh: row.zh_text ?? primaryZh,
+    }));
+    const ex = examples[0];
 
     const distRows = await wordsDb.query<RawDistractorRow>(
       `SELECT d.distractor_word_id, w.word, w.primary_pos, w.pos_defs_json
@@ -193,8 +202,9 @@ async function loadWordsFromOfflineDb(wordsDb: DbExecutor, limit = 60): Promise<
       defs: defs.length > 0 ? defs : [{ pos: primaryPos, zh: primaryZh, isKey: true }],
       distractors,
       exampleId: ex?.id ?? null,
-      exampleEn: ex?.en_text ?? `Review the usage of ${r.word} in academic contexts.`,
-      exampleZh: ex?.zh_text ?? primaryZh,
+      exampleEn: ex?.en ?? `Review the usage of ${r.word} in academic contexts.`,
+      exampleZh: ex?.zh ?? primaryZh,
+      examples: examples.length > 0 ? examples : undefined,
       etymology: {
         origin: etym?.origin_lang ?? '',
         morphemes,
@@ -292,7 +302,7 @@ interface MobileStudyState {
   dispatchLearn: (action: LearnSessionAction) => Promise<void>;
   dispatchReview: (action: ReviewSessionAction) => Promise<void>;
   speakWord: (word: MobileWordCard, accent?: 'us' | 'uk') => Promise<void>;
-  speakExample: (word: MobileWordCard) => Promise<void>;
+  speakExample: (word: MobileWordCard, example?: MobileWordExample) => Promise<void>;
   clearToast: () => void;
 }
 
@@ -639,14 +649,15 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
     });
   },
 
-  speakExample: async (word) => {
+  speakExample: async (word, example) => {
     const s = get();
+    const targetEx = example ?? { id: word.exampleId, en: word.exampleEn, zh: word.exampleZh };
     await playWordOrExampleAudio({
-      text: word.exampleEn,
+      text: targetEx.en,
       accent: 'us',
       wordsDb: s.wordsDb,
       targetType: 'example',
-      targetId: word.exampleId ?? undefined,
+      targetId: targetEx.id ?? undefined,
     });
   },
 

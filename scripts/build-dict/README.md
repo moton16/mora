@@ -45,12 +45,13 @@
   --pack-id "ky-cet6-proto" `
   --limit 100
 
-# 全量词书正式包（--limit 0，3 进程 GPU 约 21–23 分钟）
+# 全量词书正式包（--limit 0，--examples-per-word 0 打包全部例句配音，3 进程 GPU）
 & "F:\mora-research\track-c-gpu\.venv\Scripts\python.exe" .\scripts\build-dict\build_mpack.py `
   --db "D:\MoraData\words.db" `
   --out-dir "D:\MoraData\audio\packs" `
   --work-dir "F:\mora-cache\mpack-work" `
   --pack-id "ky-cet6-v1" `
   --limit 0 `
+  --examples-per-word 0 `
   --gpu-workers 3
 ```

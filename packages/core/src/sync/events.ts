@@ -232,6 +232,91 @@ export interface OpRevertedPayload {
   compensations: OpRevertedCompensation[];
 }
 
+export interface CustomWordUpsertedPayload {
+  word_id: GlobalWordId;
+  word: string;
+  norm_lemma: string;
+  phonetic_us?: string | null;
+  phonetic_uk?: string | null;
+  syllable_display?: string | null;
+  pos_defs_json: string;
+  source_ref?: string | null;
+  origin: 'user' | 'ai' | 'agent';
+  license_tag: string;
+  updated_at: number;
+  deleted_at: null;
+}
+
+export interface CustomWordDeletedPayload {
+  word_id: GlobalWordId;
+  deleted_at: number;
+}
+
+export type OverlayKind = 'example' | 'root_chain' | 'confusion' | 'derive' | 'colloc' | 'syllable';
+
+export interface OverlayUpsertedPayload {
+  id: string;
+  word_id: GlobalWordId;
+  kind: OverlayKind;
+  payload_json: string;
+  origin: 'user' | 'ai' | 'agent';
+  batch_id?: string | null;
+  license_tag: string;
+  rank_priority: number;
+  updated_at: number;
+  deleted_at: null;
+}
+
+export interface OverlayDeletedPayload {
+  id: string;
+  word_id: GlobalWordId;
+  deleted_at: number;
+}
+
+export interface WordbookUpsertedPayload {
+  id: string;
+  name: string;
+  category?: string | null;
+  description?: string | null;
+  source_type: 'builtin' | 'custom' | 'agent';
+  created_at?: number | null;
+  updated_at: number;
+  deleted_at: null;
+}
+
+export interface WordbookDeletedPayload {
+  id: string;
+  deleted_at: number;
+}
+
+export interface WordbookItemAddedPayload {
+  book_id: string;
+  word_id: GlobalWordId;
+  ord: number;
+  added_at?: number | null;
+  updated_at: number;
+  deleted_at: null;
+}
+
+export interface WordbookItemRemovedPayload {
+  book_id: string;
+  word_id: GlobalWordId;
+  deleted_at: number;
+}
+
+export interface ThemeUpsertedPayload {
+  id: string;
+  name: string;
+  tokens_json: string;
+  updated_at: number;
+  deleted_at: null;
+}
+
+export interface ThemeDeletedPayload {
+  id: string;
+  deleted_at: number;
+}
+
 // ==================== Strict Total Orders & Unified Conflict Domains ====================
 
 /**

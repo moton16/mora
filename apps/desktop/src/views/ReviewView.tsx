@@ -1,6 +1,6 @@
 import { REVIEW_RATING, type ReviewRating } from '@mora/core/fsrs';
 import { getCurrentReviewEntry, isReviewSpoilerAllowed } from '@mora/core/machine';
-import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool } from 'lucide-react';
+import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
@@ -326,10 +326,23 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
               </div>
 
               {hintOpened ? (
-                <div className="mora-surface-card mora-sentence-prompt-card">
-                  <p className="mora-example-en">{current.exampleEn}</p>
+                <button
+                  type="button"
+                  className="mora-surface-card mora-sentence-prompt-card mora-sentence-prompt-btn"
+                  onClick={() => speakWordSample(current.exampleEn, 'us')}
+                  title="点击朗读例句"
+                >
+                  <p className="mora-example-en">
+                    {current.exampleEn}
+                    <Volume2
+                      size={14}
+                      strokeWidth={1.65}
+                      className="mora-example-speak-icon"
+                      aria-hidden="true"
+                    />
+                  </p>
                   <p className="mora-hint-note">看过例句，认识将记为模糊</p>
-                </div>
+                </button>
               ) : (
                 <button
                   type="button"

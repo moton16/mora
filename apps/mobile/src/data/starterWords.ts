@@ -2,6 +2,12 @@ import type { GlobalWordId } from '@mora/core/domain';
 
 export type WordStatus = 'mastered' | 'learning' | 'leech' | 'new';
 
+export interface MobileWordExample {
+  id: number | null;
+  en: string;
+  zh: string;
+}
+
 export interface MobileWordCard {
   id: GlobalWordId;
   numericId: number;
@@ -18,6 +24,7 @@ export interface MobileWordCard {
   exampleId: number | null;
   exampleEn: string;
   exampleZh: string;
+  examples?: MobileWordExample[];
   etymology: {
     origin: string;
     morphemes: string[];
