@@ -23,6 +23,12 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@fontsource-variable/inter':
+        specifier: ^6.0.1
+        version: 6.0.1
+      '@fontsource-variable/newsreader':
+        specifier: ^6.0.1
+        version: 6.0.1
       '@mora/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -379,6 +385,12 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@fontsource-variable/inter@6.0.1':
+    resolution: {integrity: sha512-VFakf7imBMTVCdtuReS2pq/Bg7oD+aN6iEl50LgA9Xtw8+IiI94JDRfTNhzbtSrOB5a30GddSB0xLOxqvaa8Hw==}
+
+  '@fontsource-variable/newsreader@6.0.1':
+    resolution: {integrity: sha512-CZwXjo1JrctZ0qmO3KMOqolIWubY6ri8Y4YSp/HFoPPLiZYFObYEe8QOVNtTlTndvYY0dRpPmXP+aaw/nvTs4Q==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1181,6 +1193,10 @@ snapshots:
 
   '@esbuild/win32-x64@0.25.12':
     optional: true
+
+  '@fontsource-variable/inter@6.0.1': {}
+
+  '@fontsource-variable/newsreader@6.0.1': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

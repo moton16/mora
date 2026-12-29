@@ -193,7 +193,7 @@ export function App() {
           )}
 
           <div className="mora-app-content">
-            {route === 'home' && <HomeView />}
+            {route === 'home' && <HomeView tier={layout.tier} />}
             {route === 'learn' && <LearnView isCompact={isCompact} />}
             {route === 'review' && <ReviewView isCompact={isCompact} />}
             {route === 'content' && <ContentInboxView />}
@@ -234,41 +234,20 @@ export function App() {
         </div>
       </div>
 
-      {/* Unobtrusive floating preview dock for switching device frames & themes during review */}
+      {/* Clear, compact floating viewport & theme switcher */}
       <div className="mora-preview-dock-wrap">
         {showPreviewDock && (
-          <div className="mora-preview-popover" role="dialog" aria-label="预览视口与主题">
+          <div className="mora-preview-popover" role="dialog" aria-label="主题与模拟词量">
             <div className="mora-preview-pop-head">
-              <span>预览切换</span>
+              <span>主题与词量模拟</span>
               <button
                 type="button"
                 className="mora-icon-btn"
                 onClick={() => setShowPreviewDock(false)}
-                aria-label="关闭预览面板"
+                aria-label="关闭面板"
               >
                 <X size={15} strokeWidth={1.7} />
               </button>
-            </div>
-
-            <div className="mora-preview-section">
-              <span className="mora-preview-label">视口比例</span>
-              <div className="mora-preview-pills">
-                {VIEWPORT_PRESETS.map((vp) => {
-                  const Icon =
-                    vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
-                  return (
-                    <button
-                      key={vp.id}
-                      type="button"
-                      className={`mora-preview-pill ${viewportId === vp.id ? 'is-active' : ''}`}
-                      onClick={() => setViewportId(vp.id)}
-                    >
-                      <Icon size={13} strokeWidth={1.7} />
-                      <span>{vp.shortLabel}</span>
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <div className="mora-preview-section">
@@ -288,7 +267,7 @@ export function App() {
             </div>
 
             <div className="mora-preview-section">
-              <span className="mora-preview-label">模拟词量</span>
+              <span className="mora-preview-label">首页词量状态</span>
               <div className="mora-preview-pills">
                 {LOAD_SCENARIOS.map((sc) => (
                   <button
@@ -305,16 +284,33 @@ export function App() {
           </div>
         )}
 
-        <button
-          type="button"
-          className="mora-preview-trigger"
-          onClick={() => setShowPreviewDock(!showPreviewDock)}
-          title="切换设备比例与主题"
-          aria-label="切换设备比例与主题"
-        >
-          <SlidersHorizontal size={14} strokeWidth={1.75} />
-          <span>{viewport?.shortLabel}</span>
-        </button>
+        <div className="mora-preview-bar" role="toolbar" aria-label="切换预览设备">
+          {VIEWPORT_PRESETS.map((vp) => {
+            const Icon = vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
+            return (
+              <button
+                key={vp.id}
+                type="button"
+                className={`mora-preview-bar-btn ${viewportId === vp.id ? 'is-active' : ''}`}
+                onClick={() => setViewportId(vp.id)}
+                title={vp.label}
+              >
+                <Icon size={13} strokeWidth={1.7} />
+                <span>{vp.shortLabel}</span>
+              </button>
+            );
+          })}
+          <span className="mora-preview-bar-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className={`mora-preview-bar-btn ${showPreviewDock ? 'is-active' : ''}`}
+            onClick={() => setShowPreviewDock(!showPreviewDock)}
+            title="主题与词量模拟"
+            aria-label="主题与词量模拟"
+          >
+            <SlidersHorizontal size={13} strokeWidth={1.7} />
+          </button>
+        </div>
       </div>
 
       {showHotkeysModal && (

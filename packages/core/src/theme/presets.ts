@@ -3,9 +3,10 @@ import type { MoraThemeTokensV1 } from './schema.ts';
 export const DEFAULT_THEME_ID = 'paper-light' as const;
 
 const COMMON_TYPOGRAPHY = {
-  fontSerif: 'Georgia, "Songti SC", "Noto Serif SC", "Source Han Serif SC", serif',
+  fontSerif:
+    '"Newsreader Variable", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif',
   fontSans:
-    'Inter, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif',
+    '"Inter Variable", "Noto Sans SC", "HarmonyOS Sans SC", "PingFang SC", "Hiragino Sans GB", "Segoe UI Variable Text", system-ui, sans-serif',
   fontMono: '"JetBrains Mono", "Cascadia Code", Consolas, monospace',
   wordSizeScale: 1.0,
   lineHeightBody: 1.65,

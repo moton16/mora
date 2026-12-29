@@ -15,6 +15,22 @@ export interface WordBookOption {
   total: number;
 }
 
+export interface DailyCadencePoint {
+  day: string;
+  count: number;
+  isToday?: boolean;
+}
+
+export const WEEKLY_CADENCE: readonly DailyCadencePoint[] = [
+  { day: '二', count: 64 },
+  { day: '三', count: 88 },
+  { day: '四', count: 72 },
+  { day: '五', count: 96 },
+  { day: '六', count: 54 },
+  { day: '日', count: 80 },
+  { day: '今', count: 34, isToday: true },
+] as const;
+
 export const WORD_BOOKS: readonly WordBookOption[] = [
   { id: 'kaoyan-cet6', name: '考研 · 六级核心词', learned: 1420, total: 6500 },
   { id: 'cet6-high', name: '六级高频词', learned: 680, total: 2400 },
@@ -298,8 +314,8 @@ export const SAMPLE_CUSTOM_THEME_JSON = `{
     "autoContrastFloor": 4.5
   },
   "typography": {
-    "fontSerif": "Georgia, \\"Songti SC\\", \\"Noto Serif SC\\", serif",
-    "fontSans": "Inter, \\"PingFang SC\\", \\"Microsoft YaHei UI\\", sans-serif",
+    "fontSerif": "\\"Newsreader Variable\\", \\"Noto Serif SC\\", Georgia, serif",
+    "fontSans": "\\"Inter Variable\\", \\"Noto Sans SC\\", \\"PingFang SC\\", sans-serif",
     "fontMono": "\\"JetBrains Mono\\", Consolas, monospace",
     "wordSizeScale": 1.0,
     "lineHeightBody": 1.65

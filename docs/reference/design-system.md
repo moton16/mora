@@ -116,8 +116,8 @@
     "autoContrastFloor": 4.5
   },
   "typography": {
-    "fontSerif": "Georgia, \"Songti SC\", \"Noto Serif SC\", serif",
-    "fontSans": "Inter, \"PingFang SC\", \"Microsoft YaHei UI\", sans-serif",
+    "fontSerif": "\"Newsreader Variable\", \"Noto Serif SC\", Georgia, serif",
+    "fontSans": "\"Inter Variable\", \"Noto Sans SC\", \"PingFang SC\", sans-serif",
     "fontMono": "\"JetBrains Mono\", Consolas, monospace",
     "wordSizeScale": 1.0,
     "lineHeightBody": 1.65

@@ -46,3 +46,17 @@
   - `vitest run`：**2 test files, 6 passed**（含 4 主题 × 7 组全项 WCAG AA 校验）
   - `vite build`（`@mora/desktop`）：**built cleanly**
   - 浏览器实拍验收 `http://localhost:5173/`（桌面 1280×800、平板 1140×740、手机 390×768、悬浮手写抽屉、Review 零剧透/揭晓、内容与设置页）：**HTTP 200，0 console errors**，手机首页零垂直滚动、三端比例与层级均验证通过。
+
+
+### C3 — local,2026-12-28,Antigravity — feat(ui): 打包离线可变字体、升级宽屏主页双栏秩序布局与直观设备切换条
+> **代码改动概况**：
+> - `apps/desktop/package.json` & `src/main.tsx` & `packages/core/src/theme/presets.ts`：引入离线开源可变字体 `@fontsource-variable/inter` 与 `@fontsource-variable/newsreader`（OFL 协议，Vite 自动内联打包），中文字体栈切换为优先调用 `Noto Sans SC` / `HarmonyOS Sans SC` / `Noto Serif SC` 替代 Windows 微软雅黑回退，全面开启光学字距与 `tabular-nums`。
+> - `apps/desktop/src/views/HomeView.tsx` & `styles/mora.css` & `data/sampleWords.ts`：宽屏（`>= 1024px`）与平板竖屏（`640~1023px`）主页升级为居中限宽 `960px` 双栏平衡秩序布局——左侧为「今日进度 + 近 7 日节拍柱图」与「新学 / 复习」双主行动卡，右侧等高对齐「在学词书进度」「随身听 / 听写快捷入口」与「巩固短文预览卡」；手机端（`390×768`）保持一屏零滚动并融入精简 7 日节拍微图。
+> - `apps/desktop/src/App.tsx`：右下角悬浮预览切换由单按钮改为直观的 `[ 手机 | 竖屏 | 平板 | 桌面 | 主题设置 ]` 分段胶囊，一键切换四端视口。
+
+- **验证**：
+  - `biome check .`：**44 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit`（`@mora/core` & `@mora/desktop`）：**0 errors**
+  - `vitest run`：**2 test files, 6 passed**
+  - `vite build`：成功打包 `inter-latin-wght-normal.woff2`（49 kB）与 `newsreader-latin-wght-normal.woff2`（59 kB）。
+  - 浏览器实拍复验 `http://localhost:5173/`（桌面宣纸/暖雾、平板 1140×740、手机 390×768）：**HTTP 200，0 console errors**，字体加载与三端比例验证通过。
