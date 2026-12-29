@@ -2,6 +2,7 @@ import { Slot, usePathname, useRouter } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { BrandMark } from '../../components/BrandMark.tsx';
 import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { useMoraMotion } from '../../motion/useMoraMotion.ts';
@@ -36,9 +37,8 @@ export default function TabsLayout() {
     return (
       <SafeAreaView style={[styles.rootRow, { backgroundColor: theme.colors.bgCanvas }]}>
         <View style={[styles.rail, { backgroundColor: theme.colors.bgCard }]}>
-          <View style={styles.brandDotWrap}>
-            <View style={[styles.brandBar, { backgroundColor: theme.colors.textPrimary }]} />
-            <View style={[styles.brandDot, { backgroundColor: theme.colors.accentPrimary }]} />
+          <View style={styles.brandMarkWrap}>
+            <BrandMark size={22} color={theme.colors.textPrimary} />
           </View>
           <View style={styles.railItems}>
             {TABS.map((tab) => {
@@ -141,14 +141,13 @@ const styles = StyleSheet.create({
     paddingVertical: 20,
     gap: 24,
   },
-  brandDotWrap: {
-    flexDirection: 'row',
+  brandMarkWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
     alignItems: 'center',
-    gap: 4,
-    paddingVertical: 8,
+    justifyContent: 'center',
   },
-  brandBar: { width: 4, height: 18, borderRadius: 2 },
-  brandDot: { width: 6, height: 6, borderRadius: 3 },
   railItems: {
     width: '100%',
     alignItems: 'center',

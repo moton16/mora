@@ -34,6 +34,8 @@ E:\coding\mora\
 ├── scripts/
 │   ├── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
 │   └── build-dict/                  # Python 3.12 离线词典 words.db、mora-enrich-v1 质控与 RTX 5060 Ti GPU .mpack 打包管线
+├── assets/
+│   └── brand/                       # B2 静谧词拍品牌母版 SVG、单色印记与明暗 README 横版文字组合标
 ├── packages/
 │   ├── core/                        # 唯一共享纯 TS 领域层（domain / db / fsrs / machine / article / mpack / sync / theme / layout）
 │   └── agent-bridge/                # 无头 MCP Server (20 Tools/6 Resources) + mora CLI + WebDAV SyncCoordinator + Obsidian/Anki 互导（Phase 2）

@@ -1,3 +1,11 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/mora-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/brand/mora-wordmark-light.svg" />
+    <img alt="Mora · 词拍" src="assets/brand/mora-wordmark-light.svg" height="48" />
+  </picture>
+</p>
+
 # Mora（词拍）
 
 > 离线优先、零商业噪音、原生适配手机 / 安卓平板手写笔 / Windows 桌面与 AI 协作的个人背单词应用。

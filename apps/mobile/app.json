@@ -6,9 +6,17 @@
     "scheme": "mora",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#F2EFE9",
+    "icon": "./assets/icon.png",
     "android": {
       "package": "com.mora.app",
       "edgeToEdgeEnabled": true,
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundImage": "./assets/adaptive-background.png",
+        "backgroundColor": "#2A5C4E",
+        "monochromeImage": "./assets/adaptive-monochrome.png"
+      },
       "permissions": [
         "android.permission.FOREGROUND_SERVICE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",

@@ -109,3 +109,17 @@
   - 同步升级 `LearnView.tsx`、`ReviewView.tsx`、`WordDisplay.tsx`、`ContentInboxView.tsx`、`DictationView.tsx` 与 `SettingsView.tsx`，实现双端一致的正误区分、自动朗读与完成反馈。
 - **验证**：
   - 全量通过 Biome（168 文件 0 错误 0 警告）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` 生产构建、Android Expo Metro + Hermes 字节码打包干跑（2,159 模块零报错）以及桌面/平板/手机三档视口浏览器交互与正误反馈实测（0 控制台报错）。
+
+### C20 — moton16,2026-12-29,antigravity — 确立「静谧词拍（B2）」统一品牌标识并全端落地图标与 README 组合标
+
+- **品牌母版与 README 横版组合标（`assets/brand/` & `README.md`）**：
+  - 确立 `B2 · 静谧词拍` 品牌几何语言（`24×24` 光学网格：左右双立柱 + 中段悬拍 + 嵌套基线休止圆点，去音频化并隐含 `Mora` 首字母 `M` 轮廓），采用青松绿微光实底（`#326E5D → #2A5C4E → #1E4539`）、宣纸暖白主标（`#FCFBF8`）与浅玉青休止点（`#A6D3C3`）。
+  - 落盘全套矢量母版 `mora-icon.svg`、`mora-icon-square.svg`、`mora-mark-mono.svg`，以及 `Inter` 现代无衬线与 `Newsreader` 书卷衬线两套明暗横版文字组合标（`mora-wordmark-{light,dark}.svg`、`mora-wordmark-editorial-{light,dark}.svg`）；在 `README.md` 顶部接入按系统明暗自动切换的 `<picture>` 组合标。
+- **桌面端、Web Favicon 与软件内 `BrandMark` 绝对统一（`apps/desktop`）**：
+  - 使用无头 Chromium 精确栅格化 + `@tauri-apps/cli icon` 生成全套 Windows Tauri 2 图标（`32x32.png`、`64x64.png`、`128x128.png`、`128x128@2x.png`、`icon.png`、`icon.ico`），更新 `src-tauri/tauri.conf.json` 打包清单。
+  - 新增 `apps/desktop/public/` 网页图标资产（`favicon.svg`、`favicon.ico`、`apple-touch-icon.png`）并接入 `apps/desktop/index.html` 与 `theme-color`；同步将 `src/components/BrandMark.tsx` 升级为 `B2` 单色 `currentColor` 印记。
+- **Android 移动端图标与侧栏统一（`apps/mobile`）**：
+  - 生成并落盘 `apps/mobile/assets/` 全套 `1024×1024` 图标（全幅 `icon.png`、按 `108dp` 安全区精确居中的 `adaptive-foreground.png` / `adaptive-background.png` 与适配 Android 13+ Material You 的 `adaptive-monochrome.png`），接入 `apps/mobile/app.json`（同步配置 `backgroundColor: "#F2EFE9"` 消除冷启白屏）。
+  - 新增零外部依赖的 `apps/mobile/src/components/BrandMark.tsx`（以纯原生 `View` 在同款 `24×24` 光学网格上与桌面端 1:1 对齐），替换 `apps/mobile/src/app/(tabs)/_layout.tsx` 旧版单竖点占位。
+- **验证**：
+  - 全部光栅图标与横版文字标均经实图核验（修正 SVG `<feDropShadow>` 缩放坐标系偏差与文字标中点间距）；全量通过 Biome（177 文件 0 错误）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` Vite 构建、Expo 公开配置解析校验及 Rust `cargo test --lib`（7/7 通过）。
