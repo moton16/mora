@@ -117,7 +117,12 @@ export function App() {
   const viewport =
     VIEWPORT_PRESETS.find((v) => v.id === viewportId) ?? VIEWPORT_PRESETS[3] ?? VIEWPORT_PRESETS[0];
 
-  const layout = computeLayoutMetrics(measured.width, measured.height);
+  const effectiveWidth =
+    viewportId === 'desktop' ? measured.width : (viewport?.width ?? measured.width);
+  const effectiveHeight =
+    viewportId === 'desktop' ? measured.height : (viewport?.height ?? measured.height);
+
+  const layout = computeLayoutMetrics(effectiveWidth, effectiveHeight);
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
   const isStudyRoute = route === 'learn' || route === 'review';
   const isCompact = layout.tier === 'compact';

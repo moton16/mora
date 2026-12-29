@@ -72,3 +72,14 @@
   - `biome check .`：**44 files checked, 0 errors, 0 warnings**
   - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
   - 浏览器实拍复验 `http://localhost:5173/`（平板 1140×740 暖雾、手机 390×768 暖雾、桌面 1280×800 宣纸）：`新学`/`复习` 高度收紧至 `157px`、手机端进度与双卡间距 `28px`，0 console errors。
+
+
+### C5 — local,2026-12-28,Antigravity — fix(ui): 手机端首页统一 12px 模块化卡片间距并消除切视口单帧闪烁
+> **代码改动概况**：
+> - `apps/desktop/src/views/HomeView.tsx` & `styles/mora.css`：手机端首页升级为与宽屏完全同源的统一 `12px` 间距模块化卡片流（今日进度与近 7 日节拍 → 新学/复习双卡 → 随身听/听写双卡 → 巩固短文 → 近期易忘），在 `390×844` 标准屏下消除底部大块留空且所有模块等距对齐。
+> - `apps/desktop/src/App.tsx`：非桌面预设视口同步以目标预设尺寸计算 `computeLayoutMetrics`，消除从桌面切换至手机模式时等待 `ResizeObserver` 回调导致的单帧挤压闪烁；桌面全屏仍实时响应 `ResizeObserver`。
+
+- **验证**：
+  - `biome check .`：**44 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
+  - 浏览器实拍复验 `http://localhost:5173/`（`1280×900` 视口下 `390×844` 手机帧）：5 块卡片全部严格 `12px` 等间距，底栏余量 `39~47px` 协调收口，0 console errors。
