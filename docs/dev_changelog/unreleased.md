@@ -119,3 +119,22 @@
   - `pnpm typecheck`（Turbo）：**4/4 packages passed**（`@mora/core`、`@mora/agent-bridge`、`@mora/desktop`、`@mora/mobile`）
   - `pnpm test`（Vitest）：**6 test files, 32 passed**（含 180 天 `cap=60` 过载仿真 `mora` `endBacklog=0 / starvedMature=0% / belowHalfR=0%` 对比 `fifo` `978`、`r_asc` `29.0%` 饿死、`r_desc` `611` 积压，及 7 天断更 7 天清零对比 `fifo` 30 天）
   - `pnpm --filter @mora/desktop build`：**1749 modules, built cleanly**（现有 UI 布局与设计规范零改动）。
+
+
+### C9 — local,2026-12-28,Antigravity — feat(phase1): 落地 `@mora/core/mpack`、`scripts/build-dict` 生产词库与 GPU `.mpack` 管线，并接通桌面端真实核心引擎
+> **代码改动概况**：
+> - `packages/core/src/mpack/`（`format.ts`、`index.ts`、`mpack.test.ts`）& `packages/core/package.json` & `src/index.ts`：新增纯 TS `.mpack` v1（契约 C13）64 字节 Little-Endian `MPK1` 二进制头编解码、纯 TS IEEE CRC-32、20B 尾部校验表（`FNV-1a-32 target_hash`）、防整数溢出切片边界校验及 Android `mpack://` / Tauri `localaudio.localhost` 严格 URI 解析；保持零 `node:*` / DOM / RN 依赖。
+> - `scripts/build-dict/`（`build_words_db.py`、`validate_enrichment.py`、`enrich_pipeline.py`、`build_mpack.py`、`README.md`）：
+>   - `build_words_db.py`：仅从合法开源底座（ECDICT MIT + OEWN 2026 CC-BY-4.0 + CMUdict BSD-3 + pyphen MPL-1.1 + Tatoeba CC-BY-2.0 + WikiMatrix CC-BY-SA-4.0 + `droher/etymology-db` CC-BY-SA-3.0）实建 `D:\MoraData\words.db`（`6,559` 词含 463 个漏标补漏词如 `subject`/`credit`/`present`，`9.21 MB`，0 西里尔 `ә` 残留，100% 补满 Tier 1/2/3 同词性干扰项，`15,789` 词族/近反义边，`12,281` 简体例句，点查 `0.032 ms` / FTS5 `0.027 ms`）。
+>   - `validate_enrichment.py` & `enrich_pipeline.py`：落地 `mora-enrich-v1` 9/9 缺陷门禁自检、幂等合入（实测合入 30 词示范增强样本并自动解析 `subject` `b:pending`，0 拒收）与本地 `D:\MoraData\enrich-queue\` 分片队列导出（P1 例句缺口 222 词 / 12 分片 + P2 Top 1,000 多义高频词 / 50 分片）。
+>   - `build_mpack.py`：基于本机 RTX 5060 Ti `onnxruntime-gpu==1.26.0`（`HEURISTIC+pad1d+tf32`）+ 同形异音重音前移表 + `ffmpeg` `-45dB` 裁剪/响度归一化（`24kbps voip .ogg`）实建 100 词高频原型包 `D:\MoraData\audio\packs\ky-cet6-proto.mpack`（300 条音频、`2.12 MB`、全量 `OggS` + CRC-32 + `words.db` `audio_entries` 落盘）。
+> - `apps/desktop/src/engine/useMoraStudyStore.ts` & `App.tsx` & `views/HomeView.tsx` & `LearnView.tsx` & `ReviewView.tsx` & `data/sampleWords.ts`：用直连 `@mora/core`（FSRS-6 21 维引擎、`buildDailyReviewQueue` 动态新词闸门与 60/40 恢复期、`selectSpreadNewWords`、`reduceLearnSession`、`reduceReviewSession`、`chooseLoadAwareFuzz`、`HlcClock` + `reduceCardState`）的真实状态引擎替换原模拟数据，同时零回退 Design System v2 视觉布局与无黑话文案。
+> - 文档同步：`docs/DEVELOPER.md`（路径对齐 `E:\coding\mora\` 并补充 `mpack` / `engine` / `scripts/build-dict` 职责表）。
+
+- **验证**：
+  - `biome check .`：**73 files checked, 0 errors, 0 warnings**
+  - `turbo run typecheck`：**4/4 packages passed**
+  - `vitest run`（Node 24）：**7 test files, 36 passed**（含 Python 产物 `D:\MoraData\audio\packs\ky-cet6-proto.mpack` 300/300 条目与 `D:\MoraData\words.db` `audio_entries` 的跨语言逐字节 CRC-32 / `FNV-1a-32` / `OggS` 交叉核验）
+  - `validate_enrichment.py --self-test`：**9/9 PASS**；`enrich_pipeline.py merge`：**30/30 merged, 0 rejected**
+  - `vite build`（`@mora/desktop`）：**1803 modules, built cleanly in 1.98s**
+  - 浏览器实测 `http://localhost:5173/`（桌面 1280×800 / 平板 / 手机视口、积压红区 `新学 0` + `含 32 个积压词` + `+5` 软覆盖、Review 零剧透/例句降档/实时 `i` 记忆详情/完成进度 `+1`、Learn 4 选 1 进阶）：**全量通过，0 console errors**。

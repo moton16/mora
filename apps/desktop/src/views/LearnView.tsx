@@ -1,17 +1,20 @@
+import { getCurrentLearnWord } from '@mora/core/machine';
 import { ArrowLeft, Headphones, Lightbulb, MoreHorizontal, PenTool } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
 import { WordDisplay } from '../components/WordDisplay.tsx';
-import { DEFAULT_SAMPLE_WORD, SAMPLE_WORDS, type WordStatus } from '../data/sampleWords.ts';
+import {
+  findSampleWordById,
+  getLiveCardMemoryStats,
+  useMoraStudyStore,
+} from '../engine/useMoraStudyStore.ts';
 import { speakWordSample, useMoraHotkeys } from '../hotkeys/useMoraHotkeys.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface LearnViewProps {
   isCompact: boolean;
 }
-
-type LearnStage = 1 | 2 | 3;
 
 export function LearnView({ isCompact }: LearnViewProps) {
   const accentMode = useMoraUiStore((s) => s.accentMode);
@@ -25,83 +28,105 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const toggleScratchpad = useMoraUiStore((s) => s.toggleScratchpad);
   const setScratchpadOpen = useMoraUiStore((s) => s.setScratchpadOpen);
 
-  const [wordIndex, setWordIndex] = useState(0);
-  const [stage, setStage] = useState<LearnStage>(1);
-  const [revealed, setRevealed] = useState(false);
-  const [selectedOptionId, setSelectedOptionId] = useState<string | null>(null);
-  const [lastOutcome, setLastOutcome] = useState<'pass' | 'miss' | null>(null);
-  const [showZhHint, setShowZhHint] = useState(false);
+  const studyState = useMoraStudyStore();
+  const {
+    learnSession,
+    notesById,
+    derivationStatuses,
+    lastToast,
+    dispatchLearn,
+    startLearnSession,
+    setWordNote,
+    toggleMasterDerivation,
+    clearToast,
+  } = studyState;
+
   const [blindListening, setBlindListening] = useState(false);
   const [auxTab, setAuxTab] = useState<AuxTabId>('colloc');
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
-  const [notesById, setNotesById] = useState<Record<string, string>>({});
-  const [derivationStatuses, setDerivationStatuses] = useState<Record<string, WordStatus>>({});
 
-  const current = SAMPLE_WORDS[wordIndex] ?? DEFAULT_SAMPLE_WORD;
+  useEffect(() => {
+    if (!lastToast) return;
+    const timer = window.setTimeout(() => clearToast(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [lastToast, clearToast]);
+
+  const currentItem = getCurrentLearnWord(learnSession);
+  const current = currentItem
+    ? findSampleWordById(currentItem.wordId)
+    : findSampleWordById('b:1042');
+  const liveStats = getLiveCardMemoryStats(studyState, current);
+  const liveWord = useMemo(
+    () => ({
+      ...current,
+      stabilityDays: liveStats.stabilityDays,
+      retrievability: liveStats.retrievability,
+      nextIntervalDays: liveStats.nextIntervalDays,
+    }),
+    [current, liveStats.stabilityDays, liveStats.retrievability, liveStats.nextIntervalDays],
+  );
+
+  const stage = currentItem?.stage ?? 1;
+  const revealed = learnSession.phase === 'revealed';
+  const showZhHint = learnSession.currentZhHintVisible;
+  const selectedOptionId = learnSession.selectedChoiceId;
+  const lastOutcome =
+    learnSession.pendingOutcome === 'advance'
+      ? 'pass'
+      : learnSession.pendingOutcome === 'fail'
+        ? 'miss'
+        : null;
   const noteValue = notesById[current.id] ?? current.noteMd;
+  const completedInGroup = learnSession.graduatedCount + learnSession.masteredCount;
 
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => {
-      setToast((prev) => (prev === msg ? null : prev));
-    }, 2000);
-  }, []);
-
-  const resetForNextStep = useCallback((nextStage: LearnStage, nextWordIdx: number) => {
-    setStage(nextStage);
-    setWordIndex(nextWordIdx);
-    setRevealed(false);
-    setSelectedOptionId(null);
-    setLastOutcome(null);
-    setShowZhHint(false);
-    setAuxTab('colloc');
-  }, []);
+  // Map @mora/core shuffled choices back to POS metadata for Stage 1 display
+  const stageChoices = useMemo(() => {
+    if (!currentItem) return [];
+    return currentItem.shuffledChoices.map((c) => {
+      const orig = current.distractors.find((d) => d.id === c.id);
+      return {
+        id: c.id,
+        pos: orig?.pos ?? current.primaryPos,
+        zh: c.label,
+        isCorrect: c.isCorrect,
+      };
+    });
+  }, [currentItem, current]);
 
   const handleContinue = useCallback(() => {
-    if (lastOutcome === 'pass') {
-      if (stage < 3) {
-        resetForNextStep((stage + 1) as LearnStage, wordIndex);
-      } else {
-        showToast(`已学会「${current.word}」`);
-        resetForNextStep(1, (wordIndex + 1) % SAMPLE_WORDS.length);
-      }
-      return;
-    }
-    resetForNextStep(1, wordIndex);
-  }, [lastOutcome, stage, wordIndex, current.word, resetForNextStep, showToast]);
+    dispatchLearn({ type: 'NEXT' });
+    setAuxTab('colloc');
+  }, [dispatchLearn]);
 
   const handlePickOption = useCallback(
     (optionId: string) => {
       if (revealed) return;
-      setSelectedOptionId(optionId);
-      setLastOutcome(optionId === current.correctOptionId ? 'pass' : 'miss');
-      setRevealed(true);
+      dispatchLearn({ type: 'SELECT_CHOICE', choiceId: optionId });
     },
-    [revealed, current.correctOptionId],
+    [revealed, dispatchLearn],
   );
 
   const handleShowAnswer = useCallback(() => {
     if (revealed) return;
-    setSelectedOptionId(null);
-    setLastOutcome('miss');
-    setRevealed(true);
-  }, [revealed]);
+    dispatchLearn({ type: 'PEEK_ANSWER' });
+  }, [revealed, dispatchLearn]);
 
-  const handleStageJudgment = useCallback((known: boolean) => {
-    setLastOutcome(known ? 'pass' : 'miss');
-    setRevealed(true);
-  }, []);
+  const handleStageJudgment = useCallback(
+    (known: boolean) => {
+      if (revealed) return;
+      dispatchLearn({ type: known ? 'MARK_KNOWN' : 'MARK_UNKNOWN' });
+    },
+    [revealed, dispatchLearn],
+  );
 
   const handleMarkWrong = useCallback(() => {
-    setLastOutcome('miss');
-    showToast('已记为未掌握，稍后重练');
-  }, [showToast]);
+    dispatchLearn({ type: 'OOPS_FORGOT' });
+  }, [dispatchLearn]);
 
   const handleMasterWord = useCallback(() => {
-    showToast(`已将「${current.word}」标为熟词`);
-    resetForNextStep(1, (wordIndex + 1) % SAMPLE_WORDS.length);
-  }, [current.word, wordIndex, resetForNextStep, showToast]);
+    dispatchLearn({ type: 'MARK_MASTERED' });
+    setAuxTab('colloc');
+  }, [dispatchLearn]);
 
   const cycleAuxTab = useCallback(() => {
     setAuxTab((prev) => {
@@ -114,8 +139,9 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const hotkeys = useMemo(
     () => ({
       onDigit: (digit: 1 | 2 | 3 | 4) => {
+        if (learnSession.status !== 'active') return;
         if (stage === 1 && !revealed) {
-          const opt = current.distractors[digit - 1];
+          const opt = stageChoices[digit - 1];
           if (opt) handlePickOption(opt.id);
           return;
         }
@@ -125,6 +151,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
         }
       },
       onSpace: () => {
+        if (learnSession.status !== 'active') return;
         if (revealed) {
           handleContinue();
         } else if (stage === 1) {
@@ -132,21 +159,23 @@ export function LearnView({ isCompact }: LearnViewProps) {
         }
       },
       onEnter: () => {
-        if (revealed) {
+        if (learnSession.status === 'active' && revealed) {
           handleContinue();
         }
       },
       onQ: () => speakWordSample(current.word, 'us'),
       onW: () => speakWordSample(current.word, 'uk'),
       onE: () => {
-        if (stage === 2 && !revealed) {
-          setShowZhHint(true);
+        if (learnSession.status === 'active' && stage === 2 && !revealed) {
+          dispatchLearn({ type: 'SHOW_ZH_HINT' });
         }
       },
       onD: () => {
         if (revealed) cycleAuxTab();
       },
-      onF: handleMasterWord,
+      onF: () => {
+        if (learnSession.status === 'active') handleMasterWord();
+      },
       onS: toggleScratchpad,
       onEsc: () => {
         if (moreMenuOpen) {
@@ -159,13 +188,16 @@ export function LearnView({ isCompact }: LearnViewProps) {
       },
     }),
     [
+      learnSession.status,
       stage,
       revealed,
-      current,
+      stageChoices,
+      current.word,
       handlePickOption,
       handleStageJudgment,
       handleContinue,
       handleShowAnswer,
+      dispatchLearn,
       cycleAuxTab,
       handleMasterWord,
       toggleScratchpad,
@@ -180,6 +212,59 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
   const stageDotsFilled = revealed && lastOutcome === 'pass' ? stage : stage - 1;
 
+  if (learnSession.status === 'summary' || !currentItem) {
+    return (
+      <div className="mora-study-page">
+        <header className="mora-study-topbar">
+          <div className="mora-study-topbar-left">
+            <button
+              type="button"
+              className="mora-icon-btn"
+              onClick={() => setRoute('home')}
+              aria-label="返回首页"
+            >
+              <ArrowLeft size={18} strokeWidth={1.7} />
+            </button>
+            <span className="mora-study-progress">
+              {learnSession.totalCount} / {learnSession.totalCount}
+            </span>
+          </div>
+        </header>
+
+        <div className="mora-study-scroll">
+          <div className="mora-study-canvas is-front">
+            <section className="mora-surface-card mora-sentence-prompt-card">
+              <div className="mora-home-progress-label">本组新学已完成</div>
+              <p className="mora-home-status">
+                学会 {learnSession.graduatedCount} 个，标熟 {learnSession.masteredCount} 个。
+              </p>
+            </section>
+          </div>
+        </div>
+
+        <footer className="mora-study-bottom-bar">
+          <div className="mora-bottom-actions is-two">
+            <button type="button" className="mora-bar-action" onClick={() => setRoute('home')}>
+              <span>返回首页</span>
+              <span className="mora-bar-accent is-hard" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="mora-bar-action"
+              onClick={() => {
+                startLearnSession();
+                setAuxTab('colloc');
+              }}
+            >
+              <span>再学一组</span>
+              <span className="mora-bar-accent is-good" aria-hidden="true" />
+            </button>
+          </div>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div className="mora-study-page">
       <header className="mora-study-topbar">
@@ -193,7 +278,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
             <ArrowLeft size={18} strokeWidth={1.7} />
           </button>
           <span className="mora-study-progress">
-            {wordIndex + 1} / {SAMPLE_WORDS.length}
+            {Math.min(completedInGroup + 1, learnSession.totalCount)} / {learnSession.totalCount}
           </span>
         </div>
 
@@ -263,6 +348,18 @@ export function LearnView({ isCompact }: LearnViewProps) {
                   <span>默认发音</span>
                   <span className="mora-popover-meta">{accentMode === 'us' ? '美音' : '英音'}</span>
                 </button>
+                {learnSession.lastMasteredUndo && (
+                  <button
+                    type="button"
+                    className="mora-popover-item"
+                    onClick={() => {
+                      dispatchLearn({ type: 'UNDO_MASTERED' });
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    <span>撤销上次标熟</span>
+                  </button>
+                )}
                 {!isCompact && (
                   <button
                     type="button"
@@ -298,7 +395,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
           {!revealed && stage === 1 && (
             <div className="mora-choice-list">
-              {current.distractors.map((opt, idx) => (
+              {stageChoices.map((opt, idx) => (
                 <button
                   key={opt.id}
                   type="button"
@@ -324,7 +421,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
                 <button
                   type="button"
                   className="mora-hint-circle-btn"
-                  onClick={() => setShowZhHint(true)}
+                  onClick={() => dispatchLearn({ type: 'SHOW_ZH_HINT' })}
                 >
                   <span className="mora-hint-circle-icon">
                     <Lightbulb size={16} strokeWidth={1.7} />
@@ -347,29 +444,24 @@ export function LearnView({ isCompact }: LearnViewProps) {
             <>
               {stage === 1 && selectedOptionId && (
                 <div className="mora-choice-feedback">
-                  {selectedOptionId === current.correctOptionId ? (
+                  {stageChoices.find((d) => d.id === selectedOptionId)?.isCorrect ? (
                     <span className="mora-feedback-tag is-good">选择正确</span>
                   ) : (
                     <span className="mora-feedback-tag is-again">
-                      已选：{current.distractors.find((d) => d.id === selectedOptionId)?.zh}
+                      已选：{stageChoices.find((d) => d.id === selectedOptionId)?.zh}
                     </span>
                   )}
                 </div>
               )}
 
               <WordAuxCard
-                word={current}
+                word={liveWord}
                 activeTab={auxTab}
                 onTabChange={setAuxTab}
                 noteValue={noteValue}
-                onNoteChange={(val) => setNotesById((prev) => ({ ...prev, [current.id]: val }))}
+                onNoteChange={(val) => setWordNote(current.id, val)}
                 derivationStatuses={derivationStatuses}
-                onToggleMasterDerivation={(relId) =>
-                  setDerivationStatuses((prev) => ({
-                    ...prev,
-                    [relId]: prev[relId] === 'mastered' ? 'learning' : 'mastered',
-                  }))
-                }
+                onToggleMasterDerivation={toggleMasterDerivation}
               />
             </>
           )}
@@ -429,11 +521,11 @@ export function LearnView({ isCompact }: LearnViewProps) {
         open={scratchpadOpen}
         onToggle={toggleScratchpad}
         onClose={() => setScratchpadOpen(false)}
-        clearTrigger={`${current.id}-${stage}`}
+        clearTrigger={`${current.id}-${stage}-${currentItem.attempts}`}
         showFab={!isCompact}
       />
 
-      {toast && <div className="mora-toast">{toast}</div>}
+      {lastToast && <div className="mora-toast">{lastToast}</div>}
     </div>
   );
 }

@@ -22,7 +22,7 @@
 ## 2. 仓库地图
 
 ```text
-D:\code\coding\mora\
+E:\coding\mora\
 ├── AGENTS.md                        # 极薄 Agent 协作入口（≤15 行）
 ├── README.md                        # 用户层主门面（纯大白话）
 ├── CHANGELOG.md                     # 用户层版本日志（仅发版更新）
@@ -30,13 +30,14 @@ D:\code\coding\mora\
 ├── pnpm-workspace.yaml              # workspaces + hoisted linker + F 盘缓存定向
 ├── turbo.json / biome.json / tsconfig.base.json / vitest.config.ts
 ├── scripts/
-│   └── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
+│   ├── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
+│   └── build-dict/                  # Python 3.12 离线词典 words.db、mora-enrich-v1 质控与 RTX 5060 Ti GPU .mpack 打包管线
 ├── packages/
-│   ├── core/                        # 唯一共享纯 TS 领域层（domain / db / fsrs / machine / sync / theme / layout）
+│   ├── core/                        # 唯一共享纯 TS 领域层（domain / db / fsrs / machine / mpack / sync / theme / layout）
 │   └── agent-bridge/                # 无头 MCP Server + CLI 占位包（Phase 2）
 ├── apps/
-│   ├── desktop/                     # React 19 + Vite 前端（当前已落地全流程交互式 UI 预览与主题实验室；Phase 3 接 Tauri 2 壳）
-│   └── mobile/                      # Expo SDK 57 移动端占位包（Phase 1 Step 4 接入原生壳）
+│   ├── desktop/                     # React 19 + Vite 前端（已接通 @mora/core 真实 FSRS-6/状态机/HLC 引擎；Phase 3 接 Tauri 2 壳）
+│   └── mobile/                      # Expo SDK 57 移动端（Phase 1 Step 4–6 原生壳 + Kotlin StylusInkView / Media3）
 └── docs/
     ├── DEVELOPER.md                 # 本文档：唯一现态开发入口
     ├── reference/
@@ -80,12 +81,15 @@ D:\code\coding\mora\
 | `packages/core/src/db` | 跨三端异步 `DbExecutor` / `WriteTxExecutor` / `TxExecutor` 契约、`USER_DB_INIT_PRAGMAS`、`user.db` v1 完整 16 表 DDL 与 `initializeUserDb` 迁移入口 | `packages/core/src/db/index.ts` | 保持零 SQLite 驱动依赖；`agent_audit_logs` 严格锁定 13 列、`sync_events` 使用 `v`/`hlc_ts`/`hlc_counter`；Tauri 适配器调用 `transaction()` 须抛 `TAURI_TX_READ_UNSUPPORTED` |
 | `packages/core/src/fsrs` | 显式锁定 FSRS-6 21 维引擎（`ts-fsrs ^6.0.0`）、五层抗高利贷与防饿死虚拟队列、Load-Aware Fuzz、Leech 护栏与多日仿真器 | `packages/core/src/fsrs/index.ts` | **严禁裸用 `DefaultScheduler()`**（`ts-fsrs` v6 默认 FSRS-7）；引擎禁用随机 fuzz、`learningSteps=[]` 与 Learn 会内重试彻底解耦；`buildDailyReviewQueue` 严禁原地修改卡片 `due_at`/`S`/`D` |
 | `packages/core/src/machine` | Learn 三阶渐进状态机、Review 裸词+例句降档 `Hard`+悔棋状态机、双键词族+Damerau-Levenshtein 形近错开（Sibling Spreading） | `packages/core/src/machine/index.ts` | Learn 回炉仅流转内存队列，仅 3/3 毕业发射 1 条 `fsrs_graduate`；Review 正面 `isReviewSpoilerAllowed` 恒为 `false`；呼出例句后 `Good`/`Easy` 强制降档 `Hard` |
+| `packages/core/src/mpack` | `.mpack` v1 64 字节 LE `MPK1` 二进制头编解码、纯 TS IEEE CRC-32、20B 尾部校验表（`FNV-1a-32 target_hash`）、防溢出边界与跨端 URI 校验 | `packages/core/src/mpack/index.ts` | `pack_id` 严格锁定 `^[a-z0-9][a-z0-9_-]{0,15}$`；边界检查禁写 `offset + length <= end` 防整数溢出；禁止引入 `node:zlib` |
 | `packages/core/src/sync` | 13位ms+4位hex HLC 时钟、UUIDv7、全量 `SyncEventEnvelope` Schema、统一冲突域常量、`reduceCardState`/笔记/设置/短文确定性 Reducer 与 WebDAV 速率预算评估 | `packages/core/src/sync/index.ts` | 重放严格按 `(event_time, hlc, event_id)` 全序；`origin='user'` `review.logged` 永不被 `op.reverted` 取消；`card.starred` 不阻断排期/标熟撤回；`origin='agent'` 禁覆盖 `origin='user'` 笔记 |
 | `packages/core/src/theme` | Theme Token v1 Schema、4 套内置预设主题（宣纸/松烟/暖雾/暮色）、WCAG 2.1 全 7 项对比度审计与壁纸最小蒙版 Alpha 求解器、JSON 导入校验 | `packages/core/src/theme/index.ts` | 保持零 DOM/RN 依赖；新增字段须提供默认值以维持 Schema v1 向前兼容；`auditThemeContrast` 必须覆盖 `textMuted` 与全部状态字色（均 `>= 4.5:1`） |
 | `packages/core/src/layout` | 三档响应式断点（`compact < 640` / `medium 640~1023` / `expanded >= 1024`）纯函数计算 | `packages/core/src/layout/index.ts` | 断点须基于真实容器宽（`ResizeObserver`），禁止对容器宽加 `transition`；侧轨阈值锁定 `>= 1024` |
 | `apps/desktop/src/theme` | Theme Token → CSS Custom Properties 映射、主题与学习偏好 Zustand Store、内置光影壁纸预设 | `apps/desktop/src/theme/applyTheme.ts` | 所有样式变量以 `--mora-*` 命名并与 `MoraThemeTokensV1` 一一对应，禁止在组件里硬编码主题色 |
 | `apps/desktop/src/hotkeys` | 桌面全套快捷键路由与 `INPUT_CAPTURED`/`MODAL_LOCKED` 焦点隔离 | `apps/desktop/src/hotkeys/useMoraHotkeys.ts` | 必须检查 `e.repeat`、`e.isComposing` 及输入框焦点；Learn 与 Review 保持统一评定方向（`1` 忘 / `2` 模糊 / `3` 认），`S` 控制悬浮手写草稿 |
+| `apps/desktop/src/engine` | 桌面端学习会话 Zustand Store（直连 `@mora/core` FSRS-6 五层调度、Learn/Review 状态机、Load-Aware Fuzz 与 HLC Event Reducer） | `apps/desktop/src/engine/useMoraStudyStore.ts` | 记忆节奏偏好映射至 `DR 0.85/0.87/0.90`；前台严禁暴露算法/工程黑话，仅在揭晓页 `i` 浮层展示实时稳定度/回忆率/下次间隔 |
 | `apps/desktop/src/views` | 首页、Learn 三阶流、Review 复习流、我的内容、外观与设置（二级子页含自定义主题包校验） | `apps/desktop/src/App.tsx` | 贯彻四大原则：统一间距、去框化降噪、克制图标边框、零工程黑话与零 emoji；背词页隐藏主导航且绝不开场剧透；手写草稿仅以悬浮浮层抽屉按需呼出 |
+| `scripts/build-dict` | 合法开源词库 `words.db` 构建、`mora-enrich-v1` 9 项质控与分片队列导出/合入、RTX 5060 Ti GPU Kokoro-82M + `ffmpeg` `.mpack` 打包 | `scripts/build-dict/README.md` | 严禁读取 `kylebing`/`kajweb` 脏源；所有缓存/临时 WAV/OGG 落 `F:\mora-cache\mpack-work\`，成品落 `D:\MoraData\`；`espeak-ng` 仅限本构建脚本离线运行 |
 
 ---
 
@@ -93,7 +97,7 @@ D:\code\coding\mora\
 
 - **本地数据与缓存根目录**：
   - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`gradle`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`）。
-  - 运行数据：`D:\MoraData\`（`audio/packs/`、`tts-cache/`、`logs/`、`state/`；后续落 `words.db` 与 `user.db`）。
+  - 运行数据：`D:\MoraData\`（`words.db`、`audio/packs/*.mpack`、`enrich-queue/`、`tts-cache/`、`logs/`、`state/`；后续落 `user.db`）。
 - **外部主题包边界**：导入任意第三方 JSON 主题前必须经过 `parseThemeJson()` 的 Zod 白名单校验（严禁注入任意 CSS 字符串或脚本），颜色仅允许标准 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`，并执行 WCAG 对比度合规检测给出可读性提醒。
 - **版本一致性约定**：开发期保持 `0.1.0-alpha.0` 预发布版本，不提前升正式版号；发版时再统一同步 `package.json`、`CHANGELOG.md` 与 `README.md`。
 
@@ -101,7 +105,7 @@ D:\code\coding\mora\
 
 ## 6. 开发约定与测试运行
 
-所有命令在仓库根目录 `D:\code\coding\mora\` 使用 **PowerShell 7 (`pwsh`)** 执行：
+所有命令在仓库根目录 `E:\coding\mora\` 使用 **PowerShell 7 (`pwsh`)** 执行：
 
 ```pwsh
 # 环境准备（首次或换机）

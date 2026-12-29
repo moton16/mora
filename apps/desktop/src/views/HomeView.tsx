@@ -16,74 +16,64 @@ import {
   WEEKLY_CADENCE,
   WORD_BOOKS,
 } from '../data/sampleWords.ts';
+import { computeHomeSummary, useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
-import { type LoadState, useMoraUiStore } from '../theme/useMoraUiStore.ts';
+import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface HomeViewProps {
   tier: BreakpointTier;
 }
 
-interface HomeLoadMetrics {
-  completed: number;
-  reviewCount: number;
-  newCount: number;
-  backlogCount: number;
-  etaMinutes: number;
-  statusLine: string;
-}
-
-const LOAD_MAP: Record<LoadState, HomeLoadMetrics> = {
-  normal: {
-    completed: 34,
-    reviewCount: 46,
-    newCount: 20,
-    backlogCount: 0,
-    etaMinutes: 12,
-    statusLine: '预计还需 18 分钟',
-  },
-  busy: {
-    completed: 34,
-    reviewCount: 65,
-    newCount: 10,
-    backlogCount: 12,
-    etaMinutes: 15,
-    statusLine: '今天复习略多，新词已减半',
-  },
-  backlog: {
-    completed: 34,
-    reviewCount: 80,
-    newCount: 0,
-    backlogCount: 24,
-    etaMinutes: 16,
-    statusLine: '先消化手头复习，今天暂缓新词',
-  },
-};
-
 export function HomeView({ tier }: HomeViewProps) {
   const activeBookId = useMoraUiStore((s) => s.activeBookId);
   const setActiveBookId = useMoraUiStore((s) => s.setActiveBookId);
-  const loadState = useMoraUiStore((s) => s.loadState);
   const extraNewCount = useMoraUiStore((s) => s.extraNewCount);
   const addExtraNew = useMoraUiStore((s) => s.addExtraNew);
   const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const setRoute = useMoraUiStore((s) => s.setRoute);
 
+  const studyState = useMoraStudyStore();
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
 
   const currentBook = WORD_BOOKS.find((b) => b.id === activeBookId) ?? WORD_BOOKS[0];
-  const base = LOAD_MAP[loadState];
-  const effectiveNew = base.newCount + extraNewCount;
-  const dailyTotal = base.completed + base.reviewCount + effectiveNew;
-  const progressPct = Math.min(100, Math.round((base.completed / Math.max(1, dailyTotal)) * 100));
+  const summary = computeHomeSummary(studyState, extraNewCount);
+  const effectiveNew = summary.newCount;
+  const dailyTotal = summary.dailyTotal;
+  const progressPct = summary.progressPct;
+  const base = {
+    completed: summary.completedToday,
+    reviewCount: summary.reviewCount,
+    backlogCount: summary.backlogReliefCount,
+    etaMinutes: summary.etaMinutes,
+    statusLine: summary.statusLine,
+  };
+  const showSoftOverride = summary.canSoftOverrideNew;
 
   const bookLearned = currentBook?.learned ?? 1420;
   const bookTotal = currentBook?.total ?? 6500;
   const bookPct = Math.min(100, Math.round((bookLearned / Math.max(1, bookTotal)) * 100));
   const bookRemain = Math.max(0, bookTotal - bookLearned);
 
-  const maxDayCount = Math.max(...WEEKLY_CADENCE.map((d) => d.count), 1);
+  const cadence = WEEKLY_CADENCE.map((pt) =>
+    pt.isToday ? { ...pt, count: summary.completedToday } : pt,
+  );
+  const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
   const trickyWords = SAMPLE_WORDS.slice(0, 3);
+
+  const handleOpenLearn = () => {
+    if (studyState.learnSession.status !== 'active') {
+      studyState.startLearnSession();
+    }
+    setRoute('learn');
+  };
+
+  const handleOpenReview = () => {
+    if (studyState.reviewSession.status !== 'active') {
+      studyState.startReviewSession(extraNewCount);
+    }
+    setRoute('review');
+  };
 
   if (tier === 'compact') {
     return (
@@ -139,7 +129,7 @@ export function HomeView({ tier }: HomeViewProps) {
           <p className="mora-home-status">{base.statusLine}</p>
 
           <div className="mora-mini-cadence" role="img" aria-label="近 7 日节拍">
-            {WEEKLY_CADENCE.map((pt) => (
+            {cadence.map((pt) => (
               <div
                 key={pt.day}
                 className="mora-mini-cadence-col"
@@ -166,11 +156,7 @@ export function HomeView({ tier }: HomeViewProps) {
         <section className="mora-home-actions" aria-label="开始学习">
           <div className="mora-home-action-grid">
             <div className={`mora-action-tile ${effectiveNew === 0 ? 'is-paused' : ''}`}>
-              <button
-                type="button"
-                className="mora-action-tile-main"
-                onClick={() => setRoute('learn')}
-              >
+              <button type="button" className="mora-action-tile-main" onClick={handleOpenLearn}>
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">新学</span>
                   <ArrowUpRight size={15} strokeWidth={1.7} className="mora-tile-arrow" />
@@ -184,7 +170,7 @@ export function HomeView({ tier }: HomeViewProps) {
                   </span>
                 </div>
               </button>
-              {loadState === 'backlog' && (
+              {showSoftOverride && (
                 <button
                   type="button"
                   className="mora-action-tile-extra"
@@ -197,11 +183,7 @@ export function HomeView({ tier }: HomeViewProps) {
             </div>
 
             <div className="mora-action-tile is-primary">
-              <button
-                type="button"
-                className="mora-action-tile-main"
-                onClick={() => setRoute('review')}
-              >
+              <button type="button" className="mora-action-tile-main" onClick={handleOpenReview}>
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">复习</span>
                   <span className="mora-tile-start-dot" aria-hidden="true">
@@ -301,7 +283,7 @@ export function HomeView({ tier }: HomeViewProps) {
             <div className="mora-today-cadence" role="img" aria-label="近 7 日节拍">
               <span className="mora-cadence-caption">近 7 日</span>
               <div className="mora-cadence-bars">
-                {WEEKLY_CADENCE.map((pt) => (
+                {cadence.map((pt) => (
                   <div
                     key={pt.day}
                     className="mora-cadence-col"
@@ -358,11 +340,7 @@ export function HomeView({ tier }: HomeViewProps) {
           {/* Row 2 Left: Learn & Review Primary Action Cards (Compact, Natural Height) */}
           <section className="mora-home-action-grid" aria-label="开始学习">
             <div className={`mora-action-tile ${effectiveNew === 0 ? 'is-paused' : ''}`}>
-              <button
-                type="button"
-                className="mora-action-tile-main"
-                onClick={() => setRoute('learn')}
-              >
+              <button type="button" className="mora-action-tile-main" onClick={handleOpenLearn}>
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">新学</span>
                   <ArrowUpRight size={16} strokeWidth={1.7} className="mora-tile-arrow" />
@@ -376,7 +354,7 @@ export function HomeView({ tier }: HomeViewProps) {
                   </span>
                 </div>
               </button>
-              {loadState === 'backlog' && (
+              {showSoftOverride && (
                 <button
                   type="button"
                   className="mora-action-tile-extra"
@@ -389,11 +367,7 @@ export function HomeView({ tier }: HomeViewProps) {
             </div>
 
             <div className="mora-action-tile is-primary">
-              <button
-                type="button"
-                className="mora-action-tile-main"
-                onClick={() => setRoute('review')}
-              >
+              <button type="button" className="mora-action-tile-main" onClick={handleOpenReview}>
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">复习</span>
                   <span className="mora-tile-start-dot" aria-hidden="true">
@@ -473,7 +447,7 @@ export function HomeView({ tier }: HomeViewProps) {
           <section className="mora-surface-card mora-tricky-card" aria-label="近期易忘">
             <div className="mora-card-top-row">
               <span className="mora-section-eyebrow">近期易忘</span>
-              <button type="button" className="mora-inline-link" onClick={() => setRoute('review')}>
+              <button type="button" className="mora-inline-link" onClick={handleOpenReview}>
                 <span>去复习</span>
                 <ChevronRight size={14} strokeWidth={1.7} />
               </button>

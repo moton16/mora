@@ -38,12 +38,14 @@ export const WORD_BOOKS: readonly WordBookOption[] = [
 ] as const;
 
 export interface PreviewWordCard {
-  id: string;
+  id: `b:${number}`;
   word: string;
   syllables: string;
   phoneticUs: string;
   phoneticUk: string;
   primaryPos: string;
+  familyRootId?: string;
+  etymSpreadKey?: string;
   correctOptionId: string;
   defs: { pos: string; zh: string; isKey?: boolean }[];
   distractors: { id: string; pos: string; zh: string }[];

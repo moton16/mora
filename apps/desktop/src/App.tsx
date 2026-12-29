@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from './components/BrandMark.tsx';
+import { useMoraStudyStore } from './engine/useMoraStudyStore.ts';
 import { useMoraHotkeys } from './hotkeys/useMoraHotkeys.ts';
 import { applyThemeToCssVars } from './theme/applyTheme.ts';
 import {
@@ -57,8 +58,14 @@ export function App() {
   const route = useMoraUiStore((s) => s.route);
   const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
   const loadState = useMoraUiStore((s) => s.loadState);
+  const memoryPace = useMoraUiStore((s) => s.memoryPace);
   const fontStyle = useMoraUiStore((s) => s.fontStyle);
   const wordSize = useMoraUiStore((s) => s.wordSize);
+  const syncStudyPreferences = useMoraStudyStore((s) => s.syncPreferences);
+
+  useEffect(() => {
+    syncStudyPreferences(loadState, memoryPace);
+  }, [loadState, memoryPace, syncStudyPreferences]);
 
   const setThemeById = useMoraUiStore((s) => s.setThemeById);
   const cycleTheme = useMoraUiStore((s) => s.cycleTheme);
