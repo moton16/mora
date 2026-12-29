@@ -93,3 +93,12 @@
   - `biome check .`：**44 files checked, 0 errors, 0 warnings**
   - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
   - 浏览器 `390×844` 实拍复验 `http://localhost:5173/`（宣纸 & 暖雾）：顶空 `163~165px`、中距 `102~103px`、底栏余量 `18px`，0 console errors。
+
+
+### C7 — local,2026-12-28,Antigravity — docs(design): 固化 Design System v2 布局/交互/文案硬约束与 UI 自检门禁清单
+> **代码改动概况**：
+> - `docs/reference/design-system.md`：全面升级为可执行的跨端 UI 设计与交互硬约束规范——固化四大原则的量化指标（`4/8/12/16/20/24/32px` 间距、手机极简三段 `1.6:1` 光学比例与 `18px` 底距、宽屏 `960px` 三行齐平双列 Bento 与反拉长红线、背词 100% 沉浸单主体、悬浮手写浮层零偏移、Review 零剧透/等权评定/可悔棋、去框化层级、离线可变字体 `Inter Variable` + `Newsreader Variable` 与中文栈、禁用工程黑话对照表）、7 项 WCAG AA 对比度门禁、Desktop/Mobile 跨端实现映射表，以及 §6 合入前 10 项 UI 自检门禁清单。
+> - `AGENTS.md`（10 行，严格 `<= 15` 行）与 `docs/DEVELOPER.md`：新增 UI 设计与文案硬红线，将后续所有前端与移动端界面新增/改动绑定至 `docs/reference/design-system.md` 强制阅读与三端实拍核验流程。
+
+- **验证**：
+  - `AGENTS.md` 行数核查 `<= 15` 行，`biome check .` 全绿，仓库工作树无遗漏文档冲突。

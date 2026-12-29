@@ -15,6 +15,7 @@
   3. **包边界单向依赖**：`packages/core` 严禁依赖 `react`、`react-native`、`expo-*`、`@tauri-apps/*`、`node:sqlite` 或 DOM API；UI 层在 `apps/mobile`（RN 原生）与 `apps/desktop`（React + Vite + Tauri 2）各自编写薄视图。
   4. **三端 SQLite 路线**：移动端走 `expo-sqlite`、无头端走 `node:sqlite`、桌面端走自研 Rust `rusqlite`（明确弃用 `tauri-plugin-sql`），均遵循 `WAL + synchronous=NORMAL + busy_timeout=5000 + foreign_keys=ON + BEGIN IMMEDIATE`。
   5. **合规与许可隔离**：严禁引入侵权词源；GPL 工具（`espeak-ng`/`phonemizer`）仅限 PC 离线构建或独立外部子进程，绝不链接进 APK 或桌面二进制。
+  6. **UI 视觉与文案硬约束**：一切新增/修改的界面与交互（涵盖桌面端与未来移动端）必须严格遵守 [docs/reference/design-system.md](reference/design-system.md) 的四大原则、双端比例预算（手机轻盈三段 / 宽屏三行齐平 Bento）、悬浮手写草稿规则、零工程黑话文案红线与合入前 10 项自检清单。
 
 ---
 
@@ -124,7 +125,8 @@ pnpm --filter @mora/desktop build
 2. 运行 `pnpm test` 验证新主题通过 `MoraThemeTokensV1Schema` 且 7 组前景/卡片背景对比度均满足 WCAG `>= 4.5:1`。
 3. 桌面端 `SettingsView` 会自动从 `PRESET_THEMES` 读取并渲染主题色球，无需硬编码新增按钮。
 
-### 为预览界面新增页面或键盘快捷键
-1. 在 `apps/desktop/src/views/` 下新增组件，仅消费 `var(--mora-*)` 语义变量。
-2. 如需单键快捷键，在 `apps/desktop/src/hotkeys/useMoraHotkeys.ts` 中注册对应视图的键位映射，并确保遵循 `INPUT_CAPTURED` 与 `e.repeat` 护栏。
-3. 运行 `pnpm lint && pnpm typecheck && pnpm test && pnpm --filter @mora/desktop build` 全绿后再提交。
+### 为界面新增页面、功能入口或快捷键（Desktop / Mobile 通用）
+1. 先核对 [docs/reference/design-system.md](reference/design-system.md) 的首页信息预算与四大原则：确认新功能归属（优先下沉至「内容」「设置」或抽屉，不向首页硬塞卡片），并核对文案黑名单（零 emoji、零算法/工程黑话）。
+2. 在 `apps/desktop/src/views/`（或后续 `apps/mobile/src/`）编写组件，仅消费语义主题 Token（`var(--mora-*)` / `MoraThemeTokensV1`），不硬编码色值、不堆砌 `1px` 嵌套描边、不引入非标字重。
+3. 如需单键快捷键，在 `apps/desktop/src/hotkeys/useMoraHotkeys.ts` 注册并遵循 `INPUT_CAPTURED`、`MODAL_LOCKED`、`e.repeat` 护栏，保持 `1` 忘 / `2` 模糊 / `3` 认方向一致；移动端隐藏键帽。
+4. 逐项勾选 `docs/reference/design-system.md` §6 的 10 项 UI 自检清单，跑通 `pnpm lint && pnpm typecheck && pnpm test && pnpm --filter @mora/desktop build` 并完成手机（`390×844`）/ 平板（`1140×740`）/ 桌面三端实拍核验后再提交。
