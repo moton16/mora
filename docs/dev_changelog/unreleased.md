@@ -138,3 +138,23 @@
   - `validate_enrichment.py --self-test`：**9/9 PASS**；`enrich_pipeline.py merge`：**30/30 merged, 0 rejected**
   - `vite build`（`@mora/desktop`）：**1803 modules, built cleanly in 1.98s**
   - 浏览器实测 `http://localhost:5173/`（桌面 1280×800 / 平板 / 手机视口、积压红区 `新学 0` + `含 32 个积压词` + `+5` 软覆盖、Review 零剧透/例句降档/实时 `i` 记忆详情/完成进度 `+1`、Learn 4 选 1 进阶）：**全量通过，0 console errors**。
+
+
+### C10 — local,2026-12-28,Antigravity — feat(mobile): 落地 Expo SDK 57 移动端原生壳、Kotlin 手写笔/Media3 `.mpack` 模块、ExpoDbExecutor 与 Android 云端 CI
+> **代码改动概况**：
+> - `apps/mobile/`（`package.json`、`app.json`、`babel.config.js`、`metro.config.js`、`tsconfig.json`）& `apps/desktop/package.json` & `pnpm-lock.yaml`：接入契约 C12 锁定的 **Expo SDK 57（`expo ~57.0.34` / `RN 0.86.3` / `React 19.2.4` 全仓统一）**、`@shopify/react-native-skia ~2.14.0`（规避 `2.6.x` RN 0.86 崩溃）、`@shopify/flash-list ~2.3.3`、`react-native-reanimated ~4.5.1` + `react-native-worklets ~0.10.1`（`babel.config.js` 置末位）、`expo-router ~57.0.32`、`expo-sqlite ~57.0.7`、`expo-file-system ~57.0.7`（v57 新 `File`/`Paths` API）、`expo-build-properties`（`compileSdk/targetSdk 36 / minSdk 24 / NDK 27.1.12297006`）；`metro.config.js` 隔离 `agent-bridge` 与 `desktop`。
+> - `apps/mobile/modules/mora-native/`（`expo-module.config.json`、`android/build.gradle`、`AndroidManifest.xml`、`StylusInkView.kt`、`MoraInkModule.kt`、`MpackDataSource.kt`、`RoutingDataSource.kt`、`MoraPlaybackService.kt`、`MoraAudioModule.kt`、`src/StylusInkView.tsx`、`src/MoraAudio.ts`）：
+>   - 契约 C14：Kotlin 原生 `StylusInkView` 实现 `TOOL_TYPE_FINGER` 返回 `false` 全量透传 RN 滚动、独占 `TOOL_TYPE_STYLUS`/`ERASER` + `getHistoricalX/Y` 二次贝塞尔平滑 + API 33+ `FLAG_CANCELED` 防掌压回滚，TS 包装层强制 `collapsable={false}`。
+>   - 契约 C13：Kotlin `AndroidX Media3 1.11.2` 实现 `MpackDataSource`（64B LE `MPK1` Header + IEEE CRC-32 + 防路径穿越 + 防溢出切片边界 + 线程安全 `FileChannel.read(bb, pos)` + LRU 句柄池）、`RoutingDataSource`、`MoraPlaybackService`（`ConcatenatingMediaSource2` + `SilenceMediaSource` 微秒静音拼接 + 锁屏保活）与 `MoraAudioModule`。
+> - `apps/mobile/src/`（`db/expoDbExecutor.ts`、`audio/audioResolver.ts`、`theme/ThemeProvider.tsx`、`layout/useBreakpoint.ts`、`store/useMobileStudyStore.ts`、`components/FloatingScratchpadOverlay.tsx`、`app/_layout.tsx`、`app/(tabs)/{index,content,settings,_layout}.tsx`、`app/{learn,review}.tsx`）：
+>   - 落地契约 C15 `ExpoDbExecutor`（主连接 `AsyncMutex + BEGIN IMMEDIATE` + `USER_DB_INIT_PRAGMAS` + `SQLITE_BUSY` 抖动重试）、四级发声解析（`.mpack` → `tts-cache/` → 扩展云/局域网槽 → `expo-speech`）、原生 `StyleSheet + ThemeProvider` 热切 4 套主题与自定义 JSON 主题包、以及严格遵循 Design System v2 的手机极简三段/平板双栏 Bento 首页、全沉浸 Learn 三阶与零剧透 Review 复习流（直连 `user.db` 持久化与 `words.db` 动态加载）。
+> - `.github/workflows/android-build.yml`：落地 GitHub Actions `ubuntu-latest` 云端 Android Dev Client / Release APK 构建工作流（自动剔除 Windows 缓存定向路径、跑齐 lint/typecheck/test 门禁、校验 `expo-modules-autolinking`、Gradle 缓存加速、输出 APK Artifact）。
+> - 文档同步更新：`docs/DEVELOPER.md`。
+
+- **验证**：
+  - `biome check .`：**95 files checked, 0 errors, 0 warnings**
+  - `turbo run typecheck`：**4/4 packages passed**（含完整 `@mora/mobile` + `modules/mora-native`）
+  - `vitest run`（Node 24）：**7 test files, 36 passed**
+  - `vite build`（`@mora/desktop`）：**1803 modules, built cleanly in 1.99s**
+  - `expo-modules-autolinking search --platform android --json`：精准识别本地模块 `mora-native`（`app.mora.ink.MoraInkModule`、`app.mora.audio.MoraAudioModule`），`duplicates: []`
+  - 零 C 盘污染核验：`C:` 剩余 `26.50 GB`（零下降），`%USERPROFILE%\.expo` 不存在，全部 pnpm 依赖落 `F:\mora-cache\pnpm-store`。

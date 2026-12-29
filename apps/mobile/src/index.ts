@@ -1,5 +1,5 @@
-/**
- * @mora/mobile placeholder entry.
- * Expo SDK 57 + Kotlin StylusInkView + Media3 native shell lands in Phase 1 Step 4.
- */
-export { DEFAULT_THEME_ID, PRESET_THEMES } from '@mora/core/theme';
+export { playWordOrExampleAudio, resolveMpackUriFromWordsDb } from './audio/audioResolver.ts';
+export { ExpoDbExecutor } from './db/expoDbExecutor.ts';
+export { useBreakpoint } from './layout/useBreakpoint.ts';
+export { useMobileStudyStore } from './store/useMobileStudyStore.ts';
+export { ThemeProvider, useMobileThemeStore, useMoraTheme } from './theme/ThemeProvider.tsx';

@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["app.mora.ink.MoraInkModule", "app.mora.audio.MoraAudioModule"]
+  }
+}

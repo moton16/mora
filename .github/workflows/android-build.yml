@@ -1,0 +1,103 @@
+name: Android Dev Client & Release APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Build variant (debug = Dev Client APK, release = Release APK)"
+        required: true
+        default: "debug"
+        type: choice
+        options:
+          - debug
+          - release
+      architectures:
+        description: "Target ABIs (arm64-v8a for faster single-arch modern phone/tablet builds)"
+        required: false
+        default: "arm64-v8a"
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/mobile/app.json"
+      - "apps/mobile/package.json"
+      - "apps/mobile/babel.config.js"
+      - "apps/mobile/metro.config.js"
+      - "apps/mobile/modules/**"
+      - ".github/workflows/android-build.yml"
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup pnpm 11
+        uses: pnpm/action-setup@v4
+        with:
+          version: "11.21.0"
+
+      - name: Override workspace cache paths for Linux runner
+        run: |
+          sed -i '/^storeDir:/d; /^cacheDir:/d' pnpm-workspace.yaml
+
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run quality gates (lint, typecheck, core tests)
+        run: |
+          pnpm lint
+          pnpm typecheck
+          pnpm test
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Run Expo Prebuild (Android)
+        working-directory: apps/mobile
+        env:
+          CI: "1"
+        run: npx expo prebuild --platform android --clean --no-install
+
+      - name: Verify autolinking of mora-native Kotlin modules
+        working-directory: apps/mobile
+        run: npx expo-modules-autolinking search --platform android --json
+
+      - name: Build Android APK
+        working-directory: apps/mobile/android
+        env:
+          ORG_GRADLE_PROJECT_reactNativeArchitectures: ${{ github.event.inputs.architectures || 'arm64-v8a' }}
+        run: |
+          VARIANT="${{ github.event.inputs.variant || 'debug' }}"
+          if [ "$VARIANT" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mora-android-${{ github.event.inputs.variant || 'debug' }}-${{ github.sha }}
+          path: apps/mobile/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -29,6 +29,8 @@ E:\coding\mora\
 ├── package.json                     # 根脚本与 devDependencies（node >=24, pnpm >=11）
 ├── pnpm-workspace.yaml              # workspaces + hoisted linker + F 盘缓存定向
 ├── turbo.json / biome.json / tsconfig.base.json / vitest.config.ts
+├── .github/workflows/
+│   └── android-build.yml            # GitHub Actions 云端 Android Dev Client / Release APK 构建（ubuntu-latest）
 ├── scripts/
 │   ├── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
 │   └── build-dict/                  # Python 3.12 离线词典 words.db、mora-enrich-v1 质控与 RTX 5060 Ti GPU .mpack 打包管线
@@ -37,7 +39,7 @@ E:\coding\mora\
 │   └── agent-bridge/                # 无头 MCP Server + CLI 占位包（Phase 2）
 ├── apps/
 │   ├── desktop/                     # React 19 + Vite 前端（已接通 @mora/core 真实 FSRS-6/状态机/HLC 引擎；Phase 3 接 Tauri 2 壳）
-│   └── mobile/                      # Expo SDK 57 移动端（Phase 1 Step 4–6 原生壳 + Kotlin StylusInkView / Media3）
+│   └── mobile/                      # Expo SDK 57（RN 0.86.3）+ Kotlin StylusInkView / Media3 1.11.2 MpackDataSource + ExpoDbExecutor + Design System v2 路由
 └── docs/
     ├── DEVELOPER.md                 # 本文档：唯一现态开发入口
     ├── reference/
@@ -89,6 +91,8 @@ E:\coding\mora\
 | `apps/desktop/src/hotkeys` | 桌面全套快捷键路由与 `INPUT_CAPTURED`/`MODAL_LOCKED` 焦点隔离 | `apps/desktop/src/hotkeys/useMoraHotkeys.ts` | 必须检查 `e.repeat`、`e.isComposing` 及输入框焦点；Learn 与 Review 保持统一评定方向（`1` 忘 / `2` 模糊 / `3` 认），`S` 控制悬浮手写草稿 |
 | `apps/desktop/src/engine` | 桌面端学习会话 Zustand Store（直连 `@mora/core` FSRS-6 五层调度、Learn/Review 状态机、Load-Aware Fuzz 与 HLC Event Reducer） | `apps/desktop/src/engine/useMoraStudyStore.ts` | 记忆节奏偏好映射至 `DR 0.85/0.87/0.90`；前台严禁暴露算法/工程黑话，仅在揭晓页 `i` 浮层展示实时稳定度/回忆率/下次间隔 |
 | `apps/desktop/src/views` | 首页、Learn 三阶流、Review 复习流、我的内容、外观与设置（二级子页含自定义主题包校验） | `apps/desktop/src/App.tsx` | 贯彻四大原则：统一间距、去框化降噪、克制图标边框、零工程黑话与零 emoji；背词页隐藏主导航且绝不开场剧透；手写草稿仅以悬浮浮层抽屉按需呼出 |
+| `apps/mobile/modules/mora-native` | Kotlin 原生手写笔 `StylusInkView`（契约 C14）与 `Media3 1.11.2` `MpackDataSource` / `MoraPlaybackService`（契约 C13） | `apps/mobile/modules/mora-native/src/index.ts` | 外层槽位强制 `collapsable={false}`；手指透传 RN 滚动仅捕获 `TOOL_TYPE_STYLUS`/`ERASER`；`SilenceMediaSource` 单位为微秒；绝不链接 GPL `espeak-ng` |
+| `apps/mobile/src` | Expo SDK 57（RN 0.86.3）原生移动端：`ExpoDbExecutor`、`audioResolver` 四级发声、`ThemeProvider`、Zustand `@mora/core` 引擎与 Design System v2 五路由（首页/内容/设置/Learn/Review） | `apps/mobile/src/app/_layout.tsx` | `babel.config.js` `react-native-worklets/plugin` 必置末位；`app.json` 禁写 `newArchEnabled`；写事务走主连接 `AsyncMutex + BEGIN IMMEDIATE`；Skia 锁 `~2.14.0` 避 RN 0.86 崩溃 |
 | `scripts/build-dict` | 合法开源词库 `words.db` 构建、`mora-enrich-v1` 9 项质控与分片队列导出/合入、RTX 5060 Ti GPU Kokoro-82M + `ffmpeg` `.mpack` 打包 | `scripts/build-dict/README.md` | 严禁读取 `kylebing`/`kajweb` 脏源；所有缓存/临时 WAV/OGG 落 `F:\mora-cache\mpack-work\`，成品落 `D:\MoraData\`；`espeak-ng` 仅限本构建脚本离线运行 |
 
 ---
@@ -121,6 +125,9 @@ pnpm test
 
 # 启动前端 UI 与设计语言预览工作台
 pnpm dev:desktop
+
+# 启动移动端 Metro（配合 GitHub Actions 云端产出的 Dev Client APK 真机热重载）
+pnpm dev:mobile
 
 # 桌面前端生产构建校验
 pnpm --filter @mora/desktop build
