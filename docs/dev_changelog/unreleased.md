@@ -60,3 +60,15 @@
   - `vitest run`：**2 test files, 6 passed**
   - `vite build`：成功打包 `inter-latin-wght-normal.woff2`（49 kB）与 `newsreader-latin-wght-normal.woff2`（59 kB）。
   - 浏览器实拍复验 `http://localhost:5173/`（桌面宣纸/暖雾、平板 1140×740、手机 390×768）：**HTTP 200，0 console errors**，字体加载与三端比例验证通过。
+
+
+### C4 — local,2026-12-28,Antigravity — fix(ui): 消除宽屏新学/复习卡片纵向空腔，收拢手机端主页垂直重心
+> **代码改动概况**：
+> - `apps/desktop/src/views/HomeView.tsx` & `styles/mora.css`：
+>   - 宽屏与平板横屏首页重构为严格三行等高齐平的 2 列 Bento 栅格：第 1 行「今日进度 + 近 7 日」对齐「在学词书」，第 2 行「新学 / 复习」（收敛至自然高度 `~156px`，消除原先被拉长后的空洞留白）对齐「随身听 / 听写」，第 3 行「巩固短文」对齐新增的「近期易忘」（3 条高频易混词，支持一键发音或直达复习）。
+>   - 手机端首页取消 `justify-content: space-between` 造成的上下断层，改为将「今日进度 + 近 7 日微图 + 新学/复习双卡 + 巩固短文条」作为整体垂直居中收拢（进度与双卡间距收紧至 `28px`），上下留白对称且零垂直滚动。
+
+- **验证**：
+  - `biome check .`：**44 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
+  - 浏览器实拍复验 `http://localhost:5173/`（平板 1140×740 暖雾、手机 390×768 暖雾、桌面 1280×800 宣纸）：`新学`/`复习` 高度收紧至 `157px`、手机端进度与双卡间距 `28px`，0 console errors。
