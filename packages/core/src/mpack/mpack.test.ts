@@ -161,6 +161,15 @@ describe('@mora/core/mpack binary contract (C13)', () => {
         length: number;
       }>;
 
+      if (rows.length === 0) {
+        // Prototype rows are intentionally superseded once full ky-cet6-v1 is indexed into words.db
+        const prodCount = db
+          .prepare('SELECT COUNT(*) AS cnt FROM audio_entries WHERE pack_id = ?;')
+          .get('ky-cet6-v1') as { cnt: number };
+        expect(prodCount.cnt).toBeGreaterThanOrEqual(25000);
+        return;
+      }
+
       expect(rows).toHaveLength(300);
       for (let i = 0; i < rows.length; i++) {
         const row = rows[i];

@@ -187,3 +187,18 @@
   - 真实 `D:\MoraData\words.db` 端到端实测：编译版 `mora` CLI 与 `mora-mcp --stdio` JSON-RPC 实测通过（20 Tools / 6 Resources、`mora_lookup_word("depositing")` 命中 `b:1517` 4 例句 8 关系、`mora_lookup_word("i.e.")` 命中 `b:2814` 2 例句、`mora://stats/today` 与 `mora://words/depositing` 正常返回，stdout 零杂音），并顺手修复 `word_relations.word_id` 列名错配。
   - 浏览器三端实拍核验 `http://localhost:5173/`（桌面 `1280×800` / 平板 `1140×740` / 手机 `390×844`）：多例句揭晓卡、提示句点击朗读、Review 零剧透与 Learn 揭晓全通过，**0 console errors**，移动端 0 `<kbd>` 键帽。
   - 注：全量 `ky-cet6-v1.mpack`（6,559 词 × 美/英 + 12,756 例句）正在本机 RTX 5060 Ti 后台合成中，完成后补记实测校验指标。
+
+
+### C12 — local,2026-12-28,Antigravity — perf(mpack): 批处理加速 ffmpeg 编码与懒加载 G2P，并完成全量 `ky-cet6-v1.mpack`（25,874 条音频）跨语言核验
+> **代码改动概况**：
+> - `scripts/build-dict/build_mpack.py` & `README.md`：
+>   - 新增 50 条/批单进程多 `-i`/多 `-map` `ffmpeg` 批处理编码（`_encode_batch_ogg`），以校准后的单遍 `silenceremove + volume=6dB + alimiter(-1.5dB)` 对齐 Kokoro-82M 例句响度（原样本均值 `-22.7 LUFS` → 输出 `~-16.5 LUFS / -1.5 dBTP`，与双遍 `loudnorm` 一致），保留 `--two-pass-loudnorm` 可选开关并在单条异常时自动回退单条编码；
+>   - 将 G2P 音素预计算改为按需懒加载（仅对缺失 WAV 执行），断点续跑跳过已缓存 OGG/WAV 校验并行化。
+> - `packages/core/src/mpack/mpack.test.ts`：兼容原型包 `ky-cet6-proto` 被全量 `ky-cet6-v1` 覆盖 `words.db` `audio_entries` 后的断言逻辑，并执行全量 `ky-cet6-v1.mpack` 跨语言核验。
+
+- **全量 `.mpack` 产物与验证**：
+  - 产物：`D:\MoraData\audio\packs\ky-cet6-v1.mpack`（**241.76 MB**，`253,503,961` bytes，`header_crc32=0x735e6302`，`index_crc32=0x99d9b8ab`）与 `ky-cet6-v1.report.json`。
+  - 覆盖度（`D:\MoraData\words.db` `audio_entries`）：**6,559 / 6,559** 词美音 + **6,559 / 6,559** 词英音 + **12,756 / 12,756** 全量例句（含 P1 补全 444 例句）= **25,874 / 25,874（100% 覆盖）**，`offset ∈ [64, 252986481]` 逐字节闭合。
+  - `biome check .`：**122 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit`：**4/4 packages passed**
+  - `vitest run`：**10 test files, 47 passed**（含 TypeScript `@mora/core/mpack` 对真实 `ky-cet6-v1.mpack` 全部 25,874 条 `offset`/`length`/`FNV-1a-32`/`OggS` 与采样 CRC-32 交叉核验，`871ms` 通过）。

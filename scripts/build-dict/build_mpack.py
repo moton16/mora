@@ -55,6 +55,8 @@ TRIM_FILTER = (
     "stop_periods=-1:stop_threshold=-45dB:stop_silence=0.05"
 )
 WORD_AF = f"{TRIM_FILTER},volume=5dB,alimiter=limit=-1.5dB:attack=5:release=50"
+# Calibrated against Kokoro-82M af_heart raw output (-22.7 LUFS avg) -> matches -16.5 LUFS / -1.5 dBTP
+EXAMPLE_FAST_AF = f"{TRIM_FILTER},volume=6dB,alimiter=limit=-1.5dB:attack=5:release=50"
 OGG_OPUS_ARGS = ["-c:a", "libopus", "-b:a", "24k", "-application", "voip", "-vbr", "on", "-ar", "24000", "-ac", "1"]
 
 # Heteronym IPA overrides keyed by (word, primary_pos, accent).
@@ -314,6 +316,39 @@ def _encode_single_ogg(args: tuple[SynthJob, str]) -> tuple[str, int]:
     return job.job_key, ogg.stat().st_size
 
 
+def _encode_batch_ogg(args: tuple[list[SynthJob], str]) -> int:
+    """Encodes up to ~50 clips inside a single ffmpeg invocation to avoid Windows CreateProcess overhead.
+    Uses calibrated single-pass trim+gain+limiter (~-16.5 LUFS, -1.5 dBTP) and falls back per-clip on any edge failure.
+    """
+    batch, ffmpeg_bin = args
+    if not batch:
+        return 0
+    cmd = [ffmpeg_bin, "-y", "-hide_banner", "-loglevel", "error"]
+    tmp_paths: list[tuple[SynthJob, pathlib.Path, pathlib.Path]] = []
+    for job in batch:
+        ogg = pathlib.Path(job.ogg_path)
+        ogg.parent.mkdir(parents=True, exist_ok=True)
+        tmp_ogg = ogg.with_suffix(".ogg.tmp")
+        cmd.extend(["-i", job.wav_path])
+        tmp_paths.append((job, tmp_ogg, ogg))
+
+    for idx, (job, tmp_ogg, _ogg) in enumerate(tmp_paths):
+        af = WORD_AF if job.target_type == "word" else EXAMPLE_FAST_AF
+        cmd.extend(["-map", f"{idx}:a", "-af", af, *OGG_OPUS_ARGS, "-f", "ogg", str(tmp_ogg)])
+
+    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    ok_count = 0
+    for job, tmp_ogg, ogg in tmp_paths:
+        if res.returncode == 0 and _is_valid_cached_ogg(tmp_ogg):
+            os.replace(tmp_ogg, ogg)
+            ok_count += 1
+        else:
+            tmp_ogg.unlink(missing_ok=True)
+            _encode_single_ogg((job, ffmpeg_bin))
+            ok_count += 1
+    return ok_count
+
+
 def encode_mpack_header(
     pack_id: str,
     entry_count: int,
@@ -451,6 +486,8 @@ def build_mpack(
     force_cpu: bool,
     include_examples: bool,
     examples_per_word: int = 0,
+    two_pass_loudnorm: bool = False,
+    ffmpeg_batch_size: int = 50,
 ) -> dict[str, Any]:
     if not PACK_ID_RE.match(pack_id):
         raise ValueError(f"pack_id {pack_id!r} violates ^[a-z0-9][a-z0-9_-]{{0,15}}$")
@@ -471,27 +508,15 @@ def build_mpack(
     total_ex_selected = sum(len(v) for v in examples_map.values())
     print(f"[1/5] Selected {len(rows)} words and {total_ex_selected} examples from {db_path} for pack '{pack_id}'")
 
-    # Step 2: Offline espeak-ng G2P + heteronym IPA override injection
-    print("[2/5] Precomputing IPA phonemes (with heteronym pre-vowel stress overrides)...")
-    t_g2p = time.perf_counter()
-    from kokoro_onnx.tokenizer import Tokenizer
-    tok = Tokenizer()
+    # Step 2: Assemble job list & inspect cached OGG/WAV before running G2P
     jobs: list[SynthJob] = []
-    override_hits = 0
-
+    pos_by_word_id: dict[int, str] = {}
     for r in rows:
         wid = int(r["id"])
         word = str(r["word"]).strip()
-        wl = word.lower()
-        ppos = str(r["primary_pos"] or "n")
+        pos_by_word_id[wid] = str(r["primary_pos"] or "n")
 
         for accent, voice, lang in (("us", "af_heart", "en-us"), ("uk", "bf_emma", "en-gb")):
-            override = HETERONYM_IPA_OVERRIDES.get((wl, ppos, accent))
-            if override:
-                ph = override
-                override_hits += 1
-            else:
-                ph = tok.phonemize(word, lang=lang)
             key = f"word_{wid}_{accent}"
             jobs.append(SynthJob(
                 job_key=key,
@@ -501,7 +526,7 @@ def build_mpack(
                 voice=voice,
                 lang=lang,
                 text=word,
-                phonemes=ph,
+                phonemes="",
                 wav_path=str(wav_dir / f"{key}.wav"),
                 ogg_path=str(ogg_dir / f"{key}.ogg"),
             ))
@@ -512,7 +537,6 @@ def build_mpack(
                 ex_en = str(ex_row["en_text"]).strip()
                 if not ex_en:
                     continue
-                ph_ex = tok.phonemize(ex_en, lang="en-us")
                 key = f"example_{ex_id}_us"
                 jobs.append(SynthJob(
                     job_key=key,
@@ -522,15 +546,59 @@ def build_mpack(
                     voice="af_heart",
                     lang="en-us",
                     text=ex_en,
-                    phonemes=ph_ex,
+                    phonemes="",
                     wav_path=str(wav_dir / f"{key}.wav"),
                     ogg_path=str(ogg_dir / f"{key}.ogg"),
                 ))
 
-    print(f"      Prepared {len(jobs)} synth jobs in {time.perf_counter() - t_g2p:.2f}s (heteronym overrides: {override_hits})")
+    def _needs_ogg(j: SynthJob) -> bool:
+        return not _is_valid_cached_ogg(pathlib.Path(j.ogg_path))
 
-    # Step 3: Kokoro-82M GPU synthesis (skip already-cached valid WAVs for safe resumability)
-    pending_synth = [j for j in jobs if not _is_valid_cached_wav(pathlib.Path(j.wav_path))]
+    with ThreadPoolExecutor(max_workers=min(16, max(4, ffmpeg_workers))) as check_pool:
+        ogg_missing_flags = list(check_pool.map(_needs_ogg, jobs))
+        pending_enc = [j for j, missing in zip(jobs, ogg_missing_flags) if missing]
+
+        def _needs_wav(j: SynthJob) -> bool:
+            return not _is_valid_cached_wav(pathlib.Path(j.wav_path))
+
+        wav_missing_flags = list(check_pool.map(_needs_wav, pending_enc)) if pending_enc else []
+        pending_synth_raw = [j for j, missing in zip(pending_enc, wav_missing_flags) if missing]
+
+    # Only run offline espeak-ng G2P for clips that actually need TTS synthesis
+    pending_synth: list[SynthJob] = []
+    if pending_synth_raw:
+        print(f"[2/5] Precomputing IPA phonemes for {len(pending_synth_raw)} clips (with heteronym pre-vowel stress overrides)...")
+        t_g2p = time.perf_counter()
+        from kokoro_onnx.tokenizer import Tokenizer
+        tok = Tokenizer()
+        override_hits = 0
+        for j in pending_synth_raw:
+            if j.target_type == "word":
+                override = HETERONYM_IPA_OVERRIDES.get((j.text.lower(), pos_by_word_id.get(j.target_id, "n"), j.accent))
+                if override:
+                    ph = override
+                    override_hits += 1
+                else:
+                    ph = tok.phonemize(j.text, lang=j.lang)
+            else:
+                ph = tok.phonemize(j.text, lang="en-us")
+            pending_synth.append(SynthJob(
+                job_key=j.job_key,
+                target_type=j.target_type,
+                target_id=j.target_id,
+                accent=j.accent,
+                voice=j.voice,
+                lang=j.lang,
+                text=j.text,
+                phonemes=ph,
+                wav_path=j.wav_path,
+                ogg_path=j.ogg_path,
+            ))
+        print(f"      Prepared {len(pending_synth)} synth jobs in {time.perf_counter() - t_g2p:.2f}s (heteronym overrides: {override_hits})")
+    else:
+        print(f"[2/5] All {len(jobs)} jobs already cached (pending encode: {len(pending_enc)}); skipping G2P.")
+
+    # Step 3: Kokoro-82M GPU synthesis
     effective_workers = min(gpu_workers, max(1, len(pending_synth) // 120)) if pending_synth else 0
     synth_reports: list[dict[str, Any]] = []
     if pending_synth:
@@ -544,15 +612,23 @@ def build_mpack(
                 synth_reports = list(pool.map(_gpu_synth_worker, [(c, str(model_path), str(voices_path), force_cpu) for c in chunks]))
         print(f"      Synthesis done in {time.perf_counter() - t_syn:.2f}s: {synth_reports}")
     else:
-        print("[3/5] All WAV clips already cached in work_dir; skipping synthesis.")
+        print("[3/5] All WAV/OGG clips already cached in work_dir; skipping synthesis.")
 
     # Step 4: Parallel ffmpeg post-processing -> 24kbps VBR voip .ogg
-    pending_enc = [j for j in jobs if not _is_valid_cached_ogg(pathlib.Path(j.ogg_path))]
     if pending_enc:
-        print(f"[4/5] Encoding {len(pending_enc)} clips via ffmpeg (24kbps voip .ogg, {ffmpeg_workers} workers)...")
         t_enc = time.perf_counter()
-        with ThreadPoolExecutor(max_workers=ffmpeg_workers) as pool:
-            list(pool.map(_encode_single_ogg, [(j, ffmpeg_bin) for j in pending_enc]))
+        if two_pass_loudnorm or ffmpeg_batch_size <= 1:
+            print(f"[4/5] Encoding {len(pending_enc)} clips via ffmpeg 2-pass loudnorm (24kbps voip .ogg, {ffmpeg_workers} workers)...")
+            with ThreadPoolExecutor(max_workers=ffmpeg_workers) as pool:
+                list(pool.map(_encode_single_ogg, [(j, ffmpeg_bin) for j in pending_enc]))
+        else:
+            batches = [
+                pending_enc[i:i + ffmpeg_batch_size]
+                for i in range(0, len(pending_enc), ffmpeg_batch_size)
+            ]
+            print(f"[4/5] Encoding {len(pending_enc)} clips via batched ffmpeg ({len(batches)} batches x {ffmpeg_batch_size}, {ffmpeg_workers} workers)...")
+            with ThreadPoolExecutor(max_workers=ffmpeg_workers) as pool:
+                list(pool.map(_encode_batch_ogg, [(b, ffmpeg_bin) for b in batches]))
         print(f"      ffmpeg encoding done in {time.perf_counter() - t_enc:.2f}s")
     else:
         print("[4/5] All Ogg Opus clips already cached; skipping encode.")
@@ -645,7 +721,9 @@ def main() -> int:
     ap.add_argument("--limit", type=int, default=100, help="Word count limit (0 = full words.db)")
     ap.add_argument("--examples-per-word", type=int, default=0, help="Max examples per word (0 = all examples in words.db)")
     ap.add_argument("--gpu-workers", type=int, default=3)
-    ap.add_argument("--ffmpeg-workers", type=int, default=8)
+    ap.add_argument("--ffmpeg-workers", type=int, default=12)
+    ap.add_argument("--ffmpeg-batch-size", type=int, default=50)
+    ap.add_argument("--two-pass-loudnorm", action="store_true", help="Use slow 2-pass loudnorm per example instead of calibrated batched trim+gain+limiter")
     ap.add_argument("--cpu", action="store_true", help="Fallback to CPUExecutionProvider")
     ap.add_argument("--no-examples", action="store_true")
     args = ap.parse_args()
@@ -665,6 +743,8 @@ def main() -> int:
         force_cpu=args.cpu,
         include_examples=not args.no_examples,
         examples_per_word=args.examples_per_word,
+        two_pass_loudnorm=args.two_pass_loudnorm,
+        ffmpeg_batch_size=args.ffmpeg_batch_size,
     )
     print("\n=== .mpack Build & Verification Complete ===")
     print(json.dumps(res, ensure_ascii=False, indent=2))

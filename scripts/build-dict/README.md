@@ -45,13 +45,15 @@
   --pack-id "ky-cet6-proto" `
   --limit 100
 
-# 全量词书正式包（--limit 0，--examples-per-word 0 打包全部例句配音，3 进程 GPU）
-& "F:\mora-research\track-c-gpu\.venv\Scripts\python.exe" .\scripts\build-dict\build_mpack.py `
+# 全量词书正式包（--limit 0，--examples-per-word 0 打包全部例句配音；默认 50 条/批 ffmpeg 编码，可加 --two-pass-loudnorm 回退双遍响度）
+& "F:\mora-research\track-c-gpu\.venv\Scripts\python.exe" -u .\scripts\build-dict\build_mpack.py `
   --db "D:\MoraData\words.db" `
   --out-dir "D:\MoraData\audio\packs" `
   --work-dir "F:\mora-cache\mpack-work" `
   --pack-id "ky-cet6-v1" `
   --limit 0 `
   --examples-per-word 0 `
-  --gpu-workers 3
+  --gpu-workers 4 `
+  --ffmpeg-workers 12 `
+  --ffmpeg-batch-size 50
 ```
