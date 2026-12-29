@@ -404,26 +404,23 @@ input:focus-visible {
   color: var(--mora-text-primary);
 }
 
-/* ==================== Home Page (Unified Spacing Across Phone & Wide Bento) ==================== */
+/* ==================== Home Page (Minimal Calm Phone + Balanced 3-Row Wide Bento) ==================== */
 .mora-home-compact {
   height: 100%;
   width: 100%;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding: 14px 16px 12px;
+  padding: 18px 20px 18px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
 }
 
-.mora-home-compact::-webkit-scrollbar {
-  display: none;
+.mora-compact-spacer-top {
+  flex: 1.25;
+  min-height: 24px;
 }
 
-.mora-home-compact-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+.mora-compact-spacer-mid {
+  flex: 0.78;
+  min-height: 24px;
 }
 
 .mora-home-scroll {
@@ -653,7 +650,7 @@ input:focus-visible {
 }
 
 .mora-tier--compact .mora-home-counter-done {
-  font-size: 38px;
+  font-size: 54px;
 }
 
 .mora-home-counter-sep,
@@ -665,7 +662,7 @@ input:focus-visible {
 
 .mora-tier--compact .mora-home-counter-sep,
 .mora-tier--compact .mora-home-counter-total {
-  font-size: 16px;
+  font-size: 20px;
 }
 
 .mora-progress-track {
@@ -702,10 +699,10 @@ input:focus-visible {
 }
 
 .mora-mini-cadence {
-  margin-top: 10px;
+  margin-top: 22px;
   display: grid;
-  grid-template-columns: repeat(7, 22px);
-  gap: 8px;
+  grid-template-columns: repeat(7, 26px);
+  gap: 10px;
   align-items: end;
 }
 
@@ -713,13 +710,18 @@ input:focus-visible {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
+  gap: 6px;
+}
+
+.mora-mini-cadence-track {
   height: 44px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
 }
 
 .mora-mini-cadence-bar {
-  width: 6px;
+  width: 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--mora-text-primary) 14%, transparent);
 }
@@ -729,7 +731,7 @@ input:focus-visible {
 }
 
 .mora-mini-cadence-day {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--mora-text-muted);
 }
 
@@ -741,7 +743,7 @@ input:focus-visible {
 .mora-home-actions {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   flex-shrink: 0;
 }
 
@@ -795,8 +797,8 @@ input:focus-visible {
 }
 
 .mora-tier--compact .mora-action-tile-main {
-  padding: 16px 18px;
-  gap: 6px;
+  padding: 20px 20px;
+  gap: 16px;
 }
 
 .mora-action-tile-head {
@@ -846,7 +848,7 @@ input:focus-visible {
 }
 
 .mora-tier--compact .mora-action-tile-num {
-  font-size: 32px;
+  font-size: 36px;
 }
 
 .mora-action-tile.is-primary .mora-action-tile-num {

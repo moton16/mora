@@ -95,7 +95,6 @@ export function HomeView({ tier }: HomeViewProps) {
               className="mora-book-trigger"
               onClick={() => setBookMenuOpen((v) => !v)}
             >
-              <BookOpen size={15} strokeWidth={1.7} className="mora-book-trigger-icon" />
               <span className="mora-book-name">{currentBook?.name}</span>
               <ChevronDown size={15} strokeWidth={1.7} />
             </button>
@@ -125,48 +124,47 @@ export function HomeView({ tier }: HomeViewProps) {
           <span className="mora-home-streak">连续 19 天</span>
         </header>
 
-        <div className="mora-home-compact-stack">
-          <section className="mora-surface-card mora-today-card is-compact" aria-label="今日进度">
-            <div className="mora-today-left">
-              <span className="mora-section-eyebrow">今日进度</span>
-              <div className="mora-home-counter">
-                <span className="mora-home-counter-done">{base.completed}</span>
-                <span className="mora-home-counter-sep">/</span>
-                <span className="mora-home-counter-total">{dailyTotal}</span>
-              </div>
-              <div className="mora-progress-track is-wide" aria-hidden="true">
-                <div className="mora-progress-fill" style={{ width: `${progressPct}%` }} />
-              </div>
-              <p className="mora-home-status">{base.statusLine}</p>
-            </div>
+        <div className="mora-compact-spacer-top" aria-hidden="true" />
 
-            <div className="mora-today-cadence is-compact" role="img" aria-label="近 7 日节拍">
-              <span className="mora-cadence-caption">近 7 日</span>
-              <div className="mora-cadence-bars is-compact">
-                {WEEKLY_CADENCE.map((pt) => (
-                  <div
-                    key={pt.day}
-                    className="mora-cadence-col"
-                    title={`${pt.day}：完成 ${pt.count} 词`}
-                  >
-                    <div className="mora-cadence-track is-compact">
-                      <span
-                        className={`mora-cadence-bar is-compact ${pt.isToday ? 'is-today' : ''}`}
-                        style={{
-                          height: `${Math.max(20, Math.round((pt.count / maxDayCount) * 100))}%`,
-                        }}
-                      />
-                    </div>
-                    <span className={`mora-cadence-day ${pt.isToday ? 'is-today' : ''}`}>
-                      {pt.day}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
+        <section className="mora-home-center" aria-label="今日进度">
+          <div className="mora-home-progress-label">今日已完成</div>
+          <div className="mora-home-counter">
+            <span className="mora-home-counter-done">{base.completed}</span>
+            <span className="mora-home-counter-sep">/</span>
+            <span className="mora-home-counter-total">{dailyTotal}</span>
+          </div>
+          <div className="mora-progress-track" aria-hidden="true">
+            <div className="mora-progress-fill" style={{ width: `${progressPct}%` }} />
+          </div>
+          <p className="mora-home-status">{base.statusLine}</p>
 
-          <section className="mora-home-action-grid" aria-label="开始学习">
+          <div className="mora-mini-cadence" role="img" aria-label="近 7 日节拍">
+            {WEEKLY_CADENCE.map((pt) => (
+              <div
+                key={pt.day}
+                className="mora-mini-cadence-col"
+                title={`${pt.day}：${pt.count} 词`}
+              >
+                <div className="mora-mini-cadence-track">
+                  <span
+                    className={`mora-mini-cadence-bar ${pt.isToday ? 'is-today' : ''}`}
+                    style={{
+                      height: `${Math.max(24, Math.round((pt.count / maxDayCount) * 100))}%`,
+                    }}
+                  />
+                </div>
+                <span className={`mora-mini-cadence-day ${pt.isToday ? 'is-today' : ''}`}>
+                  {pt.day}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+
+        <div className="mora-compact-spacer-mid" aria-hidden="true" />
+
+        <section className="mora-home-actions" aria-label="开始学习">
+          <div className="mora-home-action-grid">
             <div className={`mora-action-tile ${effectiveNew === 0 ? 'is-paused' : ''}`}>
               <button
                 type="button"
@@ -220,89 +218,20 @@ export function HomeView({ tier }: HomeViewProps) {
                 </div>
               </button>
             </div>
-          </section>
-
-          <section className="mora-quick-tools-grid" aria-label="音频与听写">
-            <button
-              type="button"
-              className="mora-surface-card mora-quick-tool is-row"
-              onClick={() => setRoute('content')}
-            >
-              <span className="mora-tool-icon-box is-warm">
-                <Headphones size={16} strokeWidth={1.7} />
-              </span>
-              <div className="mora-quick-tool-text">
-                <span className="mora-quick-tool-name">随身听</span>
-                <span className="mora-quick-tool-sub">回顾 34 词</span>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              className="mora-surface-card mora-quick-tool is-row"
-              onClick={() => setRoute('content')}
-            >
-              <span className="mora-tool-icon-box is-cool">
-                <PenLine size={16} strokeWidth={1.7} />
-              </span>
-              <div className="mora-quick-tool-text">
-                <span className="mora-quick-tool-name">听写</span>
-                <span className="mora-quick-tool-sub">听音默写</span>
-              </div>
-            </button>
-          </section>
+          </div>
 
           <button
             type="button"
-            className="mora-surface-card mora-reading-teaser is-compact"
+            className="mora-home-article-strip"
             onClick={() => setRoute('content')}
           >
-            <div className="mora-card-top-row">
-              <span className="mora-teaser-kicker">
-                {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
-                <span>巩固短文</span>
-              </span>
-              <ChevronRight size={15} strokeWidth={1.7} className="mora-list-meta" />
-            </div>
-            <div className="mora-teaser-title is-compact">{SAMPLE_CONSOLIDATION_ARTICLE.title}</div>
-            <div className="mora-teaser-tags">
-              <span>deposit</span>
-              <span>ubiquitous</span>
-              <span>compose</span>
-              <span>subtle</span>
-            </div>
+            {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+            <span className="mora-home-article-text">
+              巩固短文 · {SAMPLE_CONSOLIDATION_ARTICLE.title}
+            </span>
+            <ChevronRight size={15} strokeWidth={1.7} />
           </button>
-
-          <section className="mora-surface-card mora-tricky-card is-compact" aria-label="近期易忘">
-            <div className="mora-card-top-row">
-              <span className="mora-section-eyebrow">近期易忘</span>
-              <button type="button" className="mora-inline-link" onClick={() => setRoute('review')}>
-                <span>去复习</span>
-                <ChevronRight size={14} strokeWidth={1.7} />
-              </button>
-            </div>
-
-            <div className="mora-tricky-list">
-              {trickyWords.map((item) => (
-                <div key={item.id} className="mora-tricky-row">
-                  <div className="mora-tricky-word-col is-inline">
-                    <span className="mora-tricky-word">{item.word}</span>
-                    <span className="mora-tricky-def">{item.defs[0]?.zh}</span>
-                  </div>
-                  <button
-                    type="button"
-                    className="mora-icon-btn is-sm"
-                    onClick={() => speakWordSample(item.word, accentMode)}
-                    title={`播放 ${item.word}`}
-                    aria-label={`播放 ${item.word}`}
-                  >
-                    <Volume2 size={14} strokeWidth={1.7} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </section>
-        </div>
+        </section>
       </div>
     );
   }

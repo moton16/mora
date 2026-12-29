@@ -83,3 +83,13 @@
   - `biome check .`：**44 files checked, 0 errors, 0 warnings**
   - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
   - 浏览器实拍复验 `http://localhost:5173/`（`1280×900` 视口下 `390×844` 手机帧）：5 块卡片全部严格 `12px` 等间距，底栏余量 `39~47px` 协调收口，0 console errors。
+
+
+### C6 — local,2026-12-28,Antigravity — fix(ui): 手机首页回归极简三段构图并按 1.6:1 光学比例收紧底部贴合
+> **代码改动概况**：
+> - `apps/desktop/src/views/HomeView.tsx` & `styles/mora.css`：取消手机端过度堆砌的 5 卡方案，回归克制轻盈的三段构图（顶栏词书 → 今日进度与近 7 日微图 → 新学/复习双卡与巩固短文条）；通过上方 `flex: 1.25` / 中间 `flex: 0.78` 的黄金光学弹性留白，将下端三块自然下沉收口在底栏上方 `18px` 处，彻底消除底部空区与视觉拥挤；平板/桌面端保持三行齐平 Bento 不变。
+
+- **验证**：
+  - `biome check .`：**44 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit` / `vitest run`（6/6）/ `vite build`：全部通过。
+  - 浏览器 `390×844` 实拍复验 `http://localhost:5173/`（宣纸 & 暖雾）：顶空 `163~165px`、中距 `102~103px`、底栏余量 `18px`，0 console errors。
