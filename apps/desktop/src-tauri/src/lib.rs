@@ -1,8 +1,10 @@
 pub mod db;
+pub mod lan_share;
 pub mod localaudio;
 pub mod paths;
 pub mod secrets;
 pub mod sync_lock;
+pub mod tools;
 pub mod watcher;
 pub mod webdav;
 
@@ -12,8 +14,13 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use tauri::{Manager, State};
 
 use crate::db::{DbCommandError, DbInfoOutput, DbManager, SqlRunResultOutput, SqlStatementInput};
+use crate::lan_share::{LanShareManager, LanShareStatus};
 use crate::localaudio::{handle_localaudio_request, InstalledAudioPackInfo, MpackRegistry};
 use crate::paths::MoraPaths;
+use crate::tools::{
+    AnkiExportInput, AnkiExportOutput, AnkiImportInput, AnkiImportOutput, ImportAssetOutput,
+    ObsidianExportInput, ObsidianExportOutput,
+};
 use crate::watcher::{start_user_db_watcher, DbWatcherHandle};
 use crate::webdav::{WebDavRequestInput, WebDavResponseOutput};
 
@@ -21,6 +28,7 @@ struct AppState {
     paths: MoraPaths,
     db: Arc<DbManager>,
     audio: Arc<MpackRegistry>,
+    lan_share: Arc<LanShareManager>,
     _watcher: Mutex<Option<DbWatcherHandle>>,
 }
 
@@ -114,11 +122,59 @@ fn sync_lock_release(state: State<'_, AppState>, device_id: String) -> Result<()
     sync_lock::release_sync_lock(&state.paths.sync_lock_path, &device_id)
 }
 
+#[tauri::command]
+fn import_offline_asset(
+    state: State<'_, AppState>,
+    source_path: String,
+) -> Result<ImportAssetOutput, String> {
+    tools::import_offline_asset(&state.paths, &state.db, &state.audio, &source_path)
+}
+
+#[tauri::command]
+fn export_obsidian_vault(
+    state: State<'_, AppState>,
+    input: ObsidianExportInput,
+) -> Result<ObsidianExportOutput, String> {
+    tools::export_obsidian_vault_native(&state.paths, input)
+}
+
+#[tauri::command]
+fn export_anki(
+    state: State<'_, AppState>,
+    input: AnkiExportInput,
+) -> Result<AnkiExportOutput, String> {
+    tools::export_anki_native(&state.paths, input)
+}
+
+#[tauri::command]
+fn import_anki(
+    state: State<'_, AppState>,
+    input: AnkiImportInput,
+) -> Result<AnkiImportOutput, String> {
+    tools::import_anki_native(&state.paths, input)
+}
+
+#[tauri::command]
+fn lan_share_status(state: State<'_, AppState>) -> LanShareStatus {
+    state.lan_share.status(&state.paths, &state.audio)
+}
+
+#[tauri::command]
+fn lan_share_start(state: State<'_, AppState>) -> Result<LanShareStatus, String> {
+    state.lan_share.start(&state.paths, &state.audio)
+}
+
+#[tauri::command]
+fn lan_share_stop(state: State<'_, AppState>) -> Result<(), String> {
+    state.lan_share.stop()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let paths = MoraPaths::resolve().expect("Failed to initialize Mora data directories");
     let db = Arc::new(DbManager::open(paths.clone()).expect("Failed to open SQLite databases"));
     let audio = Arc::new(MpackRegistry::new(paths.audio_packs_dir.clone()));
+    let lan_share = Arc::new(LanShareManager::new());
 
     let audio_proto = Arc::clone(&audio);
     let paths_setup = paths.clone();
@@ -129,6 +185,7 @@ pub fn run() {
             paths,
             db,
             audio,
+            lan_share,
             _watcher: Mutex::new(None),
         })
         .register_uri_scheme_protocol("localaudio", move |_ctx, request| {
@@ -159,6 +216,13 @@ pub fn run() {
             gzip_decompress,
             sync_lock_acquire,
             sync_lock_release,
+            import_offline_asset,
+            export_obsidian_vault,
+            export_anki,
+            import_anki,
+            lan_share_status,
+            lan_share_start,
+            lan_share_stop,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Mora desktop application");

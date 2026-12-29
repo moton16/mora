@@ -82,10 +82,50 @@ jobs:
         working-directory: apps/mobile
         run: npx expo-modules-autolinking search --platform android --json
 
+      - name: Configure Android Release Keystore (when secrets provided)
+        if: ${{ (github.event.inputs.variant || 'debug') == 'release' }}
+        working-directory: apps/mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; building release APK with default debug signing config."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/mora-release.keystore
+          node -e '
+            const fs = require("node:fs");
+            const p = "android/app/build.gradle";
+            let text = fs.readFileSync(p, "utf8");
+            const releaseBlock = [
+              "",
+              "        release {",
+              "            storeFile file(\"mora-release.keystore\")",
+              "            storePassword System.getenv(\"ANDROID_KEYSTORE_PASSWORD\")",
+              "            keyAlias System.getenv(\"ANDROID_KEY_ALIAS\")",
+              "            keyPassword System.getenv(\"ANDROID_KEY_PASSWORD\")",
+              "        }",
+            ].join("\n");
+            if (!text.includes("mora-release.keystore")) {
+              text = text.replace(/signingConfigs\s*\{/, "signingConfigs {" + releaseBlock);
+              text = text.replace(
+                /(buildTypes\s*\{[\s\S]*?release\s*\{[\s\S]*?signingConfig\s+)signingConfigs\.debug/,
+                "$1signingConfigs.release"
+              );
+              fs.writeFileSync(p, text, "utf8");
+            }
+          '
+
       - name: Build Android APK
         working-directory: apps/mobile/android
         env:
           ORG_GRADLE_PROJECT_reactNativeArchitectures: ${{ github.event.inputs.architectures || 'arm64-v8a' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           VARIANT="${{ github.event.inputs.variant || 'debug' }}"
           if [ "$VARIANT" = "release" ]; then
@@ -93,6 +133,10 @@ jobs:
           else
             ./gradlew assembleDebug --no-daemon --stacktrace
           fi
+
+      - name: Clean temporary keystore file
+        if: always()
+        run: rm -f apps/mobile/android/app/mora-release.keystore
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4

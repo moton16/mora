@@ -51,3 +51,23 @@
 - **验证与三端实测**：
   - `pnpm lint`（148 文件 0 错误）、`pnpm -r typecheck`（4 包全过）、`pnpm test`（15 文件 / 56 测试全过）、`@mora/desktop` 与 `@mora/agent-bridge` 生产构建全部通过；UI 静态扫描 0 emoji、0 硬编码色值、0 `@mora/core` 平台依赖泄露。
   - 通过浏览器在桌面（`1280×800`）、平板横屏（`1140×740`）、手机（`390×844`）三个视口完整实测内容页短文点词查义、`mora-quiz` 正误反馈/解析查词/重做与整理记录抽屉，均 0 控制台报错且无横向溢出。
+
+### C15 — moton16,2026-12-29,antigravity — 全端功能收尾、局域网离线传包、Windows NSIS 打包与全链路联调缺陷修补
+
+- **移动端 Skia 模糊壁纸、四级 TTS 扩展槽与局域网收包（`apps/mobile/src/` & `.github/workflows/android-build.yml`）**：
+  - 新增 `src/theme/wallpaperPresets.ts`（含单测）与 `src/theme/MobileWallpaperBackdrop.tsx`：接入 `@shopify/react-native-skia` 离屏 `360px`（`sigma=18`）模糊壁纸烘焙与 `solveGlassScrim()` 动态对比度蒙版，并在 `ThemeProvider.tsx` / `_layout.tsx` / `settings.tsx` 提供光影预设与本地相册选图。
+  - 新增 `src/audio/audioPipeline.ts`（含单测）与 `src/audio/ttsConfig.ts`，升级 `audioResolver.ts` 接通四级音频管线（`.mpack` → 本地 `tts-cache` → 外部 LAN Kokoro/OpenAI-compatible 或 Azure Neural TTS 扩展槽并落盘缓存 → `expo-speech` 兜底，API Key 仅驻留 `expo-secure-store`）。
+  - 新增 `src/sync/lanPackProtocol.ts`（含单测）与 `src/sync/lanPackTransfer.ts`，在 `settings.tsx` 补齐局域网流式拉取桌面端 `words.db`/`*.mpack`（带 6 位配对码、进度回调、`MPK1`/SQLite 魔数校验与原子落盘）及本地文件选单导入。
+  - 扩展 `.github/workflows/android-build.yml` 支持 `variant=release` 密钥签名（`ANDROID_KEYSTORE_BASE64` / 密码 / 别名注入 `signingConfigs.release` 并在 `always()` 清理临时 keystore）。
+- **桌面端随身听、听写视图与图形化工具链（`apps/desktop/src/` & `apps/desktop/src-tauri/src/`）**：
+  - 新增真实 `WalkmanView.tsx`（随身听离线 `.mpack` 顺序连播，支持来源切换、连读例句、停顿节拍、`Space/Q/W/Esc` 快捷键，零 FSRS 副作用）与 `DictationView.tsx`（复用 `@mora/core/machine` 听写状态机，60/40 横线手写画布/键盘默写、锁定态人工并排自核、错词写入 7 日 `card.boosted`），替换原占位弹窗。
+  - 新增 Rust 原生工具模块 `src-tauri/src/tools.rs` 与只读局域网传包服务 `src-tauri/src/lan_share.rs`（含 3 项新增 Rust 单测），打通 7 个 Tauri 命令并在 `SettingsView.tsx` 落地「数据与工具」二级页：记忆曲线校准（`fitFsrs6Weights` 写回 `fsrs_params.updated`）、离线 `words.db`/`*.mpack` 校验导入与热重载、局域网 6 位配对码流式传包（支持 HTTP 206 Range）、Obsidian 受控区块增量导出、Anki `.apkg`/CSV 图形化互导。
+  - 修正 `packages/agent-bridge/src/export/anki-apkg.ts` 将临时目录从 `os.tmpdir()` 切换至 `${MORA_DATA_DIR}/state/tmp`，严格落实零 C 盘写入。
+- **全链路 E2E 联调挖出并修补的三处跨端缺陷**：
+  - **Obsidian 巩固短文受控区块合并保护**：同步修补 `packages/agent-bridge/src/export/obsidian.ts` 与 `apps/desktop/src-tauri/src/tools.rs`，使短文重导出与词条一致保留 `<!-- mora:end -->` 之外的用户手写笔记，标记缺失时安全产出 `.mora-conflict.md`。
+  - **无头桥接远端实体物化统一**：将 `packages/agent-bridge/src/sync/nodeWebdav.ts` 的 `NodeLocalStoreAdapter` 统一收敛至 `@mora/core/sync` 的 `DbSyncStoreAdapter`（删减 370+ 行重复代码），修复 `mora sync` 拉取远端事件后未物化 `agent_articles`/`wordbook_items`/`user_notes` 等表的问题。
+  - **多端并发首次同步 `manifest.json` CAS 护栏**：修补 `packages/core/src/sync/engine.ts`（并补充 3 端并发单测至 `engine.test.ts`），首次创建 `manifest.json` 发送 `If-None-Match: *`、将 412 CAS 重试扩展至 6 次、仅在 CAS 成功后将冻结段标记为 `head_updated`。
+- **质量门禁、实测与安装包**：
+  - 全量通过 Biome（159 文件 0 错误 0 警告）、4 包 `tsc --noEmit`、Node 24 Vitest（18 文件 / 65 测试，含 `D:\MoraData` 真库与 241.76 MB `.mpack` 核验）、Rust `cargo test --lib`（8/8 通过）、UI 文案静态扫描（0 emoji / 0 工程黑话）与三端视口（`1280×800` / `1140×740` / `390×844`）浏览器巡检（0 控制台报错）。
+  - 实跑通过真库 `mora-mcp --stdio`（20 Tools + 6 Resources）、`mora` CLI、Obsidian 双重受控区块导出、Anki `.apkg`/CSV 互导重入、审计撤回、本地 HTTP WebDAV 三端并发收敛（解决 3 次真实 412 CAS 冲突）与 HTTP 429 熔断恢复（强制 60s 冷却、0 泄漏请求、半开探测闭合）。
+  - 产出 Windows Tauri 2 Release 二进制与 NSIS 安装包 `F:\mora-cache\cargo-target\release\bundle\nsis\Mora_0.1.0-alpha.0_x64-setup.exe`（3.94 MiB）并完成真机冷启动与跨进程并发读库校验。

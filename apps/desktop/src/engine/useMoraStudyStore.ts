@@ -13,12 +13,14 @@ import {
   type DbExecutor,
   DEFAULT_SCHEDULER_SETTINGS,
   type DeviceId,
+  fitFsrs6Weights,
   type GlobalWordId,
   generateUuidV7,
   HlcClock,
   type LearnChoiceOption,
   type LearnSessionAction,
   type LearnSessionState,
+  MIN_FSRS_FIT_LOGS,
   type MoraFsrs6Engine,
   type MoraFsrsCard,
   parseBuiltinWordId,
@@ -53,10 +55,12 @@ import {
   type DesktopAuditLogItem,
   hydrateBuiltinWords,
   loadDesktopUserSnapshot,
+  loadReviewLogsForFitting,
   loadWordbooksFromDb,
   loadWorkingWordsFromDb,
   persistDesktopArticleRead,
   persistDesktopCardEvent,
+  persistDesktopFsrsWeights,
   persistDesktopUserNote,
   revertAuditOperationDesktop,
 } from '../platform/desktopRepo.ts';
@@ -64,6 +68,7 @@ import {
   isTauriRuntime,
   listenUserDbChanged,
   type TauriAudioPackInfo,
+  tauriListAudioPacks,
 } from '../platform/tauriBridge.ts';
 import {
   DEFAULT_WEBDAV_URL,
@@ -313,6 +318,7 @@ interface MoraStudyStoreState {
   anchorNowMs: number;
   activeLoadScenario: LoadState;
   desiredRetention: number;
+  fsrsWeights: number[] | null;
   groupSize: number;
   anchorCardsById: Record<string, MoraFsrsCard>;
   cardsById: Record<string, MoraFsrsCard>;
@@ -343,6 +349,14 @@ interface MoraStudyStoreState {
   dispatchReview: (action: ReviewSessionAction) => void;
   setWordNote: (wordId: string, contentMd: string) => void;
   toggleMasterDerivation: (wordId: string) => void;
+  applyDictationBoost: (wordIds: readonly GlobalWordId[]) => Promise<void>;
+  fitMemoryWeights: () => Promise<{
+    status: 'applied' | 'kept' | 'insufficient' | 'preview';
+    validLogCount: number;
+    required: number;
+    message: string;
+  }>;
+  reloadOfflineAssets: (toastMessage?: string) => Promise<void>;
   markDesktopArticleRead: (articleId: string) => Promise<void>;
   revertAuditOp: (opId: string) => Promise<void>;
 
@@ -389,6 +403,7 @@ function createInitialState(): Pick<
   | 'anchorNowMs'
   | 'activeLoadScenario'
   | 'desiredRetention'
+  | 'fsrsWeights'
   | 'groupSize'
   | 'anchorCardsById'
   | 'cardsById'
@@ -444,6 +459,7 @@ function createInitialState(): Pick<
     anchorNowMs,
     activeLoadScenario: 'normal',
     desiredRetention,
+    fsrsWeights: null,
     groupSize: 10,
     anchorCardsById: { ...cardsById },
     cardsById,
@@ -469,14 +485,31 @@ function createInitialState(): Pick<
   };
 }
 
-function buildEngine(desiredRetention: number): MoraFsrs6Engine {
-  return createMoraFsrs6Engine({ desiredRetention });
+function parseStoredWeights(raw: unknown): number[] | null {
+  if (
+    Array.isArray(raw) &&
+    raw.length === 21 &&
+    raw.every((n) => typeof n === 'number' && Number.isFinite(n))
+  ) {
+    return raw;
+  }
+  return null;
+}
+
+function buildEngine(
+  desiredRetention: number,
+  weights?: readonly number[] | null,
+): MoraFsrs6Engine {
+  return createMoraFsrs6Engine({
+    desiredRetention,
+    weights: weights && weights.length === 21 ? weights : undefined,
+  });
 }
 
 function appendEventAndReduceCard(
   state: MoraStudyStoreState,
   wordId: GlobalWordId,
-  eventType: 'review.logged' | 'card.mastered' | 'card.unmastered',
+  eventType: 'review.logged' | 'card.mastered' | 'card.unmastered' | 'card.boosted',
   payload: unknown,
   nowMs: number,
 ): {
@@ -503,7 +536,7 @@ function appendEventAndReduceCard(
 
   const nextEvents = [...state.events, env];
   const wordEvents = nextEvents.filter((e) => e.entity_id === wordId);
-  const engine = buildEngine(state.desiredRetention);
+  const engine = buildEngine(state.desiredRetention, state.fsrsWeights);
   const revertedMap = buildRevertedMap(nextEvents);
   const anchorCard = state.anchorCardsById[wordId] ?? state.cardsById[wordId] ?? null;
 
@@ -554,7 +587,8 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
       const effectiveWords = words.length > 0 ? words : [...SAMPLE_WORDS];
       const nowMs = Date.now();
       const cal = buildStudyCalendar(snapshot.reviewLogs, { nowMs, weeks: 12 });
-      const engine = buildEngine(get().desiredRetention);
+      const fsrsWeights = parseStoredWeights(snapshot.settingsMap.fsrs_weights);
+      const engine = buildEngine(get().desiredRetention, fsrsWeights);
       const plan = buildDailyReviewQueue(Object.values(snapshot.cardsById), engine, {
         nowMs,
         settings: { dailyReviewCap: DAILY_REVIEW_CAP, dailyNewGoal: DAILY_NEW_GOAL },
@@ -589,6 +623,7 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
         auditLogs: snapshot.auditLogs,
         reviewLogs: snapshot.reviewLogs,
         anchorNowMs: nowMs,
+        fsrsWeights,
         anchorCardsById: { ...snapshot.cardsById },
         cardsById: snapshot.cardsById,
         events: [],
@@ -660,6 +695,7 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
       auditLogs: snapshot.auditLogs,
       reviewLogs: snapshot.reviewLogs,
       anchorNowMs: nowMs,
+      fsrsWeights: parseStoredWeights(snapshot.settingsMap.fsrs_weights),
       anchorCardsById: { ...snapshot.cardsById },
       cardsById: snapshot.cardsById,
       events: [],
@@ -773,7 +809,7 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
   startReviewSession: (softOverrideNew) => {
     const s = get();
     const nowMs = Date.now();
-    const engine = buildEngine(s.desiredRetention);
+    const engine = buildEngine(s.desiredRetention, s.fsrsWeights);
     const plan = buildDailyReviewQueue(Object.values(s.cardsById), engine, {
       nowMs,
       settings: { dailyReviewCap: DAILY_REVIEW_CAP, dailyNewGoal: DAILY_NEW_GOAL },
@@ -800,7 +836,7 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
     let lastToast: string | null = null;
     const persistQueue: Array<() => Promise<void>> = [];
 
-    const engine = buildEngine(s.desiredRetention);
+    const engine = buildEngine(s.desiredRetention, s.fsrsWeights);
 
     for (const eff of effects) {
       if (eff.type === 'fsrs_graduate') {
@@ -916,7 +952,7 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
     let lastToast: string | null = null;
     const persistQueue: Array<() => Promise<void>> = [];
 
-    const engine = buildEngine(s.desiredRetention);
+    const engine = buildEngine(s.desiredRetention, s.fsrsWeights);
 
     for (const eff of effects) {
       if (eff.type === 'fsrs_review') {
@@ -1068,6 +1104,128 @@ export const useMoraStudyStore = create<MoraStudyStoreState>((set, get) => ({
     }
   },
 
+  applyDictationBoost: async (wordIds) => {
+    if (wordIds.length === 0) return;
+    const nowMs = Date.now();
+    const boostUntil = nowMs + 7 * DAY_MS;
+    const persistQueue: Array<() => Promise<void>> = [];
+
+    let cur = get();
+    let cardsById = cur.cardsById;
+    let events = cur.events;
+    let hlcSeq = cur.hlcSeq;
+
+    for (const wordId of wordIds) {
+      const res = appendEventAndReduceCard(
+        { ...cur, cardsById, events, hlcSeq },
+        wordId,
+        'card.boosted',
+        { boost_until: boostUntil, source: 'dictation' },
+        nowMs,
+      );
+      cardsById = { ...cardsById, [wordId]: res.nextCard };
+      events = res.nextEvents;
+      hlcSeq = res.nextSeq;
+      if (cur.userDb) {
+        const db = cur.userDb;
+        persistQueue.push(() => persistDesktopCardEvent(db, res.nextCard, res.event));
+      }
+      cur = { ...cur, cardsById, events, hlcSeq };
+    }
+
+    set({
+      cardsById,
+      events,
+      hlcSeq,
+      lastToast: `已将 ${wordIds.length} 个听写待加强词加入近期优先复习`,
+    });
+
+    if (persistQueue.length > 0) {
+      for (const fn of persistQueue) {
+        await fn().catch(() => undefined);
+      }
+      await activeSyncService?.notifyLocalWrite();
+      await get().refreshSyncStatus();
+    }
+  },
+
+  fitMemoryWeights: async () => {
+    const s = get();
+    if (s.runtimeMode !== 'tauri-db' || !s.userDb) {
+      return {
+        status: 'preview',
+        validLogCount: s.reviewLogs.length,
+        required: MIN_FSRS_FIT_LOGS,
+        message: '浏览器预览模式无法读写本地库，请在桌面端使用记忆曲线校准',
+      };
+    }
+
+    const samples = await loadReviewLogsForFitting(s.userDb);
+    if (samples.length < MIN_FSRS_FIT_LOGS) {
+      return {
+        status: 'insufficient',
+        validLogCount: samples.length,
+        required: MIN_FSRS_FIT_LOGS,
+        message: `当前已累计 ${samples.length} 条有效复习记录，达到 ${MIN_FSRS_FIT_LOGS} 条后即可自动校准`,
+      };
+    }
+
+    const fitRes = fitFsrs6Weights(samples, {
+      baselineWeights: s.fsrsWeights ?? undefined,
+      excludeHintReviews: true,
+      desiredRetention: s.desiredRetention,
+    });
+
+    if (!fitRes.applied) {
+      return {
+        status: 'kept',
+        validLogCount: fitRes.valid_log_count,
+        required: MIN_FSRS_FIT_LOGS,
+        message: '已完成校验，当前记忆节奏已贴合你的遗忘习惯，无需调整',
+      };
+    }
+
+    const nextSeq = s.hlcSeq + 1;
+    set({ hlcSeq: nextSeq });
+    await persistDesktopFsrsWeights(s.userDb, s.deviceId, activeClock, nextSeq, {
+      candidateWeights: fitRes.candidate_weights,
+      previousWeights: s.fsrsWeights,
+      sampleSize: fitRes.valid_log_count,
+      baselineLogLoss: fitRes.metrics.baseline_log_loss,
+      candidateLogLoss: fitRes.metrics.candidate_log_loss,
+      candidateRmse: fitRes.metrics.candidate_rmse_bins,
+    });
+
+    await get().reloadFromUserDb('已根据你的历史记录完成记忆曲线校准');
+    await activeSyncService?.notifyLocalWrite();
+    await get().refreshSyncStatus();
+
+    return {
+      status: 'applied',
+      validLogCount: fitRes.valid_log_count,
+      required: MIN_FSRS_FIT_LOGS,
+      message: `已基于 ${fitRes.valid_log_count} 条复习记录校准记忆间隔，可在整理记录中随时撤回`,
+    };
+  },
+
+  reloadOfflineAssets: async (toastMessage) => {
+    if (!isTauriRuntime()) return;
+    const packs = await tauriListAudioPacks().catch(() => []);
+    set({ audioPacks: packs });
+    const handles = await bootstrapDesktopDatabases().catch(() => null);
+    if (handles) {
+      set({
+        dataDirPath: handles.info.dataDir,
+        userDb: handles.userDb,
+        wordsDb: handles.wordsDb,
+        audioPacks: handles.audioPacks,
+      });
+      await get().reloadFromUserDb(toastMessage ?? '已刷新本地词库与语音包');
+    } else if (toastMessage) {
+      set({ lastToast: toastMessage });
+    }
+  },
+
   markDesktopArticleRead: async (articleId) => {
     const s = get();
     const target = s.articles.find((a) => a.id === articleId);
@@ -1189,7 +1347,7 @@ export function computeHomeSummary(
     dailyReviewCap: DAILY_REVIEW_CAP,
     dailyNewGoal: DAILY_NEW_GOAL,
   };
-  const engine = buildEngine(state.desiredRetention);
+  const engine = buildEngine(state.desiredRetention, state.fsrsWeights);
   const plan = buildDailyReviewQueue(Object.values(state.cardsById), engine, {
     nowMs: state.anchorNowMs,
     settings,
@@ -1245,7 +1403,7 @@ export function getLiveCardMemoryStats(
       isMastered: card?.is_mastered === 1,
     };
   }
-  const engine = buildEngine(state.desiredRetention);
+  const engine = buildEngine(state.desiredRetention, state.fsrsWeights);
   const nowMs = Date.now();
   const r = engine.retrievability(card, nowMs);
   const nextGood = engine.review(card, REVIEW_RATING.Good as ReviewRating, nowMs);

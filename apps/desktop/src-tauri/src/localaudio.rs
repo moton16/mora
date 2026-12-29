@@ -53,6 +53,12 @@ impl MpackRegistry {
         }
     }
 
+    pub fn clear_cache(&self) {
+        if let Ok(mut guard) = self.cache.lock() {
+            guard.clear();
+        }
+    }
+
     pub fn list_installed_packs(&self) -> Vec<InstalledAudioPackInfo> {
         let mut out = Vec::new();
         let entries = match fs::read_dir(&self.packs_dir) {

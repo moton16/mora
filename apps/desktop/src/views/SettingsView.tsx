@@ -5,14 +5,29 @@ import {
   ChevronRight,
   Cloud,
   Copy,
+  Download,
+  HardDrive,
+  Radio,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { SAMPLE_CUSTOM_THEME_JSON } from '../data/sampleWords.ts';
 import { useMoraStudyStore } from '../engine/useMoraStudyStore.ts';
+import {
+  isTauriRuntime,
+  type TauriLanShareStatus,
+  tauriExportAnki,
+  tauriExportObsidian,
+  tauriImportAnki,
+  tauriImportOfflineAsset,
+  tauriLanShareStart,
+  tauriLanShareStatus,
+  tauriLanShareStop,
+} from '../platform/tauriBridge.ts';
 import {
   DEFAULT_WEBDAV_URL,
   type DesktopSyncMode,
@@ -40,7 +55,11 @@ const SYNC_MODE_OPTIONS: readonly { id: DesktopSyncMode; label: string }[] = [
   { id: 'manual', label: '仅手动' },
 ] as const;
 
-type SettingsSubPage = 'root' | 'theme' | 'sync';
+type SettingsSubPage = 'root' | 'theme' | 'sync' | 'tools';
+
+function formatBytesMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export function SettingsView() {
   const themes = useMoraUiStore((s) => s.themes);
@@ -87,12 +106,51 @@ export function SettingsView() {
   );
   const [testingConn, setTestingConn] = useState(false);
 
+  // Tools subpage state
+  const [calibrating, setCalibrating] = useState(false);
+  const [calibrateFeedback, setCalibrateFeedback] = useState<{
+    kind: 'ok' | 'error';
+    text: string;
+  } | null>(null);
+
+  const [assetPath, setAssetPath] = useState('');
+  const [assetBusy, setAssetBusy] = useState(false);
+  const [assetFeedback, setAssetFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
+  const [lanStatus, setLanStatus] = useState<TauriLanShareStatus | null>(null);
+  const [lanBusy, setLanBusy] = useState(false);
+
+  const [obsVaultPath, setObsVaultPath] = useState('');
+  const [obsSubfolder, setObsSubfolder] = useState('Mora Archive');
+  const [obsBusy, setObsBusy] = useState(false);
+  const [obsFeedback, setObsFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
+
+  const [ankiFormat, setAnkiFormat] = useState<'apkg' | 'csv'>('apkg');
+  const [ankiOutPath, setAnkiOutPath] = useState('D:\\MoraData\\mora-export.apkg');
+  const [ankiInPath, setAnkiInPath] = useState('');
+  const [ankiPreserveProgress, setAnkiPreserveProgress] = useState(true);
+  const [ankiBusy, setAnkiBusy] = useState(false);
+  const [ankiFeedback, setAnkiFeedback] = useState<{ kind: 'ok' | 'error'; text: string } | null>(
+    null,
+  );
+
   useEffect(() => {
     setSyncEnabled(study.syncConfig.enabled);
     setSyncUrl(study.syncConfig.baseUrl || DEFAULT_WEBDAV_URL);
     setSyncUser(study.syncConfig.username);
     setSyncMode(study.syncConfig.syncMode);
   }, [study.syncConfig]);
+
+  useEffect(() => {
+    if (subPage === 'tools' && isTauriRuntime()) {
+      void tauriLanShareStatus()
+        .then(setLanStatus)
+        .catch(() => undefined);
+    }
+  }, [subPage]);
 
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
   const audit = useMemo(() => auditThemeContrast(activeTheme), [activeTheme]);
@@ -182,6 +240,451 @@ export function SettingsView() {
       });
     }
   };
+
+  const handleCalibrateMemory = async () => {
+    setCalibrating(true);
+    setCalibrateFeedback(null);
+    try {
+      const res = await study.fitMemoryWeights();
+      setCalibrateFeedback({
+        kind: res.status === 'applied' || res.status === 'kept' ? 'ok' : 'error',
+        text: res.message,
+      });
+    } catch (err) {
+      setCalibrateFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : '校准失败，请稍后重试',
+      });
+    } finally {
+      setCalibrating(false);
+    }
+  };
+
+  const handleImportOfflineAsset = async () => {
+    if (!isTauriRuntime()) {
+      setAssetFeedback({ kind: 'error', text: '请在桌面端应用中导入本地词典或语音包' });
+      return;
+    }
+    if (!assetPath.trim()) {
+      setAssetFeedback({ kind: 'error', text: '请先填入 .mpack 语音包或 words.db 的完整路径' });
+      return;
+    }
+    setAssetBusy(true);
+    setAssetFeedback(null);
+    try {
+      const res = await tauriImportOfflineAsset(assetPath.trim());
+      await study.reloadOfflineAssets();
+      const updatedLan = await tauriLanShareStatus().catch(() => null);
+      if (updatedLan) setLanStatus(updatedLan);
+      setAssetPath('');
+      setAssetFeedback({
+        kind: 'ok',
+        text:
+          res.kind === 'mpack'
+            ? `已导入语音包 ${res.id}（${res.entryCount.toLocaleString()} 条，${formatBytesMb(res.fileSizeBytes)}）`
+            : `已更新本地词典（${res.entryCount.toLocaleString()} 词，${formatBytesMb(res.fileSizeBytes)}）`,
+      });
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAssetBusy(false);
+    }
+  };
+
+  const handleToggleLanShare = async () => {
+    if (!isTauriRuntime()) {
+      setAssetFeedback({ kind: 'error', text: '请在桌面端应用中开启局域网传包' });
+      return;
+    }
+    setLanBusy(true);
+    setAssetFeedback(null);
+    try {
+      if (lanStatus?.running) {
+        await tauriLanShareStop();
+        setLanStatus(await tauriLanShareStatus());
+      } else {
+        setLanStatus(await tauriLanShareStart());
+      }
+    } catch (err) {
+      setAssetFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setLanBusy(false);
+    }
+  };
+
+  const handleExportObsidian = async () => {
+    if (!isTauriRuntime()) {
+      setObsFeedback({ kind: 'error', text: '请在桌面端应用中执行 Obsidian 导出' });
+      return;
+    }
+    if (!obsVaultPath.trim()) {
+      setObsFeedback({ kind: 'error', text: '请填写本地 Obsidian 知识库文件夹路径' });
+      return;
+    }
+    setObsBusy(true);
+    setObsFeedback(null);
+    try {
+      const res = await tauriExportObsidian({
+        vaultPath: obsVaultPath.trim(),
+        vaultSub: obsSubfolder.trim() || 'Mora Archive',
+        scope: 'learned',
+      });
+      setObsFeedback({
+        kind: 'ok',
+        text: `已写入 ${res.written} 篇词条笔记、${res.articlesWritten} 篇短文（跳过未变化 ${res.skippedUnchanged} 篇${res.skippedMissingMarkers > 0 ? `，保护冲突 ${res.skippedMissingMarkers} 篇` : ''}）`,
+      });
+    } catch (err) {
+      setObsFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setObsBusy(false);
+    }
+  };
+
+  const handleExportAnki = async () => {
+    if (!isTauriRuntime()) {
+      setAnkiFeedback({ kind: 'error', text: '请在桌面端应用中执行词牌导出' });
+      return;
+    }
+    if (!ankiOutPath.trim()) {
+      setAnkiFeedback({ kind: 'error', text: '请填写导出文件保存路径' });
+      return;
+    }
+    setAnkiBusy(true);
+    setAnkiFeedback(null);
+    try {
+      const res = await tauriExportAnki({
+        outPath: ankiOutPath.trim(),
+        format: ankiFormat,
+      });
+      setAnkiFeedback({
+        kind: 'ok',
+        text: `已导出 ${res.exportedCards} 张词卡至 ${res.outPath}（${Math.max(1, Math.round(res.bytes / 1024))} KB）`,
+      });
+    } catch (err) {
+      setAnkiFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
+
+  const handleImportAnki = async () => {
+    if (!isTauriRuntime()) {
+      setAnkiFeedback({ kind: 'error', text: '请在桌面端应用中执行词表导入' });
+      return;
+    }
+    if (!ankiInPath.trim()) {
+      setAnkiFeedback({ kind: 'error', text: '请填写待导入的 .apkg 或 .csv 文件路径' });
+      return;
+    }
+    setAnkiBusy(true);
+    setAnkiFeedback(null);
+    try {
+      const res = await tauriImportAnki({
+        filePath: ankiInPath.trim(),
+        preserveProgress: ankiPreserveProgress,
+      });
+      await study.reloadFromUserDb();
+      setAnkiInPath('');
+      setAnkiFeedback({
+        kind: 'ok',
+        text: `已导入 ${res.importedCount} 个词条（关联内置词典 ${res.matchedBuiltin} 个，新建词条 ${res.createdCustom} 个）`,
+      });
+    } catch (err) {
+      setAnkiFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setAnkiBusy(false);
+    }
+  };
+
+  if (subPage === 'tools') {
+    const validLogsApprox = study.reviewLogs.length;
+    return (
+      <div className="mora-page-container">
+        <header className="mora-page-header is-subpage">
+          <button
+            type="button"
+            className="mora-icon-btn"
+            onClick={() => setSubPage('root')}
+            aria-label="返回设置"
+          >
+            <ArrowLeft size={18} strokeWidth={1.7} />
+          </button>
+          <h1 className="mora-page-title">数据与工具</h1>
+        </header>
+
+        <div className="mora-settings-stack">
+          {/* 1. Memory curve calibration */}
+          <section className="mora-surface-card mora-tool-section-card" aria-label="记忆曲线校准">
+            <div className="mora-tool-section-head">
+              <div className="mora-sync-status-title-row">
+                <SlidersHorizontal size={16} strokeWidth={1.7} className="mora-list-icon" />
+                <h2 className="mora-tool-section-title">记忆曲线校准</h2>
+              </div>
+              <span className="mora-list-meta">
+                {study.fsrsWeights ? '已应用个性参数' : `已积累 ${validLogsApprox} / 500 条`}
+              </span>
+            </div>
+            <p className="mora-tool-hint">
+              积累满 500
+              条独立复习记录后，可根据你的真实遗忘习惯微调复习间隔，效果有把握提升时才会生效。
+            </p>
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-primary-btn"
+                disabled={calibrating}
+                onClick={() => void handleCalibrateMemory()}
+              >
+                <span>{calibrating ? '正在分析…' : '开始校准'}</span>
+              </button>
+            </div>
+            {calibrateFeedback && (
+              <p
+                className={`mora-status-feedback ${calibrateFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
+              >
+                {calibrateFeedback.text}
+              </p>
+            )}
+          </section>
+
+          {/* 2. Offline packs & LAN transfer */}
+          <section
+            className="mora-surface-card mora-tool-section-card"
+            aria-label="离线词典与局域网传包"
+          >
+            <div className="mora-tool-section-head">
+              <div className="mora-sync-status-title-row">
+                <HardDrive size={16} strokeWidth={1.7} className="mora-list-icon" />
+                <h2 className="mora-tool-section-title">离线词库与局域网传包</h2>
+              </div>
+              <span className="mora-list-meta">{study.audioPacks.length} 个语音包</span>
+            </div>
+            <p className="mora-tool-hint">
+              数据目录：{study.dataDirPath ?? 'D:\\MoraData'}。可从本机导入词典与语音包，或在同
+              Wi-Fi 下直接发给手机和平板。
+            </p>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">导入本地词库或语音包（.mpack / words.db）</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={assetPath}
+                onChange={(e) => setAssetPath(e.target.value)}
+                placeholder="例如 D:\Downloads\ky-cet6-v1.mpack"
+              />
+            </label>
+
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-subtle-btn"
+                disabled={assetBusy}
+                onClick={() => void handleImportOfflineAsset()}
+              >
+                <Upload size={14} strokeWidth={1.7} />
+                <span>{assetBusy ? '校验导入中…' : '导入到本地'}</span>
+              </button>
+              <button
+                type="button"
+                className="mora-primary-btn"
+                disabled={lanBusy}
+                onClick={() => void handleToggleLanShare()}
+              >
+                <Radio size={14} strokeWidth={1.7} />
+                <span>{lanStatus?.running ? '停止局域网传包' : '局域网发送到手机 / 平板'}</span>
+              </button>
+            </div>
+
+            {lanStatus?.running && (
+              <div className="mora-lan-banner">
+                <span className="mora-form-label">
+                  在手机 / 平板端「设置 → 离线资源 → 局域网接收」输入以下信息：
+                </span>
+                <div className="mora-lan-url">服务地址：{lanStatus.url}</div>
+                <div className="mora-lan-code">{lanStatus.token}</div>
+                <span className="mora-tool-hint">
+                  可传输：
+                  {lanStatus.files.length > 0
+                    ? lanStatus.files
+                        .map((f) => `${f.name}（${formatBytesMb(f.sizeBytes)}）`)
+                        .join('、')
+                    : '暂无可传文件'}
+                </span>
+              </div>
+            )}
+
+            {assetFeedback && (
+              <p
+                className={`mora-status-feedback ${assetFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
+              >
+                {assetFeedback.text}
+              </p>
+            )}
+          </section>
+
+          {/* 3. Obsidian export */}
+          <section
+            className="mora-surface-card mora-tool-section-card"
+            aria-label="Obsidian 笔记导出"
+          >
+            <div className="mora-tool-section-head">
+              <h2 className="mora-tool-section-title">Obsidian 笔记导出</h2>
+              <span className="mora-list-meta">增量 · 不覆盖手写笔记</span>
+            </div>
+            <p className="mora-tool-hint">
+              仅更新词条内的 Mora 区块与巩固短文，你在区块外补充的笔记和标签会完整保留。
+            </p>
+            <label className="mora-form-field">
+              <span className="mora-form-label">知识库根目录</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={obsVaultPath}
+                onChange={(e) => setObsVaultPath(e.target.value)}
+                placeholder="例如 D:\Documents\Obsidian Vault"
+              />
+            </label>
+            <label className="mora-form-field">
+              <span className="mora-form-label">归档子目录</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={obsSubfolder}
+                onChange={(e) => setObsSubfolder(e.target.value)}
+                placeholder="Mora Archive"
+              />
+            </label>
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-primary-btn"
+                disabled={obsBusy}
+                onClick={() => void handleExportObsidian()}
+              >
+                <Download size={14} strokeWidth={1.7} />
+                <span>{obsBusy ? '正在导出…' : '导出到 Obsidian'}</span>
+              </button>
+            </div>
+            {obsFeedback && (
+              <p
+                className={`mora-status-feedback ${obsFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
+              >
+                {obsFeedback.text}
+              </p>
+            )}
+          </section>
+
+          {/* 4. Anki import / export */}
+          <section className="mora-surface-card mora-tool-section-card" aria-label="Anki 词牌互导">
+            <div className="mora-tool-section-head">
+              <h2 className="mora-tool-section-title">Anki 词牌互导</h2>
+              <div className="mora-seg-control">
+                <button
+                  type="button"
+                  className={ankiFormat === 'apkg' ? 'is-active' : ''}
+                  onClick={() => {
+                    setAnkiFormat('apkg');
+                    setAnkiOutPath((p) => (p.endsWith('.csv') ? `${p.slice(0, -4)}.apkg` : p));
+                  }}
+                >
+                  .apkg
+                </button>
+                <button
+                  type="button"
+                  className={ankiFormat === 'csv' ? 'is-active' : ''}
+                  onClick={() => {
+                    setAnkiFormat('csv');
+                    setAnkiOutPath((p) => (p.endsWith('.apkg') ? `${p.slice(0, -5)}.csv` : p));
+                  }}
+                >
+                  CSV
+                </button>
+              </div>
+            </div>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">导出保存路径</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={ankiOutPath}
+                onChange={(e) => setAnkiOutPath(e.target.value)}
+              />
+            </label>
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-subtle-btn"
+                disabled={ankiBusy}
+                onClick={() => void handleExportAnki()}
+              >
+                <Download size={14} strokeWidth={1.7} />
+                <span>{ankiBusy ? '处理中…' : '导出当前词牌'}</span>
+              </button>
+            </div>
+
+            <label className="mora-form-field">
+              <span className="mora-form-label">从文件导入（.apkg / .csv / .tsv）</span>
+              <input
+                type="text"
+                className="mora-text-input"
+                value={ankiInPath}
+                onChange={(e) => setAnkiInPath(e.target.value)}
+                placeholder="例如 D:\Downloads\kaoyan.apkg"
+              />
+            </label>
+            <div className="mora-setting-row">
+              <span className="mora-row-label">导入时保留原有复习进度</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={ankiPreserveProgress}
+                className={`mora-switch ${ankiPreserveProgress ? 'is-on' : ''}`}
+                onClick={() => setAnkiPreserveProgress((v) => !v)}
+              >
+                <span className="mora-switch-thumb" />
+              </button>
+            </div>
+            <div className="mora-sync-actions">
+              <button
+                type="button"
+                className="mora-primary-btn"
+                disabled={ankiBusy}
+                onClick={() => void handleImportAnki()}
+              >
+                <Upload size={14} strokeWidth={1.7} />
+                <span>{ankiBusy ? '处理中…' : '导入词表'}</span>
+              </button>
+            </div>
+
+            {ankiFeedback && (
+              <p
+                className={`mora-status-feedback ${ankiFeedback.kind === 'ok' ? 'is-good' : 'is-error'}`}
+              >
+                {ankiFeedback.text}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+    );
+  }
 
   if (subPage === 'sync') {
     return (
@@ -652,6 +1155,14 @@ export function SettingsView() {
               <span className="mora-list-meta">
                 {study.syncConfig.enabled ? '已开启' : '未开启'}
               </span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('tools')}>
+            <span>数据与工具</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">导入导出 · 校准 · 传包</span>
               <ChevronRight size={15} strokeWidth={1.65} />
             </span>
           </button>

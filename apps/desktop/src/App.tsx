@@ -24,11 +24,13 @@ import {
   VIEWPORT_PRESETS,
 } from './theme/useMoraUiStore.ts';
 import { ContentInboxView } from './views/ContentInboxView.tsx';
+import { DictationView } from './views/DictationView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { LearnView } from './views/LearnView.tsx';
 import { ReviewView } from './views/ReviewView.tsx';
 import { SettingsView } from './views/SettingsView.tsx';
 import { StatsView } from './views/StatsView.tsx';
+import { WalkmanView } from './views/WalkmanView.tsx';
 
 const HOTKEY_ROWS = [
   ['1 / 2 / 3', '复习：忘记了 / 模糊 / 认识（新学 2–3 阶：1 不认识 / 3 认识）'],
@@ -141,7 +143,8 @@ export function App() {
 
   const layout = computeLayoutMetrics(effectiveWidth, effectiveHeight);
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
-  const isStudyRoute = route === 'learn' || route === 'review';
+  const isStudyRoute =
+    route === 'learn' || route === 'review' || route === 'walkman' || route === 'dictation';
   const isCompact = layout.tier === 'compact';
   const hasUnreadDot =
     realArticles.length > 0 ? realArticles.some((a) => !a.isRead) : unreadArticle;
@@ -220,6 +223,8 @@ export function App() {
             {route === 'home' && <HomeView tier={layout.tier} />}
             {route === 'learn' && <LearnView isCompact={isCompact} />}
             {route === 'review' && <ReviewView isCompact={isCompact} />}
+            {route === 'walkman' && <WalkmanView isCompact={isCompact} />}
+            {route === 'dictation' && <DictationView isCompact={isCompact} />}
             {route === 'content' && <ContentInboxView />}
             {route === 'settings' && <SettingsView />}
             {route === 'stats' && <StatsView />}

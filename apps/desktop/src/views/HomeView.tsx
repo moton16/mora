@@ -457,7 +457,7 @@ export function HomeView({ tier }: HomeViewProps) {
             <button
               type="button"
               className="mora-surface-card mora-quick-tool"
-              onClick={() => setRoute('content')}
+              onClick={() => setRoute('walkman')}
             >
               <span className="mora-tool-icon-box is-warm">
                 <Headphones size={16} strokeWidth={1.7} />
@@ -471,7 +471,7 @@ export function HomeView({ tier }: HomeViewProps) {
             <button
               type="button"
               className="mora-surface-card mora-quick-tool"
-              onClick={() => setRoute('content')}
+              onClick={() => setRoute('dictation')}
             >
               <span className="mora-tool-icon-box is-cool">
                 <PenLine size={16} strokeWidth={1.7} />

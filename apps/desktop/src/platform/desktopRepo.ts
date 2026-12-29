@@ -8,6 +8,8 @@ import {
 } from '@mora/core/domain';
 import {
   DAY_MS,
+  FSRS_MODEL_VERSION,
+  MORA_FSRS6_DEFAULT_WEIGHTS,
   type MoraFsrsCard,
   type ReviewLogRecord,
   type ReviewRating,
@@ -983,6 +985,127 @@ export async function persistLocalSettings(
   if (stmts.length > 0) {
     await userDb.atomicBatch(stmts);
   }
+}
+
+export async function loadReviewLogsForFitting(userDb: DbExecutor): Promise<
+  Array<{
+    wordId: string;
+    rating: ReviewRating;
+    reviewedAt: number;
+    usedHint: boolean;
+  }>
+> {
+  const rows = await userDb.query<{
+    word_id: string;
+    rating: ReviewRating;
+    used_hint: number;
+    reviewed_at: number;
+  }>(
+    `SELECT word_id, rating, used_hint, reviewed_at
+     FROM review_logs
+     WHERE used_hint = 0
+     ORDER BY reviewed_at ASC;`,
+  );
+  return rows.map((r) => ({
+    wordId: r.word_id,
+    rating: r.rating,
+    reviewedAt: r.reviewed_at,
+    usedHint: r.used_hint === 1,
+  }));
+}
+
+export async function persistDesktopFsrsWeights(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  seq: number,
+  params: {
+    candidateWeights: number[];
+    previousWeights: number[] | null;
+    sampleSize: number;
+    baselineLogLoss: number;
+    candidateLogLoss: number;
+    candidateRmse: number;
+  },
+): Promise<{ opId: string }> {
+  const nowMs = Date.now();
+  const hlc = clock.tick(nowMs);
+  const parsed = parseHlc(hlc);
+  const eventId = generateUuidV7(nowMs);
+  const opId = generateUuidV7(nowMs);
+
+  const payload = {
+    weights: params.candidateWeights,
+    version: FSRS_MODEL_VERSION,
+    sample_size: params.sampleSize,
+    metrics: {
+      logloss: params.candidateLogLoss,
+      rmse: params.candidateRmse,
+    },
+  };
+
+  await userDb.atomicBatch([
+    {
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, op_id, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'fsrs_params.updated', 'fsrs_params', 'global', ?, ?, ?, ?, 'user', ?, ?, ?, ?);`,
+      params: [
+        eventId,
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        seq,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        opId,
+        JSON.stringify(payload),
+        nowMs,
+        nowMs,
+      ],
+    },
+    {
+      sql: `INSERT INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
+            VALUES ('fsrs_weights', ?, ?, ?, NULL)
+            ON CONFLICT(key) DO UPDATE SET
+              value_json = excluded.value_json,
+              hlc = excluded.hlc,
+              updated_at = excluded.updated_at,
+              deleted_at = NULL;`,
+      params: [JSON.stringify(params.candidateWeights), hlc, nowMs],
+    },
+    {
+      sql: `INSERT INTO agent_audit_logs (
+        op_id, tool_name, device_id, reason, summary,
+        before_snapshot_json, after_snapshot_json,
+        affected_event_ids_json, affected_entity_ids_json,
+        revert_status, reverted_at, created_at
+      ) VALUES (?, 'desktop_memory_calibration', ?, '桌面端记忆曲线校准', ?, ?, ?, ?, ?, 'active', NULL, ?);`,
+      params: [
+        opId,
+        deviceId,
+        `根据 ${params.sampleSize} 条复习记录校准记忆间隔`,
+        JSON.stringify({
+          kind: 'fsrs_params',
+          event_id: eventId,
+          event_type: 'fsrs_params.updated',
+          weights: params.previousWeights ?? [...MORA_FSRS6_DEFAULT_WEIGHTS],
+          version: FSRS_MODEL_VERSION,
+        }),
+        JSON.stringify({
+          kind: 'fsrs_params',
+          weights: params.candidateWeights,
+          version: FSRS_MODEL_VERSION,
+        }),
+        JSON.stringify([eventId]),
+        JSON.stringify(['global']),
+        nowMs,
+      ],
+    },
+  ]);
+
+  return { opId };
 }
 
 /**

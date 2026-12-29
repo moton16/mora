@@ -531,30 +531,56 @@ export async function exportObsidianVault(
   for (const art of articles) {
     const datePrefix = new Date(art.created_at).toISOString().slice(0, 10);
     const shortId = art.id.slice(-8);
-    const artPath = path.join(
-      rootDir,
-      'articles',
-      `${datePrefix}_${art.article_type}_${shortId}.md`,
-    );
+    const relArtPath = path.join('articles', `${datePrefix}_${art.article_type}_${shortId}.md`);
+    const artPath = path.join(rootDir, relArtPath);
     const body = convertArticleMarkdownForObsidian(art.content_md, wordIdToLemma);
-    const content = [
-      '---',
-      `title: ${JSON.stringify(art.title)}`,
-      `article_type: ${JSON.stringify(art.article_type)}`,
-      `article_id: ${JSON.stringify(art.id)}`,
-      'tags:',
-      '  - mora/article',
-      `  - mora/article/${art.article_type}`,
-      '---',
-      '',
-      BEGIN_MARKER,
-      `# ${art.title}`,
-      '',
-      body,
-      END_MARKER,
-      '',
-    ].join('\n');
-    writeAtomic(artPath, content);
+    const controlledBlock = [BEGIN_MARKER, `# ${art.title}`, '', body, END_MARKER].join('\n');
+    const managedArtYaml: Array<[string, string]> = [
+      ['title', JSON.stringify(art.title)],
+      ['article_type', JSON.stringify(art.article_type)],
+      ['article_id', JSON.stringify(art.id)],
+    ];
+
+    if (fs.existsSync(artPath)) {
+      const existingRaw = fs.readFileSync(artPath, 'utf8');
+      const bIdx = existingRaw.indexOf(BEGIN_MARKER);
+      const eIdx = existingRaw.indexOf(END_MARKER);
+      if (bIdx < 0 || eIdx < 0 || eIdx < bIdx) {
+        const conflictPath = artPath.replace(/\.md$/, '.mora-conflict.md');
+        writeAtomic(conflictPath, controlledBlock);
+        skippedMissingMarkers.push(relArtPath);
+        continue;
+      }
+      const fm = splitFrontmatter(existingRaw);
+      const afterEnd = existingRaw.slice(eIdx + END_MARKER.length);
+      const beforeBegin = fm
+        ? fm.body.slice(0, Math.max(0, fm.body.indexOf(BEGIN_MARKER)))
+        : existingRaw.slice(0, bIdx);
+      const managedKeys = new Set(managedArtYaml.map(([k]) => k));
+      const userYamlLines = fm
+        ? fm.yamlLines.filter((l) => !managedKeys.has(l.split(':')[0]?.trim() ?? ''))
+        : [];
+      const yamlSection = [
+        '---',
+        ...managedArtYaml.map(([k, v]) => `${k}: ${v}`),
+        ...userYamlLines,
+        '---',
+      ].join('\n');
+      writeAtomic(artPath, `${yamlSection}\n${beforeBegin}${controlledBlock}${afterEnd}`);
+    } else {
+      const content = [
+        '---',
+        ...managedArtYaml.map(([k, v]) => `${k}: ${v}`),
+        'tags:',
+        '  - mora/article',
+        `  - mora/article/${art.article_type}`,
+        '---',
+        '',
+        controlledBlock,
+        '',
+      ].join('\n');
+      writeAtomic(artPath, content);
+    }
     articlesWritten += 1;
   }
 

@@ -92,6 +92,37 @@ impl DbManager {
         }
     }
 
+    pub fn reload_words_db(&self) -> Result<(), DbCommandError> {
+        let mut guard = self
+            .words_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+        *guard = None;
+        if self.paths.words_db_path.exists() {
+            *guard = Some(open_words_connection(&self.paths.words_db_path)?);
+        }
+        Ok(())
+    }
+
+    pub fn replace_words_db_from(&self, staged_path: &Path) -> Result<(), DbCommandError> {
+        let mut guard = self
+            .words_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+        // Release Windows file handle on existing words.db before atomic replace
+        *guard = None;
+        if self.paths.words_db_path.exists() {
+            std::fs::remove_file(&self.paths.words_db_path).map_err(|e| {
+                DbCommandError::new("SQL_ERROR", format!("Failed to remove old words.db: {e}"))
+            })?;
+        }
+        std::fs::rename(staged_path, &self.paths.words_db_path).map_err(|e| {
+            DbCommandError::new("SQL_ERROR", format!("Failed to replace words.db: {e}"))
+        })?;
+        *guard = Some(open_words_connection(&self.paths.words_db_path)?);
+        Ok(())
+    }
+
     pub fn query(
         &self,
         target: &str,

@@ -279,6 +279,14 @@ function initAnkiCollectionSqlite(
   db.close();
 }
 
+function makeTempWorkDir(prefix: string): string {
+  const base = process.env.MORA_DATA_DIR
+    ? path.join(process.env.MORA_DATA_DIR, 'state', 'tmp')
+    : os.tmpdir();
+  fs.mkdirSync(base, { recursive: true });
+  return fs.mkdtempSync(path.join(base, prefix));
+}
+
 export async function exportAnkiApkg(params: {
   outPath: string;
   format?: 'modern' | 'legacy';
@@ -290,7 +298,7 @@ export async function exportAnkiApkg(params: {
   const format = params.format ?? 'modern';
   const deckName = params.deck?.trim() || 'Mora::Vocab';
   const nowSec = Math.floor(Date.now() / 1000);
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mora-apkg-'));
+  const tmpDir = makeTempWorkDir('mora-apkg-');
 
   try {
     const cardRows = params.bookId
@@ -465,7 +473,7 @@ export async function importAnkiApkg(params: {
     throw new MoraBridgeError('INVALID_INPUT', 'No collection SQLite database found inside .apkg');
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mora-apkg-in-'));
+  const tmpDir = makeTempWorkDir('mora-apkg-in-');
   const tmpDbPath = path.join(tmpDir, 'import.sqlite');
   fs.writeFileSync(tmpDbPath, sqliteBytes);
 

@@ -357,32 +357,28 @@ export function ContentInboxView() {
           <button
             type="button"
             className="mora-surface-card mora-tool-card"
-            onClick={() =>
-              setActiveSheet(
-                `随身听：可循环播放今日已学 ${study.completedToday} 词或预习下一组新词。`,
-              )
-            }
+            onClick={() => setRoute('walkman')}
           >
             <div className="mora-tool-icon-box is-warm">
               <Headphones size={18} strokeWidth={1.7} />
             </div>
             <div className="mora-tool-info">
               <span className="mora-tool-name">随身听</span>
-              <span className="mora-tool-desc">回顾 {study.completedToday} 词 · 预习 20 词</span>
+              <span className="mora-tool-desc">离线顺序听读 · 不改复习进度</span>
             </div>
           </button>
 
           <button
             type="button"
             className="mora-surface-card mora-tool-card"
-            onClick={() => setActiveSheet('听写：播放发音后手写默写，结束后并排核对拼写。')}
+            onClick={() => setRoute('dictation')}
           >
             <div className="mora-tool-icon-box is-cool">
               <PenLine size={18} strokeWidth={1.7} />
             </div>
             <div className="mora-tool-info">
               <span className="mora-tool-name">听写</span>
-              <span className="mora-tool-desc">听音默写，对照核查</span>
+              <span className="mora-tool-desc">听音默写，并排核对拼写</span>
             </div>
           </button>
         </section>

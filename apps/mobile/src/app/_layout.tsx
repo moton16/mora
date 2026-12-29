@@ -1,26 +1,39 @@
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
+import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
-import { ThemeProvider, useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { MobileWallpaperBackdrop } from '../theme/MobileWallpaperBackdrop.tsx';
+import {
+  ThemeProvider,
+  useMoraGlassSolution,
+  useMoraTheme,
+  useMoraThemeRaw,
+} from '../theme/ThemeProvider.tsx';
 
 function RootNavigator() {
   const theme = useMoraTheme();
+  const rawTheme = useMoraThemeRaw();
+  const glassSolution = useMoraGlassSolution();
   const bootstrap = useMobileStudyStore((s) => s.bootstrap);
 
   useEffect(() => {
     void bootstrap();
   }, [bootstrap]);
 
+  const isLightStatusContent = rawTheme.mode === 'dark' || glassSolution?.polarity === 'dark-scrim';
+  const isGlass = rawTheme.mode === 'wallpaper-glass' && rawTheme.glass.enabled;
+
   return (
-    <>
-      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+    <View style={{ flex: 1, backgroundColor: rawTheme.colors.bgCanvas }}>
+      <MobileWallpaperBackdrop />
+      <StatusBar style={isLightStatusContent ? 'light' : 'dark'} />
       <Stack
         screenOptions={{
           headerShown: false,
-          contentStyle: { backgroundColor: theme.colors.bgCanvas },
+          contentStyle: { backgroundColor: isGlass ? 'transparent' : theme.colors.bgCanvas },
           animation: 'fade',
         }}
       >
@@ -31,7 +44,7 @@ function RootNavigator() {
         <Stack.Screen name="article" />
         <Stack.Screen name="stats" />
       </Stack>
-    </>
+    </View>
   );
 }
 

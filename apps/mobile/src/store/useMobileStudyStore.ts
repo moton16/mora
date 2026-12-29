@@ -179,6 +179,7 @@ interface MobileStudyState {
 
   bootstrap: () => Promise<void>;
   reloadFromUserDb: (toastMsg?: string) => Promise<void>;
+  reloadOfflineAssets: (toastMsg?: string) => Promise<void>;
   ensureWordHydrated: (wordId: string) => Promise<MobileWordCard | null>;
   setMemoryPace: (pace: MemoryPace) => void;
   toggleAccentMode: () => void;
@@ -447,6 +448,43 @@ export const useMobileStudyStore = create<MobileStudyState>((set, get) => ({
       hlcSeq: snap.hlcSeq,
       completedToday,
       syncStatus,
+      toast: toastMsg ?? s.toast,
+    });
+  },
+
+  reloadOfflineAssets: async (toastMsg) => {
+    const s = get();
+    let wordsDb = s.wordsDb;
+    let words = s.words;
+    let wordsSource = s.wordsSource;
+    let wordsTotalInDb = s.wordsTotalInDb;
+
+    try {
+      const wordsFile = new File(Paths.document, 'words.db');
+      if (wordsFile.exists) {
+        wordsDb = await ExpoDbExecutor.open('words.db', 'words', Paths.document.uri);
+        const countRow = await wordsDb.queryOne<{ cnt: number }>(
+          'SELECT COUNT(*) AS cnt FROM words;',
+        );
+        wordsTotalInDb = Number(countRow?.cnt ?? 0);
+        const loaded = await loadInitialMobileWords(wordsDb, s.userDb, s.cardsById, 60);
+        if (loaded.length > 0) {
+          words = loaded;
+          wordsSource = 'words.db';
+        }
+      }
+    } catch {
+      // keep existing wordsDb fallback
+    }
+
+    const installedPacks = await MoraAudio.listInstalledPacks().catch(() => []);
+    set({
+      wordsDb,
+      words,
+      wordsById: indexWords(words),
+      wordsSource,
+      wordsTotalInDb,
+      installedPacks,
       toast: toastMsg ?? s.toast,
     });
   },

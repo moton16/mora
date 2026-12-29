@@ -745,14 +745,9 @@ export class SyncEngine {
       throw new Error(`PUT ${headPath} failed with HTTP ${putHeadRes.status}`);
     }
 
-    if (this.store.updateFrozenSegmentStatus) {
-      for (const seg of segmentsToPublish) {
-        await this.store.updateFrozenSegmentStatus(seg.segment_id, 'head_updated', nowMs);
-      }
-    }
-
-    // 5. Update manifest.json with If-Match + 412 merge retry
-    for (let attempt = 0; attempt < 2; attempt++) {
+    // 5. Update manifest.json with CAS (`If-Match` / `If-None-Match: *`) + 412 merge retry
+    let manifestUpdated = false;
+    for (let attempt = 0; attempt < 6; attempt++) {
       let curManifest: ManifestDocument | null =
         attempt === 0 && cachedManifest ? cachedManifest.doc : null;
       let curEtag: string | null = attempt === 0 && cachedManifest ? cachedManifest.etag : null;
@@ -771,6 +766,8 @@ export class SyncEngine {
             devices: {},
           };
           curEtag = null;
+        } else {
+          throw new Error(`GET manifest.json failed with HTTP ${gRes.status}`);
         }
       }
 
@@ -795,7 +792,11 @@ export class SyncEngine {
       };
 
       const putHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (curEtag) putHeaders['If-Match'] = curEtag;
+      if (curEtag) {
+        putHeaders['If-Match'] = curEtag;
+      } else {
+        putHeaders['If-None-Match'] = '*';
+      }
 
       const putManRes = await meteredRequest({
         method: 'PUT',
@@ -808,6 +809,11 @@ export class SyncEngine {
         continue;
       }
       if (putManRes.status >= 200 && putManRes.status < 300) {
+        if (this.store.updateFrozenSegmentStatus) {
+          for (const seg of segmentsToPublish) {
+            await this.store.updateFrozenSegmentStatus(seg.segment_id, 'head_updated', nowMs);
+          }
+        }
         await this.store.saveCursor({
           ...selfCursor,
           last_pushed_seg_seq: nextSegSeq,
@@ -817,8 +823,14 @@ export class SyncEngine {
           last_push_at: nowMs,
           last_success_at: nowMs,
         });
+        manifestUpdated = true;
         break;
       }
+      throw new Error(`PUT manifest.json failed with HTTP ${putManRes.status}`);
+    }
+
+    if (!manifestUpdated) {
+      throw new Error('PUT manifest.json exhausted CAS retries (HTTP 412)');
     }
 
     return pushedTotal;

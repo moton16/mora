@@ -68,6 +68,9 @@ class MemoryWebDavTransport implements WebDavTransport {
 
     if (req.method === 'PUT') {
       const cur = this.files.get(clean);
+      if (req.headers?.['If-None-Match'] === '*' && cur) {
+        return { status: 412, headers: {}, bodyBytes: new Uint8Array() };
+      }
       if (req.headers?.['If-Match'] && cur && req.headers['If-Match'] !== cur.etag) {
         return { status: 412, headers: {}, bodyBytes: new Uint8Array() };
       }
@@ -242,5 +245,45 @@ describe('SyncEngine (WebDAV protocol B1)', () => {
     const res = await engine.sync({ direction: 'both', force: true });
     expect(res.deferred).toBe(true);
     expect(res.deferred_reason).toBe('sync_lock_held');
+  });
+
+  it('converges all 3 devices on simultaneous first-time manifest creation via If-None-Match CAS', async () => {
+    const transport = new MemoryWebDavTransport();
+    const nowMs = 1_798_464_000_000;
+    const deviceIds = ['dev-desktop', 'dev-phone', 'dev-tablet'] as const;
+    const perDeviceEvents = deviceIds.map((deviceId, idx): SyncEventEnvelope[] => [
+      {
+        v: SYNC_PROTOCOL_VERSION,
+        event_id: `01940000-0000-7000-8000-00000000010${idx}`,
+        device_id: deviceId,
+        seq: 1,
+        type: 'review.logged',
+        entity_type: 'card',
+        entity_id: makeBuiltinWordId(100 + idx),
+        hlc: `${nowMs}:000${idx}:${deviceId}`,
+        event_time: nowMs + idx,
+        origin: 'user',
+        payload: { rating: 3, used_hint: 0, mode: 'review', fuzz_offset_days: 0 },
+      },
+    ]);
+
+    const engines = deviceIds.map(
+      (deviceId, idx) =>
+        new SyncEngine({
+          deviceId,
+          transport,
+          gzip: nodeGzip,
+          store: createMemoryStore(perDeviceEvents[idx] ?? []),
+          now: () => nowMs + idx,
+        }),
+    );
+
+    // Concurrent first push + pull across all 3 devices while manifest.json does not exist yet
+    await Promise.all(engines.map((e) => e.sync({ direction: 'both', force: true })));
+    await Promise.all(engines.map((e) => e.sync({ direction: 'both', force: true })));
+
+    for (const evs of perDeviceEvents) {
+      expect(evs).toHaveLength(3);
+    }
   });
 });

@@ -190,6 +190,106 @@ export async function tauriSyncLockRelease(deviceId: string): Promise<void> {
   await invokeTauri<void>('sync_lock_release', { deviceId });
 }
 
+export interface TauriImportAssetOutput {
+  kind: 'mpack' | 'words_db';
+  id: string;
+  entryCount: number;
+  fileSizeBytes: number;
+  targetPath: string;
+}
+
+export interface TauriObsidianExportInput {
+  vaultPath: string;
+  vaultSub?: string;
+  scope?: 'learned' | 'all-active';
+  force?: boolean;
+}
+
+export interface TauriObsidianExportOutput {
+  targetDir: string;
+  written: number;
+  skippedUnchanged: number;
+  skippedDeleted: number;
+  skippedMissingMarkers: number;
+  articlesWritten: number;
+}
+
+export interface TauriAnkiExportInput {
+  outPath: string;
+  format: 'apkg' | 'csv';
+  deckName?: string;
+  bookId?: string;
+}
+
+export interface TauriAnkiExportOutput {
+  outPath: string;
+  format: string;
+  exportedCards: number;
+  bytes: number;
+}
+
+export interface TauriAnkiImportInput {
+  filePath: string;
+  bookId?: string;
+  preserveProgress?: boolean;
+}
+
+export interface TauriAnkiImportOutput {
+  bookId: string;
+  importedCount: number;
+  matchedBuiltin: number;
+  createdCustom: number;
+  opId: string;
+}
+
+export interface TauriLanShareFileEntry {
+  kind: 'words_db' | 'mpack';
+  id: string;
+  name: string;
+  sizeBytes: number;
+  entryCount: number | null;
+  urlPath: string;
+}
+
+export interface TauriLanShareStatus {
+  running: boolean;
+  host: string;
+  port: number;
+  token: string;
+  url: string;
+  files: TauriLanShareFileEntry[];
+}
+
+export async function tauriImportOfflineAsset(sourcePath: string): Promise<TauriImportAssetOutput> {
+  return invokeTauri<TauriImportAssetOutput>('import_offline_asset', { sourcePath });
+}
+
+export async function tauriExportObsidian(
+  input: TauriObsidianExportInput,
+): Promise<TauriObsidianExportOutput> {
+  return invokeTauri<TauriObsidianExportOutput>('export_obsidian_vault', { input });
+}
+
+export async function tauriExportAnki(input: TauriAnkiExportInput): Promise<TauriAnkiExportOutput> {
+  return invokeTauri<TauriAnkiExportOutput>('export_anki', { input });
+}
+
+export async function tauriImportAnki(input: TauriAnkiImportInput): Promise<TauriAnkiImportOutput> {
+  return invokeTauri<TauriAnkiImportOutput>('import_anki', { input });
+}
+
+export async function tauriLanShareStatus(): Promise<TauriLanShareStatus> {
+  return invokeTauri<TauriLanShareStatus>('lan_share_status');
+}
+
+export async function tauriLanShareStart(): Promise<TauriLanShareStatus> {
+  return invokeTauri<TauriLanShareStatus>('lan_share_start');
+}
+
+export async function tauriLanShareStop(): Promise<void> {
+  await invokeTauri<void>('lan_share_stop');
+}
+
 export async function listenUserDbChanged(
   onChanged: (payload: TauriDbChangedEvent) => void,
 ): Promise<() => void> {
