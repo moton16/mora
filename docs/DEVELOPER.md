@@ -72,11 +72,11 @@ D:\code\coding\mora\
 
 | 模块 | 职责 | 关键入口 | 改动时的坑 / 不变量 |
 |---|---|---|---|
-| `packages/core/src/theme` | Theme Token v1 Schema、4 套内置预设主题、WCAG 2.1 对比度与壁纸最小蒙版 Alpha 求解器、JSON 导入校验 | `packages/core/src/theme/index.ts` | 保持零 DOM/RN 依赖；新增字段须提供默认值以维持 Schema v1 向前兼容；`glass` 求解必须同时校验极端分位亮度 `p10`/`p90` |
-| `packages/core/src/layout` | 三档响应式断点（`compact < 600` / `medium 600~839` / `expanded >= 840`）纯函数计算 | `packages/core/src/layout/index.ts` | 严禁把平板横屏做成手机等比拉伸；双栏阈值锁定 `>= 840` |
-| `apps/desktop/src/theme` | Theme Token → CSS Custom Properties 映射、主题与预览视口 Zustand Store、内置意境壁纸预设 | `apps/desktop/src/theme/applyTheme.ts` | 所有样式变量以 `--mora-*` 命名并与 `MoraThemeTokensV1` 一一对应，禁止在组件里硬编码主题色 |
-| `apps/desktop/src/hotkeys` | 桌面全套快捷键路由与 `INPUT_CAPTURED`/`MODAL_LOCKED` 焦点隔离 | `apps/desktop/src/hotkeys/useMoraHotkeys.ts` | 必须检查 `e.repeat`、`e.isComposing` 及输入框焦点，避免中文输入或长按连刷误触 |
-| `apps/desktop/src/views` | 首页、Learn 三阶流、Review 与揭晓页、我的内容与 Agent 收件箱、主题实验室 | `apps/desktop/src/App.tsx` | 严格克制视觉噪音：不加数字红点、不把积压做成红色恐吓样式；Review 呼出例句后必须强制降档 `Hard` |
+| `packages/core/src/theme` | Theme Token v1 Schema、4 套内置预设主题（宣纸/松烟/暖雾/暮色）、WCAG 2.1 全 7 项对比度审计与壁纸最小蒙版 Alpha 求解器、JSON 导入校验 | `packages/core/src/theme/index.ts` | 保持零 DOM/RN 依赖；新增字段须提供默认值以维持 Schema v1 向前兼容；`auditThemeContrast` 必须覆盖 `textMuted` 与全部状态字色（均 `>= 4.5:1`） |
+| `packages/core/src/layout` | 三档响应式断点（`compact < 640` / `medium 640~1023` / `expanded >= 1024`）纯函数计算 | `packages/core/src/layout/index.ts` | 断点须基于真实容器宽（`ResizeObserver`），禁止对容器宽加 `transition`；侧轨阈值锁定 `>= 1024` |
+| `apps/desktop/src/theme` | Theme Token → CSS Custom Properties 映射、主题与学习偏好 Zustand Store、内置光影壁纸预设 | `apps/desktop/src/theme/applyTheme.ts` | 所有样式变量以 `--mora-*` 命名并与 `MoraThemeTokensV1` 一一对应，禁止在组件里硬编码主题色 |
+| `apps/desktop/src/hotkeys` | 桌面全套快捷键路由与 `INPUT_CAPTURED`/`MODAL_LOCKED` 焦点隔离 | `apps/desktop/src/hotkeys/useMoraHotkeys.ts` | 必须检查 `e.repeat`、`e.isComposing` 及输入框焦点；Learn 与 Review 保持统一评定方向（`1` 忘 / `2` 模糊 / `3` 认），`S` 控制悬浮手写草稿 |
+| `apps/desktop/src/views` | 首页、Learn 三阶流、Review 复习流、我的内容、外观与设置（二级子页含自定义主题包校验） | `apps/desktop/src/App.tsx` | 贯彻四大原则：统一间距、去框化降噪、克制图标边框、零工程黑话与零 emoji；背词页隐藏主导航且绝不开场剧透；手写草稿仅以悬浮浮层抽屉按需呼出 |
 
 ---
 
@@ -121,8 +121,8 @@ pnpm --filter @mora/desktop build
 
 ### 新增一套内置预设主题包
 1. 在 `packages/core/src/theme/presets.ts` 按 `MoraThemeTokensV1` 定义新主题对象（`id` 匹配 `^[a-z0-9][a-z0-9_-]{1,39}$`）。
-2. 运行 `pnpm test` 验证新主题通过 `MoraThemeTokensV1Schema` 且 `textPrimary` 对 `bgCard` 满足 WCAG `>= 4.5:1`（`textSecondary >= 3.5:1`）。
-3. 桌面端 `ThemeStudioView` 会自动从 `PRESET_THEMES` 读取并展示，无需硬编码新增按钮。
+2. 运行 `pnpm test` 验证新主题通过 `MoraThemeTokensV1Schema` 且 7 组前景/卡片背景对比度均满足 WCAG `>= 4.5:1`。
+3. 桌面端 `SettingsView` 会自动从 `PRESET_THEMES` 读取并渲染主题色球，无需硬编码新增按钮。
 
 ### 为预览界面新增页面或键盘快捷键
 1. 在 `apps/desktop/src/views/` 下新增组件，仅消费 `var(--mora-*)` 语义变量。

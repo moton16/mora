@@ -27,3 +27,22 @@
   - `pnpm test`：**2 test files, 6 passed**
   - `pnpm --filter @mora/desktop build`：**1745 modules, built cleanly**
   - 浏览器实机验收 `http://localhost:5173/`（极简纸感 / 暖书卷毛玻璃 / 暗黑专注 / 手机 390px / 平板双栏 1160px / 外部 JSON 热导入）：**HTTP 200，0 console errors**。
+
+
+### C2 — local,2026-12-28,Antigravity — refactor(ui): 按四大核心原则彻底重构 Mora 设计语言、三端视口壳层、悬浮手写抽屉与全量对比度审计
+> **代码改动概况**：
+> - `packages/core/src/theme/`：`auditThemeContrast` 补齐 `textMuted`、`statusGood`、`statusHard`、`statusAgain` 全 7 组前景/卡片背景 WCAG AA（`>= 4.5:1`）审计；修正 4 套内置主题（宣纸 / 松烟 / 暖雾 / 暮色）与磨砂求解器辅助字/状态字色，修复 `glass-warm` 画布底色；移除未打包字体依赖并收敛标准字重与可靠字体栈。
+> - `packages/core/src/layout/`：将三档断点调整为 `compact < 640` / `medium 640~1023` / `expanded >= 1024`，单测同步更新。
+> - `apps/desktop/src/`：全量重构前端布局、样式与交互：
+>   - `App.tsx` & `styles/mora.css`：锁死设备视口高度（桌面 `100dvh`、手机 `390×844` 适配视口内滚动、平板 `1140×740`），移除 `width` 过渡动画并改用 `ResizeObserver` 监听真实容器宽；删除常驻黑条，改为右下角轻量悬浮预览开关；背词路由隐藏主导航实现全画布沉浸；全面去框化并删除波点背景层。
+>   - `components/FloatingScratchpad.tsx` & `WordDisplay.tsx` & `WordAuxCard.tsx` & `BrandMark.tsx`：废除占栏的 `InkScratchpad`，改为悬浮笔按钮 + 右侧悬浮浮层抽屉（按需弹出、零挤压主背词区、切词自动清屏）；正面保持完整词形，仅在揭晓时展示紧凑音节分隔点；统一 5 Tab 助记卡并将记忆曲线数据收进 `i` 信息浮层。
+>   - `views/HomeView.tsx`、`LearnView.tsx`、`ReviewView.tsx`：首页回归一屏极净布局（词书切换 + 简洁进度 + 并排新学/复习双卡）；彻底封堵 Review 宽屏开场剧透，三档评级改等宽等权无偏心底栏并补齐揭晓后「记错了」悔棋；Learn 1 阶补「看答案」与乱序干扰项，统一 Learn/Review 键盘方向（`1` 忘 / `2` 模糊 / `3` 认）且移动端隐藏键帽；全站清零 AI 味文案、emoji 与算法/工程黑话。
+>   - `views/ContentInboxView.tsx` & `views/SettingsView.tsx`：重做「内容」实用工具与可点击分组列表（点词即查改为底部浮层 Sheet，整理记录收进右上历史抽屉）；用普通用户视角「外观与设置」替代原 `ThemeStudioView`，JSON 主题导入与 WCAG 校验下沉至「自定义主题包」二级页。
+> - 文档同步更新：`docs/reference/design-system.md`（升级为 Design System v2）、`docs/DEVELOPER.md`。
+
+- **验证**：
+  - `biome check .`：**44 files checked, 0 errors, 0 warnings**
+  - `tsc --noEmit`（`@mora/core` & `@mora/desktop`）：**0 errors**
+  - `vitest run`：**2 test files, 6 passed**（含 4 主题 × 7 组全项 WCAG AA 校验）
+  - `vite build`（`@mora/desktop`）：**built cleanly**
+  - 浏览器实拍验收 `http://localhost:5173/`（桌面 1280×800、平板 1140×740、手机 390×768、悬浮手写抽屉、Review 零剧透/揭晓、内容与设置页）：**HTTP 200，0 console errors**，手机首页零垂直滚动、三端比例与层级均验证通过。

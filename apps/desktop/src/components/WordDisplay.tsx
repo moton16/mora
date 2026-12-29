@@ -1,5 +1,4 @@
 import { Volume2 } from 'lucide-react';
-import { useState } from 'react';
 import { speakWordSample } from '../hotkeys/useMoraHotkeys.ts';
 
 interface WordDisplayProps {
@@ -7,9 +6,12 @@ interface WordDisplayProps {
   syllables: string;
   phoneticUs: string;
   phoneticUk: string;
+  accentMode: 'us' | 'uk';
+  onToggleAccent: () => void;
   showSyllables: boolean;
-  hideSpelling?: boolean;
-  size?: 'lg' | 'md';
+  blindListening?: boolean;
+  /** Optional 0..3 vertical stage dots beside the word (Learn flow only) */
+  stageProgress?: number;
 }
 
 export function WordDisplay({
@@ -17,67 +19,77 @@ export function WordDisplay({
   syllables,
   phoneticUs,
   phoneticUk,
+  accentMode,
+  onToggleAccent,
   showSyllables,
-  hideSpelling = false,
-  size = 'lg',
+  blindListening = false,
+  stageProgress,
 }: WordDisplayProps) {
-  const [speaking, setSpeaking] = useState<'us' | 'uk' | null>(null);
-
-  const play = (accent: 'us' | 'uk') => {
-    setSpeaking(accent);
-    speakWordSample(word, accent);
-    window.setTimeout(() => setSpeaking(null), 650);
-  };
-
-  const parts = (showSyllables ? syllables.split('·') : [word]).map((part, offset) => ({
-    part,
-    key: `${word}-${part}-${offset}`,
-    isFirst: offset === 0,
-  }));
+  const phonetic = accentMode === 'us' ? phoneticUs : phoneticUk;
+  const parts = syllables.split('·');
 
   return (
-    <div className={`mora-word-head mora-word-head--${size}`}>
-      {hideSpelling ? (
+    <div className="mora-word-header">
+      {blindListening ? (
         <button
           type="button"
-          className="mora-listen-blind-pill"
-          onClick={() => play('us')}
-          title="点击听音辨义 (Q)"
+          className="mora-blind-audio-btn"
+          onClick={() => speakWordSample(word, accentMode)}
         >
-          <Volume2 size={20} strokeWidth={1.75} />
-          <span>听音辨义模式 · 点击重播</span>
+          <Volume2 size={22} strokeWidth={1.7} />
+          <span>点击重播发音</span>
         </button>
       ) : (
-        <h1 className="mora-word-display">
-          {parts.map((item) => (
-            <span key={item.key}>
-              {!item.isFirst && <span className="mora-syllable-dot">·</span>}
-              <span>{item.part}</span>
-            </span>
-          ))}
-        </h1>
+        <div className="mora-word-title-row">
+          <h1 className="mora-word-headword">
+            {showSyllables && parts.length > 1
+              ? parts.map((chunk, idx) => (
+                  <span key={`${chunk}-${idx < parts.length - 1 ? 'mid' : 'end'}`}>
+                    {chunk}
+                    {idx < parts.length - 1 && (
+                      <span className="mora-syllable-dot" aria-hidden="true">
+                        ·
+                      </span>
+                    )}
+                  </span>
+                ))
+              : word}
+          </h1>
+
+          {stageProgress !== undefined && (
+            <div
+              className="mora-stage-dots"
+              role="img"
+              aria-label={`学习进度 ${Math.min(3, stageProgress)} / 3`}
+            >
+              {[1, 2, 3].map((step) => (
+                <span
+                  key={step}
+                  className={`mora-stage-dot ${stageProgress >= step ? 'is-filled' : ''}`}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       )}
 
-      <div className="mora-phonetic-row">
+      <div className="mora-phonetic-pill">
         <button
           type="button"
-          className={`mora-phonetic-btn ${speaking === 'us' ? 'is-speaking' : ''}`}
-          onClick={() => play('us')}
-          title="美音 (快捷键 Q)"
+          className="mora-accent-toggle"
+          onClick={onToggleAccent}
+          title="切换美音或英音"
         >
-          <span className="mora-phonetic-tag">US</span>
-          <span className="mora-phonetic-ipa">{phoneticUs}</span>
-          <Volume2 size={14} strokeWidth={1.75} />
+          {accentMode === 'us' ? '美' : '英'}
         </button>
         <button
           type="button"
-          className={`mora-phonetic-btn ${speaking === 'uk' ? 'is-speaking' : ''}`}
-          onClick={() => play('uk')}
-          title="英音 (快捷键 W)"
+          className="mora-phonetic-play"
+          onClick={() => speakWordSample(word, accentMode)}
+          title="播放发音"
         >
-          <span className="mora-phonetic-tag">UK</span>
-          <span className="mora-phonetic-ipa">{phoneticUk}</span>
-          <Volume2 size={14} strokeWidth={1.75} />
+          <Volume2 size={14} strokeWidth={1.7} />
+          <span className="mora-phonetic-text">{phonetic}</span>
         </button>
       </div>
     </div>

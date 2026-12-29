@@ -11,7 +11,7 @@ import {
 } from './index.ts';
 
 describe('Mora Theme Token v1 & WCAG Contrast Engine', () => {
-  it('validates all built-in presets against schema and WCAG contrast thresholds', () => {
+  it('validates all built-in presets against schema and full WCAG AA contrast (including muted & status)', () => {
     expect(PRESET_THEMES.length).toBeGreaterThanOrEqual(4);
 
     for (const preset of PRESET_THEMES) {
@@ -19,6 +19,7 @@ describe('Mora Theme Token v1 & WCAG Contrast Engine', () => {
       expect(parsed.success, `preset ${preset.id} schema failed`).toBe(true);
 
       const audit = auditThemeContrast(preset);
+      expect(audit.items.length).toBe(7);
       expect(
         audit.passed,
         `preset ${preset.id} contrast failed: ${audit.warnings.join('; ')}`,
@@ -28,8 +29,10 @@ describe('Mora Theme Token v1 & WCAG Contrast Engine', () => {
 
   it('computes accurate WCAG 2.1 contrast ratios for known reference pairs', () => {
     expect(contrastRatio('#000000', '#FFFFFF')).toBeCloseTo(21, 1);
-    expect(contrastRatio('#1F1B16', '#FFFCF6')).toBeGreaterThan(15);
-    expect(contrastRatio('#ECE9E2', '#181B20')).toBeGreaterThan(13);
+    expect(contrastRatio('#1E1A16', '#FCFBF8')).toBeGreaterThan(15);
+    expect(contrastRatio('#EFECE6', '#1C1F24')).toBeGreaterThan(13);
+    expect(contrastRatio('#6A6156', '#FCFBF8')).toBeGreaterThanOrEqual(4.5);
+    expect(contrastRatio('#945E0F', '#FCFBF8')).toBeGreaterThanOrEqual(4.5);
   });
 
   it('solves minimum glass scrim alpha >= 4.5:1 across bright, dark, and high-contrast wallpapers', () => {
@@ -43,13 +46,11 @@ describe('Mora Theme Token v1 & WCAG Contrast Engine', () => {
     expect(darkWallpaper.meetsFloor).toBe(true);
     expect(darkWallpaper.worstCaseContrast).toBeGreaterThanOrEqual(4.5);
 
-    // High-contrast bright wallpaper (deep shadow + bright highlight) preserves floor
     const highContrastLight = solveGlassScrim({ avgLuma: 0.45, p10Luma: 0.03, p90Luma: 0.92 });
     expect(highContrastLight.polarity).toBe('light-scrim');
     expect(highContrastLight.meetsFloor).toBe(true);
     expect(highContrastLight.worstCaseContrast).toBeGreaterThanOrEqual(4.5);
 
-    // High-contrast dark wallpaper with bright highlight patch forces higher dark scrim alpha
     const highContrastDark = solveGlassScrim({ avgLuma: 0.35, p10Luma: 0.02, p90Luma: 0.94 });
     expect(highContrastDark.polarity).toBe('dark-scrim');
     expect(highContrastDark.meetsFloor).toBe(true);

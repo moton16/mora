@@ -2,11 +2,14 @@ import { useEffect } from 'react';
 
 export interface HotkeyHandlers {
   onDigit?: (digit: 1 | 2 | 3 | 4) => void;
+  onSpace?: () => void;
+  onEnter?: () => void;
   onQ?: () => void;
   onW?: () => void;
   onE?: () => void;
   onD?: () => void;
   onF?: () => void;
+  onS?: () => void;
   onP?: () => void;
   onEsc?: () => void;
   onQuestion?: () => void;
@@ -21,7 +24,7 @@ function isEditableElement(el: Element | null): boolean {
 }
 
 /**
- * Desktop keyboard router with INPUT_CAPTURED / MODAL_LOCKED / key-repeat isolation.
+ * Keyboard router with editable/IME guard, modal lock, and key-repeat isolation.
  */
 export function useMoraHotkeys(handlers: HotkeyHandlers, modalLocked = false): void {
   useEffect(() => {
@@ -52,6 +55,22 @@ export function useMoraHotkeys(handlers: HotkeyHandlers, modalLocked = false): v
         return;
       }
 
+      if (e.key === ' ') {
+        if (handlers.onSpace) {
+          e.preventDefault();
+          handlers.onSpace();
+        }
+        return;
+      }
+
+      if (e.key === 'Enter') {
+        if (handlers.onEnter) {
+          e.preventDefault();
+          handlers.onEnter();
+        }
+        return;
+      }
+
       if (e.key === '1' || e.key === '2' || e.key === '3' || e.key === '4') {
         handlers.onDigit?.(Number(e.key) as 1 | 2 | 3 | 4);
         return;
@@ -63,6 +82,7 @@ export function useMoraHotkeys(handlers: HotkeyHandlers, modalLocked = false): v
       else if (lower === 'e') handlers.onE?.();
       else if (lower === 'd') handlers.onD?.();
       else if (lower === 'f') handlers.onF?.();
+      else if (lower === 's') handlers.onS?.();
       else if (lower === 'p') handlers.onP?.();
     };
 

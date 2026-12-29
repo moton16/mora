@@ -8,6 +8,19 @@ export interface RelatedWordItem {
   status: WordStatus;
 }
 
+export interface WordBookOption {
+  id: string;
+  name: string;
+  learned: number;
+  total: number;
+}
+
+export const WORD_BOOKS: readonly WordBookOption[] = [
+  { id: 'kaoyan-cet6', name: '考研 · 六级核心词', learned: 1420, total: 6500 },
+  { id: 'cet6-high', name: '六级高频词', learned: 680, total: 2400 },
+  { id: 'ielts-reading', name: '雅思阅读高频', learned: 310, total: 3200 },
+] as const;
+
 export interface PreviewWordCard {
   id: string;
   word: string;
@@ -15,6 +28,7 @@ export interface PreviewWordCard {
   phoneticUs: string;
   phoneticUk: string;
   primaryPos: string;
+  correctOptionId: string;
   defs: { pos: string; zh: string; isKey?: boolean }[];
   distractors: { id: string; pos: string; zh: string }[];
   exampleEn: string;
@@ -23,16 +37,14 @@ export interface PreviewWordCard {
     origin: string;
     morphemes: string[];
     chain: string;
-    source: 'etymology-db' | 'agent';
   };
   derivations: RelatedWordItem[];
   collocations: { phrase: string; zh: string }[];
-  confusions: { word: string; diff: string; source: 'agent' | 'builtin' }[];
+  confusions: { word: string; diff: string }[];
   noteMd: string;
-  isLeech?: boolean;
   stabilityDays: number;
   retrievability: number;
-  overdueDays: number;
+  nextIntervalDays: number;
 }
 
 export const DEFAULT_SAMPLE_WORD: PreviewWordCard = {
@@ -42,14 +54,15 @@ export const DEFAULT_SAMPLE_WORD: PreviewWordCard = {
   phoneticUs: '/dɪˈpɑːzɪt/',
   phoneticUk: '/dɪˈpɒzɪt/',
   primaryPos: 'v.',
+  correctOptionId: 'd3',
   defs: [
     { pos: 'v.', zh: '放下；沉淀，沉积；存（钱）', isKey: true },
     { pos: 'n.', zh: '存款；押金，定金；沉积物', isKey: true },
   ],
   distractors: [
-    { id: 'd1', pos: 'v.', zh: '放下；沉淀；存（钱）' },
-    { id: 'd2', pos: 'v.', zh: '驱逐，放逐；遣送出境' },
-    { id: 'd3', pos: 'v.', zh: '废弃，弃置；安排处理' },
+    { id: 'd1', pos: 'v.', zh: '驱逐，放逐；遣送出境' },
+    { id: 'd2', pos: 'v.', zh: '废弃，弃置；安排处理' },
+    { id: 'd3', pos: 'v.', zh: '放下；沉淀；存（钱）' },
     { id: 'd4', pos: 'v.', zh: '贬低，降低……的价值' },
   ],
   exampleEn:
@@ -57,9 +70,8 @@ export const DEFAULT_SAMPLE_WORD: PreviewWordCard = {
   exampleZh: '春季洪水过后，河流逐渐在河谷底部沉积下肥沃的淤泥层。',
   etymology: {
     origin: 'Latin dēpōnere',
-    morphemes: ['de-（向下）', 'pos-（放置）', '-it'],
-    chain: '向下放置 → 放下寄存（押金/存款） → 自然界缓慢沉淀（沉积物）',
-    source: 'agent',
+    morphemes: ['de- 向下', 'pos- 放置', '-it'],
+    chain: '向下放置 → 放下寄存（押金、存款）→ 缓慢沉淀（沉积物）',
   },
   derivations: [
     { id: 'b:1043', word: 'deposition', pos: 'n.', zh: '沉积作用；免职；证词', status: 'learning' },
@@ -75,19 +87,17 @@ export const DEFAULT_SAMPLE_WORD: PreviewWordCard = {
   confusions: [
     {
       word: 'dispose',
-      diff: 'dis-（分开）+ pose（放）→ 放开/处理掉；deposit 是 de-（向下）+ pos → 放下存留。',
-      source: 'agent',
+      diff: 'dis-（分开）+ pose（放）表示处理掉；deposit 是 de-（向下）+ pos，表示放下存留。',
     },
     {
       word: 'deport',
-      diff: 'port（搬运）→ 运走即驱逐出境；与 pos（放置）词根不同。',
-      source: 'builtin',
+      diff: 'port（搬运）表示运走、驱逐出境，与 pos（放置）词根不同。',
     },
   ],
-  noteMd: '考研阅读常考地质/生态义「沉积物」，不要只背「存款」。',
+  noteMd: '考研阅读常考地质与生态义「沉积物」，不止「存款」。',
   stabilityDays: 18.4,
-  retrievability: 0.72,
-  overdueDays: 4,
+  retrievability: 0.78,
+  nextIntervalDays: 14,
 };
 
 export const SAMPLE_WORDS: PreviewWordCard[] = [
@@ -99,10 +109,11 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     phoneticUs: '/ˈsʌtl/',
     phoneticUk: '/ˈsʌtl/',
     primaryPos: 'adj.',
+    correctOptionId: 'd2',
     defs: [{ pos: 'adj.', zh: '微妙的，不易察觉的；精妙的，敏锐的', isKey: true }],
     distractors: [
-      { id: 'd1', pos: 'adj.', zh: '微妙的，不易察觉的；精妙的' },
-      { id: 'd2', pos: 'adj.', zh: '顺从的，恭顺的；柔顺的' },
+      { id: 'd1', pos: 'adj.', zh: '顺从的，恭顺的；柔顺的' },
+      { id: 'd2', pos: 'adj.', zh: '微妙的，不易察觉的；精妙的' },
       { id: 'd3', pos: 'adj.', zh: '稳固的，结实的；大量的' },
       { id: 'd4', pos: 'adj.', zh: '随后的，后来的，继起的' },
     ],
@@ -111,14 +122,13 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     exampleZh: '开篇章节与作者最终论点之间的语气存在一种微妙的转变。',
     etymology: {
       origin: 'Latin subtīlis',
-      morphemes: ['sub-（在……之下）', 'tēla（织布经线）'],
-      chain: '穿过织布经线的细丝 → 纤细精密 → 微妙难察、精巧敏锐',
-      source: 'agent',
+      morphemes: ['sub- 在下', 'tēla 织布经线'],
+      chain: '穿过经线的细丝 → 纤细精密 → 微妙难察、敏锐',
     },
     derivations: [
       { id: 'b:2089', word: 'subtlety', pos: 'n.', zh: '微妙之处；精妙', status: 'learning' },
       { id: 'b:2090', word: 'subtly', pos: 'adv.', zh: '微妙地；巧妙地', status: 'mastered' },
-      { id: 'b:2091', word: 'textile', pos: 'n.', zh: '纺织品（同根 tēla）', status: 'new' },
+      { id: 'b:2091', word: 'textile', pos: 'n.', zh: '纺织品', status: 'new' },
     ],
     collocations: [
       { phrase: 'a subtle distinction', zh: '细微的差别' },
@@ -127,15 +137,13 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     confusions: [
       {
         word: 'submissive',
-        diff: 'sub-（在下）+ miss（送）→ 甘居下风即顺从；subtle 中 b 不发音，强调精细微妙。',
-        source: 'agent',
+        diff: 'sub-（在下）+ miss（送）表示顺从；subtle 中字母 b 不发音，强调精细微妙。',
       },
     ],
-    noteMd: '字母 b 不发音！读作 /ˈsʌtl/。',
-    isLeech: true,
-    stabilityDays: 2.6,
-    retrievability: 0.58,
-    overdueDays: 2,
+    noteMd: '字母 b 不发音，读作 /ˈsʌtl/。',
+    stabilityDays: 4.2,
+    retrievability: 0.66,
+    nextIntervalDays: 3,
   },
   {
     id: 'b:3114',
@@ -144,20 +152,20 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     phoneticUs: '/kəmˈpoʊz/',
     phoneticUk: '/kəmˈpəʊz/',
     primaryPos: 'v.',
+    correctOptionId: 'd4',
     defs: [{ pos: 'v.', zh: '组成，构成；创作（乐曲/文章）；使镇静', isKey: true }],
     distractors: [
-      { id: 'd1', pos: 'v.', zh: '组成，构成；创作；使镇静' },
-      { id: 'd2', pos: 'v.', zh: '压缩，压紧；精简' },
-      { id: 'd3', pos: 'v.', zh: '强迫，迫使；使不得不' },
-      { id: 'd4', pos: 'v.', zh: '妥协，折中；危及' },
+      { id: 'd1', pos: 'v.', zh: '压缩，压紧；精简' },
+      { id: 'd2', pos: 'v.', zh: '强迫，迫使；使不得不' },
+      { id: 'd3', pos: 'v.', zh: '妥协，折中；危及' },
+      { id: 'd4', pos: 'v.', zh: '组成，构成；创作；使镇静' },
     ],
     exampleEn: 'She took a slow breath to compose herself before addressing the committee.',
     exampleZh: '在向委员会发言之前，她缓缓深吸一口气让自己镇定下来。',
     etymology: {
       origin: 'Latin compōnere',
-      morphemes: ['com-（共同）', 'pos-（放置）'],
-      chain: '放到一起 → 拼合构成 → 排字成文/谱曲 → 把凌乱心绪收拢（使镇静）',
-      source: 'etymology-db',
+      morphemes: ['com- 共同', 'pos- 放置'],
+      chain: '放到一起 → 拼合构成 → 排字成文、谱曲 → 收拢心绪（镇静）',
     },
     derivations: [
       { id: 'b:3115', word: 'composure', pos: 'n.', zh: '镇静，沉着', status: 'leech' },
@@ -171,15 +179,13 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     confusions: [
       {
         word: 'comprise',
-        diff: 'comprise 主动即可表「包含/由…构成」；compose 常需用被动 be composed of。',
-        source: 'agent',
+        diff: 'comprise 主动语态即可表「包含」；compose 表示「由……组成」时常用被动 be composed of。',
       },
     ],
-    noteMd:
-      '注意 Sibling Spreading：系统自动把 compose 与 deposit 错开不同新词组，避免 pos 词根短时串台。',
+    noteMd: '区分 be composed of 与 comprise。',
     stabilityDays: 31.2,
-    retrievability: 0.86,
-    overdueDays: 0,
+    retrievability: 0.89,
+    nextIntervalDays: 26,
   },
   {
     id: 'b:4021',
@@ -188,6 +194,7 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     phoneticUs: '/juːˈbɪkwɪtəs/',
     phoneticUk: '/juːˈbɪkwɪtəs/',
     primaryPos: 'adj.',
+    correctOptionId: 'd1',
     defs: [{ pos: 'adj.', zh: '无处不在的，普遍存在的', isKey: true }],
     distractors: [
       { id: 'd1', pos: 'adj.', zh: '无处不在的，普遍存在的' },
@@ -199,9 +206,8 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     exampleZh: '安静的玻璃墙咖啡馆在大学城里已经随处可见。',
     etymology: {
       origin: 'Latin ubīque',
-      morphemes: ['ubi（哪里）', '-que（都）', '-ous（……的）'],
+      morphemes: ['ubi 哪里', '-que 都', '-ous ……的'],
       chain: '哪里都有 → 无处不在的、随处可见的',
-      source: 'agent',
     },
     derivations: [
       { id: 'b:4022', word: 'ubiquity', pos: 'n.', zh: '普遍存在，无所不在', status: 'new' },
@@ -213,23 +219,21 @@ export const SAMPLE_WORDS: PreviewWordCard[] = [
     confusions: [
       {
         word: 'ambiguous',
-        diff: 'ambi-（两边）→ 模棱两可；ubi-（哪里）→ 哪里都有。',
-        source: 'agent',
+        diff: 'ambi-（两边）表示模棱两可；ubi-（哪里）表示哪里都有。',
       },
     ],
-    noteMd: 'CET-6 科技与社会类阅读高频褒贬中性词。',
+    noteMd: '科技与社会类阅读高频中性形容词。',
     stabilityDays: 11.5,
     retrievability: 0.81,
-    overdueDays: 1,
+    nextIntervalDays: 9,
   },
 ];
 
 export const SAMPLE_CONSOLIDATION_ARTICLE = {
   id: 'art-2026-12-28',
   title: 'The Quiet Geology of Daily Habit',
-  subtitle: '基于近 7 天易忘词自动编织 · 含 4 个目标词',
+  subtitle: '串联近 7 天易忘的 4 个词',
   createdAt: '今天 07:40',
-  origin: 'Agent',
   paragraphs: [
     [
       {
@@ -250,33 +254,40 @@ export const SAMPLE_CONSOLIDATION_ARTICLE = {
   ],
 };
 
-export const SAMPLE_AUDIT_LOG = {
-  opId: 'op_019b658a',
-  time: '今天 07:38',
-  toolName: 'schedule_relief_plan',
-  summary: '将 12 个考研高熟度基础词批量标「熟」，并为下周考试周平滑分摊 38 条复习峰值。',
-  detail: '影响 50 张卡片 · 保持 FSRS 原始稳定度诚实 · 支持跨端部分撤回',
-};
+export const SAMPLE_ORGANIZE_LOGS = [
+  {
+    id: 'op_019b658a',
+    time: '今天 07:38',
+    summary: '已跳过 12 个已掌握基础词，并平滑分摊下周 38 个复习峰值。',
+    count: '涉及 50 个词',
+  },
+  {
+    id: 'op_019b6120',
+    time: '昨天 21:15',
+    summary: '为近期易忘的 4 个词生成巩固短文《The Quiet Geology of Daily Habit》。',
+    count: '1 篇短文',
+  },
+];
 
 export const SAMPLE_CUSTOM_THEME_JSON = `{
   "schemaVersion": 1,
   "id": "moss-parchment",
-  "name": "青苔宣纸（外部导入）",
+  "name": "青苔宣纸",
   "description": "柔和灰绿宣纸底色，适合午后长文阅读",
   "mode": "paper",
   "colors": {
-    "bgCanvas": "#EFF3EC",
+    "bgCanvas": "#EDF1EB",
     "bgCard": "#FAFBF8",
-    "bgCardElevated": "#FFFFFF",
+    "bgCardElevated": "#F1F5EE",
     "borderSubtle": "#D5DFD0",
     "textPrimary": "#1A221B",
-    "textSecondary": "#49564A",
-    "textMuted": "#778478",
-    "accentPrimary": "#35664D",
-    "statusGood": "#2B7A57",
-    "statusHard": "#B0751C",
-    "statusAgain": "#B53939",
-    "statusNew": "#4A7291",
+    "textSecondary": "#465347",
+    "textMuted": "#5A675B",
+    "accentPrimary": "#2F5E46",
+    "statusGood": "#256E4E",
+    "statusHard": "#8F5B0E",
+    "statusAgain": "#A63232",
+    "statusNew": "#38607F",
     "inkDefault": "#202A21"
   },
   "glass": {
@@ -287,11 +298,11 @@ export const SAMPLE_CUSTOM_THEME_JSON = `{
     "autoContrastFloor": 4.5
   },
   "typography": {
-    "fontSerif": "\\"LXGW WenKai\\", \\"Noto Serif SC\\", Georgia, serif",
+    "fontSerif": "Georgia, \\"Songti SC\\", \\"Noto Serif SC\\", serif",
     "fontSans": "Inter, \\"PingFang SC\\", \\"Microsoft YaHei UI\\", sans-serif",
     "fontMono": "\\"JetBrains Mono\\", Consolas, monospace",
     "wordSizeScale": 1.0,
-    "lineHeightBody": 1.68
+    "lineHeightBody": 1.65
   },
   "radius": {
     "card": 20,

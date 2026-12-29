@@ -1,104 +1,112 @@
-# Mora（词拍）视觉设计语言与主题包规范（Design System v1）
+# Mora（词拍）视觉设计语言与主题包规范（Design System v2）
 
 > **状态**：Phase 1 定稿（代码真源：`packages/core/src/theme/`、`packages/core/src/layout/`）
-> **适用端**：Android 手机（`compact`）、Android 平板（`medium` / `expanded`）、Windows 桌面端（`expanded`）
+> **适用端**：Android 手机（`compact`）、平板竖屏/分屏（`medium`）、平板横屏与 Windows 桌面端（`expanded`）
 
 ---
 
-## 1. 设计哲学：静谧书卷 × 节拍克制
+## 1. 四大核心设计原则
 
-**Mora（音拍 / 停顿）** 的视觉系统围绕“让注意力回到词形、声音与记忆节拍本身”展开，克制商业词汇软件常见的喧嚣激励元素：
-
-1. **低噪专注（Calm First）**：无营销横幅、无数字红点、无恐吓式红色积压大字；仅在有未读 Agent 巩固短文或新审计日志时，在导航图标角呈现单像素柔点。
-2. **纸感与书卷呼吸感（Tactile Paper & Glass）**：用大面积留白、细微 1px 描边（`borderSubtle`）和温润衬线词形替代重阴影与浮夸渐变，让长时间平板手写与桌面速刷不疲劳。
-3. **诚实而温柔的信号色（Honest Semantics）**：四个学习状态色（`statusGood` 墨竹绿、`statusHard` 琥珀赭、`statusAgain` 绯朱红、`statusNew` 霁青蓝）统一走中低饱和、高对比度通道；呼出例句提示后按钮从 Good 柔转为 Hard 琥珀色，给出直观且不刺眼的反馈。
-4. **双美学平权（Dual Aesthetics）**：
-   - **极简纸感 / 暗黑专注**：纯色/纸感低干扰模式，面向平板手写草稿、长短文阅读与桌面高频刷词。
-   - **壁纸毛玻璃（暖书卷 / 暮色书房）**：保留经典书卷壁纸氛围，同时强制通过离线预烘焙模糊（`360px` 缩放 + `sigma=18`）与 WCAG 2.1 自动蒙版 Alpha 校对，做到“好看绝不伤眼”。
+1. **统一间距，保持秩序**：
+   - 全站严格执行 `4 / 8 / 12 / 16 / 24 / 32px` 空间阶梯；
+   - 任何端型均锁死真实视口高度（`100dvh`）与内部滚动区，首页一屏完结，禁止拉出失衡长条或大片无意义留空；
+   - 布局断点基于真实容器宽度（`ResizeObserver` / 媒体查询），严禁对容器宽度施加 CSS `transition`。
+2. **视觉降噪，少即是多**：
+   - 首页只保留词书切换、简洁今日进度与并排的「新学 / 复习」双主卡；不放算法参数、不放演示控件、不放鸡汤语录；
+   - 进入新学或复习流时，自动隐藏主导航，画布 100% 归还给当前词条；
+   - **手写草稿绝不常驻占栏**：背词页主体始终居中纯净，手写草稿以**悬浮触发按钮 + 右侧悬浮浮层抽屉**按需呼出，不用时不占一像素主视野；
+   - Review 开场正面绝对零剧透；底部三档评级（`忘记了 / 模糊 / 认识`）严格等宽、等视觉权重，仅以底部细色杠区分，杜绝实心大绿按钮诱导虚高自评；揭晓后提供「记错了」悔棋；
+   - 开发者向的主题 JSON 编辑、WCAG 数值审计、透明度滑块统一折叠进「设置 → 自定义主题包」二级页。
+3. **优化图标、图表、边框设计**：
+   - **去框化**：以干净的两层明度差与柔和扩散阴影区分层级，取消“白框套白框”的 `1px` 满屏硬描边；毛玻璃主题采用纯净高斯模糊与极细高光边，禁止波点噪点纹理；
+   - 图标统一细线风格（`strokeWidth 1.65~1.7`），品牌标为高对比单色几何节拍印记；
+   - 首页进度采用克制的极细进度条 + `tabular-nums` 大数字，替代笨重粗圆环。
+4. **优化字体和文案**：
+   - **彻底清零 AI 味、emoji 与工程/算法黑话**：前台界面严禁出现 `DR`、`ρ`、`FSRS`、`双池防饿死`、`软覆盖`、`脚手架`、`黄金窗`、`零落盘`、`乐观直通`、`Media3` 等术语；记忆曲线等专业数据仅收进揭晓页 `i` 信息浮层按需查看；
+   - 使用系统可靠可用的现代无衬线与可选书卷衬线字体栈，仅用 `400 / 500 / 600` 标准字重，全站数字启用 `font-variant-numeric: tabular-nums`；
+   - 词头开场正面保持完整词形，音节分隔点（`de·pos·it`）仅在揭晓后出现，不干扰整词识别；
+   - 移动端彻底隐藏桌面键盘键帽（`<kbd>`）与鼠标提示。
 
 ---
 
 ## 2. 四套官方内置主题包
 
-| ID | 名称 | 模式 (`mode`) | 核心底色 (`bgCanvas`) | 词卡底色 (`bgCard`) | 主文字 (`textPrimary`) | 主强调色 (`accentPrimary`) | 适用场景 |
+| ID | 名称 | 模式 (`mode`) | 画布底色 (`bgCanvas`) | 卡片底色 (`bgCard`) | 主文字 (`textPrimary`) | 辅助字 (`textMuted`) | 主强调色 (`accentPrimary`) |
 |---|---|---|---|---|---|---|---|
-| `paper-light` | **极简纸感** | `paper` | `#F6F3EC` | `#FFFCF6` | `#1F1B16` | `#2F5D50` | 日间默认；平板手写与桌面长时间阅读 |
-| `dark-focus` | **暗黑专注** | `dark` | `#111316` | `#181B20` | `#ECE9E2` | `#7FB6A4` | 夜间低眩光刷词与深度专注 |
-| `glass-warm` | **暖书卷毛玻璃** | `wallpaper-glass` | `#231E19` | `rgba(250,246,239,0.74)` | `#1C1917` | `#2F5D50` | 亮调/自然风景/晨雾书卷壁纸 |
-| `glass-dusk` | **暮色书房毛玻璃** | `wallpaper-glass` | `#12161B` | `rgba(20,24,30,0.68)` | `#F3EFE7` | `#84C1AE` | 暗调/夜色/雨窗书房壁纸 |
+| `paper-light` | **宣纸** | `paper` | `#F2EFE9` | `#FCFBF8` | `#1E1A16` | `#6A6156` | `#2A5C4E` |
+| `dark-focus` | **松烟** | `dark` | `#141619` | `#1C1F24` | `#EFECE6` | `#919AA6` | `#7CB9A6` |
+| `glass-warm` | **暖雾** | `wallpaper-glass` | `#E6DDD0` | `rgba(252,249,244,0.78)` | `#1C1917` | `#5E554B` | `#265447` |
+| `glass-dusk` | **暮色** | `wallpaper-glass` | `#141922` | `rgba(20,25,34,0.74)` | `#F2EFE9` | `#98A1AF` | `#84C4B0` |
 
 ---
 
-## 3. 排版与字阶系统
+## 3. WCAG 2.1 全项对比度门禁与壁纸蒙版求解
 
-| 角色 | 字体族 Token | 字号阶梯（1.0x） | 行高 / 字距 | 用途 |
-|---|---|---|---|---|
-| **Display Word（主词形）** | `--mora-font-serif`（霞鹜文楷 / Noto Serif SC / Georgia） | `36px`（紧凑）– `44px`（宽屏） | `1.15` / `-0.015em` | 词卡主词形；音节分隔符 `·` 采用 `textMuted` 降噪着色 |
-| **Phonetic / Kbd（音标与快捷键）** | `--mora-font-mono`（JetBrains Mono / Consolas） | `13px`–`14px` | `1.4` / `0` | 美/英双音标、快捷键徽章、状态数值 |
-| **Title / Section** | `--mora-font-sans`（Inter / PingFang SC / Microsoft YaHei UI） | `18px`–`22px` | `1.35` / `-0.01em` | 页面标题、短文标题、词书名 |
-| **Body / Example（例句与释义）** | `--mora-font-serif`（短文/例句） / `--mora-font-sans`（UI） | `15px`–`16px` | `1.65` | 英文例句、中文释义、Agent 巩固短文（目标词浅下划线） |
-| **Caption / Meta** | `--mora-font-sans` | `12px`–`13px` | `1.45` | 积压缓释副文案、来源标（极淡 `Agent`/`AI`）、词性标签 |
+`packages/core/src/theme/contrast.ts` 中的 `auditThemeContrast` 对以下 **7 组前景/卡片背景**全部执行 **`CR >= 4.5:1`**（AA 级）自动化校验：
 
----
+- `textPrimary / bgCard`
+- `textSecondary / bgCard`
+- `textMuted / bgCard`
+- `accentPrimary / bgCard`
+- `statusGood / bgCard`
+- `statusHard / bgCard`
+- `statusAgain / bgCard`
 
-## 4. 空间、圆角与动效节奏
-
-- **空间网格**：基于 `4px` 原子步进，主阶梯为 `4 / 8 / 12 / 16 / 20 / 24 / 32 / 48px`。
-- **圆角系统**：
-  - 纸感 / 暗黑：`card = 18px`，`button = 12px`，`pill = 999px`
-  - 壁纸毛玻璃：`card = 22px`，`button = 14px`，`pill = 999px`
-- **动效约束**：
-  - 微反馈（按钮按压、Tab 切换、状态点亮）：`durationFastMs = 140~160ms`
-  - 视图过渡（揭晓展开、例句脚手架滑出）：`durationBaseMs = 220~240ms`
-  - 支持 `reducedMotion: true` 全局关闭位移动画。
+壁纸毛玻璃模式下，`solveGlassScrim` 根据壁纸亮度采样 `(avgLuma, p10Luma, p90Luma)` 匹配自然极性，并在极端局部暗区/亮区下求解满足 `CR >= 4.5:1` 的最小蒙版 Alpha。
 
 ---
 
-## 5. WCAG 2.1 对比度门禁与壁纸蒙版自动校对
+## 4. 三档响应式断点与导航协议
 
-所有主题（含外部导入 JSON）均须通过 `packages/core/src/theme/contrast.ts` 校验：
-
-- **正文硬门槛**：`textPrimary` vs `bgCard` 对比度 **`CR >= 4.5:1`**（AA 级）
-- **辅助字门槛**：`textSecondary` vs `bgCard` 对比度 **`CR >= 3.5:1`**
-- **壁纸毛玻璃解析求解（`solveGlassScrim`）**：
-  - 对卡片承载区采样相对亮度得到均值与极端分位 `(p10Luma, p90Luma)`；
-  - 浅色蒙版分支使用最暗局部 `p10Luma` 校验深字对比度，深色蒙版分支使用最亮局部 `p90Luma` 校验浅字对比度；
-  - 在 `[minScrimAlpha, maxScrimAlpha]`（默认 `[0.32, 0.86]`）内以步长 `0.02` 搜索满足 `CR >= 4.5` 的**最小 Alpha**，在通透感与绝对可读性之间取得最优平衡。
-
----
-
-## 6. 三档响应式断点协议
-
-| 断点档位 | 宽度范围 | 布局形态 | 核心页面结构 |
+| 档位 | 真实容器宽度 | 导航形态（非背词页） | 背词页（Learn / Review）形态 |
 |---|---|---|---|
-| `compact` | `< 600px` | 手机单栏 | 全宽卡片 + 底部 3 图标导航；手写草稿以顶栏按需浮层挂载 |
-| `medium` | `600px – 839px` | 分屏 / 小平板单栏 | 居中限宽 `maxWidth: 640px`，助记与点词详情以侧滑抽屉展开 |
-| `expanded` | `>= 840px` | 平板横屏 / Windows 桌面双栏 | 左侧精简轨/主词卡，右侧助记 Tab、手写草稿槽（切词自动清屏）或短文点词详情 |
+| `compact` | `< 640px` | 底部 3 图标导航（首页 / 内容 / 设置） | 隐藏底栏；单主体居中；底栏操作贴底拇指热区；隐藏键盘键帽 |
+| `medium` | `640px – 1023px` | 底部 3 图标导航 + 居中限宽 `620px` | 隐藏底栏；单主体居中 `max-width: 600px`；手写草稿经悬浮笔按钮右侧抽屉呼出 |
+| `expanded` | `>= 1024px` | 左侧 68px 极简窄轨（首页 / 内容 / 设置） | 隐藏侧轨全画布沉浸；单主体居中 `max-width: 600px`；手写草稿经悬浮笔按钮或 `S` 键右侧悬浮抽屉呼出 |
 
 ---
 
-## 7. Theme Token JSON Schema v1（跨端导入契约）
+## 5. 桌面端统一键盘快捷键协议
+
+- `1`：忘记了 / 不认识（Learn 1 阶四选一时为第 1 项）
+- `2`：模糊（Learn 1 阶四选一时为第 2 项）
+- `3`：认识（Learn 1 阶四选一时为第 3 项）
+- `4`：Learn 1 阶四选一第 4 项
+- `Space` / `Enter`：看答案 / 下一词
+- `Q` / `W`：美音 / 英音发音
+- `E`：提示一句例句（Review）或提示中文（Learn 2 阶）
+- `D`：揭晓后切换助记标签
+- `F`：标为熟词
+- `S`：展开 / 收起悬浮手写草稿抽屉
+- `P`：切换主题
+- `Esc`：关闭浮层 / 收起草稿 / 返回首页
+
+> Learn 与 Review 的评定方向严格一致（左 `1` 忘、中 `2` 模糊、右 `3` 认），杜绝肌肉记忆反转。
+
+---
+
+## 6. Theme Token JSON Schema v1（跨端导入契约）
 
 ```json
 {
   "schemaVersion": 1,
-  "id": "custom-moss",
+  "id": "moss-parchment",
   "name": "青苔宣纸",
   "mode": "paper",
   "colors": {
-    "bgCanvas": "#F2F4EF",
+    "bgCanvas": "#EDF1EB",
     "bgCard": "#FAFBF8",
-    "bgCardElevated": "#FFFFFF",
-    "borderSubtle": "#D8DFD2",
-    "textPrimary": "#1B211A",
-    "textSecondary": "#4F5A4D",
-    "textMuted": "#7B8678",
-    "accentPrimary": "#35664D",
-    "statusGood": "#2E7D5B",
-    "statusHard": "#B7791F",
-    "statusAgain": "#B83B3B",
-    "statusNew": "#4E7494",
-    "inkDefault": "#232B22"
+    "bgCardElevated": "#F1F5EE",
+    "borderSubtle": "#D5DFD0",
+    "textPrimary": "#1A221B",
+    "textSecondary": "#465347",
+    "textMuted": "#5A675B",
+    "accentPrimary": "#2F5E46",
+    "statusGood": "#256E4E",
+    "statusHard": "#8F5B0E",
+    "statusAgain": "#A63232",
+    "statusNew": "#38607F",
+    "inkDefault": "#202A21"
   },
   "glass": {
     "enabled": false,
@@ -108,13 +116,13 @@
     "autoContrastFloor": 4.5
   },
   "typography": {
-    "fontSerif": "\"LXGW WenKai\", \"Noto Serif SC\", Georgia, serif",
+    "fontSerif": "Georgia, \"Songti SC\", \"Noto Serif SC\", serif",
     "fontSans": "Inter, \"PingFang SC\", \"Microsoft YaHei UI\", sans-serif",
     "fontMono": "\"JetBrains Mono\", Consolas, monospace",
     "wordSizeScale": 1.0,
     "lineHeightBody": 1.65
   },
-  "radius": { "card": 18, "button": 12, "pill": 999 },
+  "radius": { "card": 20, "button": 12, "pill": 999 },
   "motion": { "durationFastMs": 140, "durationBaseMs": 220, "reducedMotion": false }
 }
 ```

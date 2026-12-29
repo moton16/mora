@@ -8,12 +8,13 @@ import {
   solveGlassScrim,
 } from '@mora/core/theme';
 import { create } from 'zustand';
+import { WORD_BOOKS } from '../data/sampleWords.ts';
 import { WALLPAPER_PRESETS, type WallpaperPreset } from './applyTheme.ts';
 
 export type ViewportPresetId = 'compact' | 'medium' | 'tablet' | 'desktop';
-export type NavTab = 'home' | 'content' | 'studio';
-export type ActiveRoute = 'home' | 'learn' | 'review' | 'content' | 'studio';
-export type GateZone = 'green' | 'yellow' | 'red';
+export type ActiveRoute = 'home' | 'learn' | 'review' | 'content' | 'settings';
+export type LoadState = 'normal' | 'busy' | 'backlog';
+export type MemoryPace = 'relaxed' | 'balanced' | 'solid';
 
 export interface PreviewViewportSpec {
   id: ViewportPresetId;
@@ -24,33 +25,34 @@ export interface PreviewViewportSpec {
 }
 
 export const VIEWPORT_PRESETS: readonly PreviewViewportSpec[] = [
-  { id: 'compact', label: 'Android 手机单栏', shortLabel: '手机 390', width: 390, height: 800 },
-  { id: 'medium', label: '平板竖屏 / 分屏', shortLabel: '分屏 720', width: 720, height: 820 },
-  {
-    id: 'tablet',
-    label: 'Android 平板横屏双栏',
-    shortLabel: '平板双栏 1160',
-    width: 1160,
-    height: 760,
-  },
-  { id: 'desktop', label: 'Windows 全宽桌面', shortLabel: '桌面全宽', width: 1440, height: 860 },
+  { id: 'compact', label: '手机 390×844', shortLabel: '手机', width: 390, height: 844 },
+  { id: 'medium', label: '平板竖屏 744×960', shortLabel: '竖屏', width: 744, height: 960 },
+  { id: 'tablet', label: '平板横屏 1140×740', shortLabel: '平板', width: 1140, height: 740 },
+  { id: 'desktop', label: '桌面全屏', shortLabel: '桌面', width: 1440, height: 860 },
 ] as const;
 
 interface MoraUiState {
   themes: MoraThemeTokensV1[];
   activeThemeId: string;
   wallpaperId: string;
-  /** Optional manual override for testing glass contrast in Theme Studio */
   manualGlassAlpha: number | null;
   viewportId: ViewportPresetId;
-  showWorkbenchChrome: boolean;
+  showPreviewDock: boolean;
   showHotkeysModal: boolean;
   route: ActiveRoute;
-  gateZone: GateZone;
-  manualNewBoost: number;
-  syllableSplitEnabled: boolean;
+
+  // User study state & preferences
+  activeBookId: string;
+  loadState: LoadState;
+  extraNewCount: number;
   accentMode: 'us' | 'uk';
-  unreadAgentInbox: boolean;
+  showSyllablesOnReveal: boolean;
+  fontStyle: 'sans' | 'serif';
+  wordSize: 'normal' | 'large';
+  groupSize: 10 | 15 | 20;
+  memoryPace: MemoryPace;
+  unreadArticle: boolean;
+  scratchpadOpen: boolean;
 
   setThemeById: (id: string) => void;
   cycleTheme: () => void;
@@ -58,14 +60,22 @@ interface MoraUiState {
   setWallpaperId: (id: string) => void;
   setManualGlassAlpha: (alpha: number | null) => void;
   setViewportId: (id: ViewportPresetId) => void;
-  toggleWorkbenchChrome: () => void;
+  setShowPreviewDock: (open: boolean) => void;
   setShowHotkeysModal: (open: boolean) => void;
   setRoute: (route: ActiveRoute) => void;
-  setGateZone: (zone: GateZone) => void;
-  addManualNewBoost: (delta: number) => void;
-  toggleSyllableSplit: () => void;
+  setActiveBookId: (id: string) => void;
+  setLoadState: (state: LoadState) => void;
+  addExtraNew: (delta: number) => void;
   setAccentMode: (accent: 'us' | 'uk') => void;
-  markInboxRead: () => void;
+  toggleAccentMode: () => void;
+  toggleSyllablesOnReveal: () => void;
+  setFontStyle: (style: 'sans' | 'serif') => void;
+  setWordSize: (size: 'normal' | 'large') => void;
+  setGroupSize: (size: 10 | 15 | 20) => void;
+  setMemoryPace: (pace: MemoryPace) => void;
+  markArticleRead: () => void;
+  setScratchpadOpen: (open: boolean) => void;
+  toggleScratchpad: () => void;
 }
 
 export const useMoraUiStore = create<MoraUiState>((set, get) => ({
@@ -73,15 +83,22 @@ export const useMoraUiStore = create<MoraUiState>((set, get) => ({
   activeThemeId: DEFAULT_THEME_ID,
   wallpaperId: WALLPAPER_PRESETS[0]?.id ?? 'mist-mountain',
   manualGlassAlpha: null,
-  viewportId: 'tablet',
-  showWorkbenchChrome: true,
+  viewportId: 'desktop',
+  showPreviewDock: false,
   showHotkeysModal: false,
   route: 'home',
-  gateZone: 'red',
-  manualNewBoost: 0,
-  syllableSplitEnabled: true,
+
+  activeBookId: WORD_BOOKS[0]?.id ?? 'kaoyan-cet6',
+  loadState: 'normal',
+  extraNewCount: 0,
   accentMode: 'us',
-  unreadAgentInbox: true,
+  showSyllablesOnReveal: true,
+  fontStyle: 'sans',
+  wordSize: 'normal',
+  groupSize: 10,
+  memoryPace: 'balanced',
+  unreadArticle: true,
+  scratchpadOpen: false,
 
   setThemeById: (id) => {
     const found = get().themes.find((t) => t.id === id);
@@ -122,14 +139,22 @@ export const useMoraUiStore = create<MoraUiState>((set, get) => ({
   setWallpaperId: (id) => set({ wallpaperId: id, manualGlassAlpha: null }),
   setManualGlassAlpha: (alpha) => set({ manualGlassAlpha: alpha }),
   setViewportId: (id) => set({ viewportId: id }),
-  toggleWorkbenchChrome: () => set((s) => ({ showWorkbenchChrome: !s.showWorkbenchChrome })),
+  setShowPreviewDock: (open) => set({ showPreviewDock: open }),
   setShowHotkeysModal: (open) => set({ showHotkeysModal: open }),
-  setRoute: (route) => set({ route }),
-  setGateZone: (zone) => set({ gateZone: zone, manualNewBoost: 0 }),
-  addManualNewBoost: (delta) => set((s) => ({ manualNewBoost: s.manualNewBoost + delta })),
-  toggleSyllableSplit: () => set((s) => ({ syllableSplitEnabled: !s.syllableSplitEnabled })),
+  setRoute: (route) => set({ route, scratchpadOpen: false }),
+  setActiveBookId: (id) => set({ activeBookId: id }),
+  setLoadState: (state) => set({ loadState: state, extraNewCount: 0 }),
+  addExtraNew: (delta) => set((s) => ({ extraNewCount: s.extraNewCount + delta })),
   setAccentMode: (accent) => set({ accentMode: accent }),
-  markInboxRead: () => set({ unreadAgentInbox: false }),
+  toggleAccentMode: () => set((s) => ({ accentMode: s.accentMode === 'us' ? 'uk' : 'us' })),
+  toggleSyllablesOnReveal: () => set((s) => ({ showSyllablesOnReveal: !s.showSyllablesOnReveal })),
+  setFontStyle: (style) => set({ fontStyle: style }),
+  setWordSize: (size) => set({ wordSize: size }),
+  setGroupSize: (size) => set({ groupSize: size }),
+  setMemoryPace: (pace) => set({ memoryPace: pace }),
+  markArticleRead: () => set({ unreadArticle: false }),
+  setScratchpadOpen: (open) => set({ scratchpadOpen: open }),
+  toggleScratchpad: () => set((s) => ({ scratchpadOpen: !s.scratchpadOpen })),
 }));
 
 export function selectActiveTheme(state: MoraUiState): MoraThemeTokensV1 {
@@ -153,12 +178,10 @@ export function computeActiveGlassSolution(
   const preferredPolarity =
     theme.id === 'glass-dusk' ? 'dark-scrim' : theme.id === 'glass-warm' ? 'light-scrim' : 'auto';
 
-  const solved = solveGlassScrim(wallpaper.sample, {
+  return solveGlassScrim(wallpaper.sample, {
     minAlpha: manualAlpha ?? theme.glass.minScrimAlpha,
     maxAlpha: manualAlpha ?? theme.glass.maxScrimAlpha,
     contrastFloor: theme.glass.autoContrastFloor,
     preferredPolarity,
   });
-
-  return solved;
 }

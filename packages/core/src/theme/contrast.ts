@@ -108,21 +108,21 @@ export interface SolveGlassOptions {
 
 const LIGHT_SCRIM_PRESET = {
   polarity: 'light-scrim' as const,
-  scrimHex: '#FAF6EF',
-  elevatedHex: '#FFFCF7',
+  scrimHex: '#FCF9F4',
+  elevatedHex: '#FFFDF9',
   textPrimaryHex: '#1C1917',
-  textSecondaryHex: '#4A433C',
-  textMutedHex: '#6E6459',
+  textSecondaryHex: '#474038',
+  textMutedHex: '#5E554B',
   borderSubtleRgba: 'rgba(255, 255, 255, 0.48)',
 };
 
 const DARK_SCRIM_PRESET = {
   polarity: 'dark-scrim' as const,
-  scrimHex: '#14181E',
-  elevatedHex: '#1D232B',
-  textPrimaryHex: '#F3EFE7',
-  textSecondaryHex: '#C1C6CE',
-  textMutedHex: '#8E96A3',
+  scrimHex: '#141922',
+  elevatedHex: '#1D2430',
+  textPrimaryHex: '#F2EFE9',
+  textSecondaryHex: '#C5CAD2',
+  textMutedHex: '#98A1AF',
   borderSubtleRgba: 'rgba(255, 255, 255, 0.14)',
 };
 
@@ -202,8 +202,6 @@ export function solveGlassScrim(
   if (preferred === 'light-scrim') return lightCandidate;
   if (preferred === 'dark-scrim') return darkCandidate;
 
-  // Match wallpaper overall luminance polarity first when WCAG floor is met,
-  // avoiding glaring bright cards over dark night wallpapers.
   const natural = sample.avgLuma >= 0.42 ? lightCandidate : darkCandidate;
   const alternate = natural === lightCandidate ? darkCandidate : lightCandidate;
 
@@ -214,48 +212,35 @@ export function solveGlassScrim(
 
 export function auditThemeContrast(theme: MoraThemeTokensV1): ThemeContrastAudit {
   const floor = theme.glass.autoContrastFloor;
-  const primaryRatio = contrastRatio(
-    theme.colors.textPrimary,
-    theme.colors.bgCard,
-    theme.colors.bgCanvas,
-  );
-  const secondaryRatio = contrastRatio(
-    theme.colors.textSecondary,
-    theme.colors.bgCard,
-    theme.colors.bgCanvas,
-  );
-  const accentRatio = contrastRatio(
-    theme.colors.accentPrimary,
-    theme.colors.bgCard,
-    theme.colors.bgCanvas,
-  );
+  const bg = theme.colors.bgCard;
+  const canvas = theme.colors.bgCanvas;
 
-  const items: ContrastAuditItem[] = [
-    {
-      pair: 'textPrimary / bgCard',
-      ratio: Math.round(primaryRatio * 100) / 100,
-      threshold: floor,
-      pass: primaryRatio >= floor,
-    },
-    {
-      pair: 'textSecondary / bgCard',
-      ratio: Math.round(secondaryRatio * 100) / 100,
-      threshold: 3.5,
-      pass: secondaryRatio >= 3.5,
-    },
-    {
-      pair: 'accentPrimary / bgCard',
-      ratio: Math.round(accentRatio * 100) / 100,
-      threshold: 3.0,
-      pass: accentRatio >= 3.0,
-    },
+  const checks: Array<{ pair: string; fg: string; threshold: number }> = [
+    { pair: 'textPrimary / bgCard', fg: theme.colors.textPrimary, threshold: floor },
+    { pair: 'textSecondary / bgCard', fg: theme.colors.textSecondary, threshold: floor },
+    { pair: 'textMuted / bgCard', fg: theme.colors.textMuted, threshold: floor },
+    { pair: 'accentPrimary / bgCard', fg: theme.colors.accentPrimary, threshold: floor },
+    { pair: 'statusGood / bgCard', fg: theme.colors.statusGood, threshold: floor },
+    { pair: 'statusHard / bgCard', fg: theme.colors.statusHard, threshold: floor },
+    { pair: 'statusAgain / bgCard', fg: theme.colors.statusAgain, threshold: floor },
   ];
+
+  const items: ContrastAuditItem[] = checks.map(({ pair, fg, threshold }) => {
+    const ratio = contrastRatio(fg, bg, canvas);
+    const rounded = Math.round(ratio * 100) / 100;
+    return {
+      pair,
+      ratio: rounded,
+      threshold,
+      pass: ratio >= threshold,
+    };
+  });
 
   const warnings = items
     .filter((item) => !item.pass)
     .map(
       (item) =>
-        `${item.pair} contrast ${item.ratio}:1 is below recommended ${item.threshold.toFixed(1)}:1`,
+        `${item.pair} contrast ${item.ratio}:1 is below required ${item.threshold.toFixed(1)}:1`,
     );
 
   return {

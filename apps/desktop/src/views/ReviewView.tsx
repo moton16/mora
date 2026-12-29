@@ -1,370 +1,319 @@
-import { ArrowLeft, Check, Eye, Lightbulb, Sparkles, Volume2 } from 'lucide-react';
+import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
-import { InkScratchpad } from '../components/InkScratchpad.tsx';
+import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
+import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
 import { WordDisplay } from '../components/WordDisplay.tsx';
 import { DEFAULT_SAMPLE_WORD, SAMPLE_WORDS, type WordStatus } from '../data/sampleWords.ts';
 import { speakWordSample, useMoraHotkeys } from '../hotkeys/useMoraHotkeys.ts';
 import { useMoraUiStore } from '../theme/useMoraUiStore.ts';
 
 interface ReviewViewProps {
-  isDualPane: boolean;
+  isCompact: boolean;
 }
 
-type AuxTab = 'etymology' | 'derivations' | 'collocations' | 'confusions' | 'note';
+type ReviewDecision = 'again' | 'hard' | 'good';
 
-const AUX_TABS: { id: AuxTab; label: string }[] = [
-  { id: 'etymology', label: '词根词缀' },
-  { id: 'derivations', label: '派生词族' },
-  { id: 'collocations', label: '词组搭配' },
-  { id: 'confusions', label: '形近辨析' },
-  { id: 'note', label: '笔记' },
-];
-
-const STATUS_META: Record<WordStatus, { label: string; tone: string }> = {
-  mastered: { label: '已掌握', tone: 'good' },
-  learning: { label: '在学', tone: 'new' },
-  leech: { label: '易忘', tone: 'again' },
-  new: { label: '未学', tone: 'muted' },
-};
-
-export function ReviewView({ isDualPane }: ReviewViewProps) {
+export function ReviewView({ isCompact }: ReviewViewProps) {
+  const accentMode = useMoraUiStore((s) => s.accentMode);
+  const toggleAccentMode = useMoraUiStore((s) => s.toggleAccentMode);
+  const showSyllablesOnReveal = useMoraUiStore((s) => s.showSyllablesOnReveal);
+  const toggleSyllablesOnReveal = useMoraUiStore((s) => s.toggleSyllablesOnReveal);
   const setRoute = useMoraUiStore((s) => s.setRoute);
-  const showSyllables = useMoraUiStore((s) => s.syllableSplitEnabled);
   const showHotkeysModal = useMoraUiStore((s) => s.showHotkeysModal);
+  const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
+  const scratchpadOpen = useMoraUiStore((s) => s.scratchpadOpen);
+  const toggleScratchpad = useMoraUiStore((s) => s.toggleScratchpad);
+  const setScratchpadOpen = useMoraUiStore((s) => s.setScratchpadOpen);
 
-  const [idx, setIdx] = useState(0);
-  const [usedHint, setUsedHint] = useState(false);
+  const [wordIndex, setWordIndex] = useState(0);
+  const [hintOpened, setHintOpened] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const [activeTab, setActiveTab] = useState<AuxTab>('etymology');
-  const [showScratchpad, setShowScratchpad] = useState(false);
-  const [relatedOverrides, setRelatedOverrides] = useState<Record<string, WordStatus>>({});
+  const [pendingDecision, setPendingDecision] = useState<ReviewDecision | null>(null);
+  const [auxTab, setAuxTab] = useState<AuxTabId>('colloc');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [notesById, setNotesById] = useState<Record<string, string>>({});
+  const [derivationStatuses, setDerivationStatuses] = useState<Record<string, WordStatus>>({});
 
-  const current = SAMPLE_WORDS[idx % SAMPLE_WORDS.length] ?? DEFAULT_SAMPLE_WORD;
+  const current = SAMPLE_WORDS[wordIndex] ?? DEFAULT_SAMPLE_WORD;
+  const noteValue = notesById[current.id] ?? current.noteMd;
 
-  const pushToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string) => {
     setToast(msg);
     window.setTimeout(() => {
       setToast((prev) => (prev === msg ? null : prev));
-    }, 2400);
+    }, 1800);
   }, []);
 
-  const nextCard = useCallback(() => {
-    setIdx((i) => (i + 1) % SAMPLE_WORDS.length);
-    setUsedHint(false);
-    setRevealed(false);
-  }, []);
-
-  const handleRate = useCallback(
-    (rating: 'again' | 'hard' | 'good') => {
-      const effective = rating === 'good' && usedHint ? 'hard' : rating;
-      const label =
-        effective === 'good'
-          ? 'Good (认识)'
-          : effective === 'hard'
-            ? usedHint
-              ? 'Hard (靠例句想起来了 · 自动防虚高降档)'
-              : 'Hard (模糊)'
-            : 'Again (忘记了)';
-      pushToast(`「${current.word}」已按 FSRS ${label} 落盘`);
-      if (!revealed) {
-        setRevealed(true);
-      } else {
-        nextCard();
-      }
+  const handleChoose = useCallback(
+    (choice: ReviewDecision) => {
+      if (revealed) return;
+      const effective: ReviewDecision = choice === 'good' && hintOpened ? 'hard' : choice;
+      setPendingDecision(effective);
+      setRevealed(true);
     },
-    [usedHint, current.word, revealed, nextCard, pushToast],
+    [revealed, hintOpened],
   );
 
-  const toggleRelatedMastered = (relId: string, relWord: string, original: WordStatus) => {
-    const cur = relatedOverrides[relId] ?? original;
-    const next: WordStatus = cur === 'mastered' ? 'learning' : 'mastered';
-    setRelatedOverrides((prev) => ({ ...prev, [relId]: next }));
-    pushToast(next === 'mastered' ? `已原地标熟派生词「${relWord}」` : `已取消「${relWord}」标熟`);
-  };
+  const handleAdvance = useCallback(() => {
+    setWordIndex((prev) => (prev + 1) % SAMPLE_WORDS.length);
+    setHintOpened(false);
+    setRevealed(false);
+    setPendingDecision(null);
+    setAuxTab('colloc');
+  }, []);
+
+  const handleRegret = useCallback(() => {
+    setPendingDecision('again');
+    showToast('已改为「忘记了」，稍后再次复习');
+  }, [showToast]);
+
+  const cycleAuxTab = useCallback(() => {
+    setAuxTab((prev) => {
+      const idx = AUX_TABS.findIndex((t) => t.id === prev);
+      const next = AUX_TABS[(idx + 1) % AUX_TABS.length];
+      return next ? next.id : 'colloc';
+    });
+  }, []);
 
   const hotkeys = useMemo(
     () => ({
+      onDigit: (digit: 1 | 2 | 3 | 4) => {
+        if (revealed) return;
+        if (digit === 1) handleChoose('again');
+        else if (digit === 2) handleChoose('hard');
+        else if (digit === 3) handleChoose('good');
+      },
+      onSpace: () => {
+        if (revealed) handleAdvance();
+      },
+      onEnter: () => {
+        if (revealed) handleAdvance();
+      },
       onQ: () => speakWordSample(current.word, 'us'),
       onW: () => speakWordSample(current.word, 'uk'),
       onE: () => {
-        if (!usedHint) {
-          setUsedHint(true);
-          speakWordSample(current.exampleEn, 'us');
-        } else {
-          speakWordSample(current.exampleEn, 'us');
-        }
+        if (!revealed) setHintOpened(true);
       },
       onD: () => {
-        const curIndex = AUX_TABS.findIndex((t) => t.id === activeTab);
-        const next = AUX_TABS[(curIndex + 1) % AUX_TABS.length];
-        if (next) setActiveTab(next.id);
+        if (revealed) cycleAuxTab();
       },
-      onEsc: () => setRoute('home'),
-      onDigit: (digit: 1 | 2 | 3 | 4) => {
-        if (digit === 1) handleRate('again');
-        else if (digit === 2) handleRate('hard');
-        else if (digit === 3 || digit === 4) handleRate('good');
+      onS: toggleScratchpad,
+      onEsc: () => {
+        if (moreMenuOpen) {
+          setMoreMenuOpen(false);
+        } else if (scratchpadOpen) {
+          setScratchpadOpen(false);
+        } else {
+          setRoute('home');
+        }
       },
     }),
-    [current, usedHint, activeTab, handleRate, setRoute],
+    [
+      revealed,
+      current.word,
+      handleChoose,
+      handleAdvance,
+      cycleAuxTab,
+      toggleScratchpad,
+      moreMenuOpen,
+      scratchpadOpen,
+      setScratchpadOpen,
+      setRoute,
+    ],
   );
 
   useMoraHotkeys(hotkeys, showHotkeysModal);
 
-  const auxPanel = (
-    <section className="mora-card-surface mora-aux-card">
-      <div className="mora-aux-tabs" role="tablist">
-        {AUX_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab.id}
-            className={`mora-aux-tab ${activeTab === tab.id ? 'is-active' : ''}`}
-            onClick={() => setActiveTab(tab.id)}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="mora-aux-body">
-        {activeTab === 'etymology' && (
-          <div className="mora-etym-block">
-            <div className="mora-etym-head">
-              <span className="mora-mono-chip">{current.etymology.origin}</span>
-              {current.etymology.source === 'agent' && (
-                <span className="mora-source-badge">Agent</span>
-              )}
-            </div>
-            <div className="mora-morpheme-row">
-              {current.etymology.morphemes.map((m) => (
-                <span key={m} className="mora-morpheme-chip">
-                  {m}
-                </span>
-              ))}
-            </div>
-            <p className="mora-etym-chain">{current.etymology.chain}</p>
-          </div>
-        )}
-
-        {activeTab === 'derivations' && (
-          <div className="mora-rel-list">
-            {current.derivations.map((item) => {
-              const status = relatedOverrides[item.id] ?? item.status;
-              const meta = STATUS_META[status];
-              return (
-                <div key={item.id} className="mora-rel-row">
-                  <div className="mora-rel-main">
-                    <span
-                      className={`mora-status-dot mora-status-dot--${meta.tone}`}
-                      title={meta.label}
-                    />
-                    <span className="mora-rel-word">{item.word}</span>
-                    <span className="mora-rel-pos">{item.pos}</span>
-                    <span className="mora-rel-zh">{item.zh}</span>
-                  </div>
-                  <div className="mora-rel-actions">
-                    <span className="mora-rel-status-label">{meta.label}</span>
-                    <button
-                      type="button"
-                      className={`mora-mini-btn ${status === 'mastered' ? 'is-done' : ''}`}
-                      onClick={() => toggleRelatedMastered(item.id, item.word, item.status)}
-                    >
-                      {status === 'mastered' ? '已熟' : '标熟'}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-
-        {activeTab === 'collocations' && (
-          <div className="mora-colloc-list">
-            {current.collocations.map((c) => (
-              <div key={c.phrase} className="mora-colloc-row">
-                <div className="mora-colloc-en">{c.phrase}</div>
-                <div className="mora-colloc-zh">{c.zh}</div>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeTab === 'confusions' && (
-          <div className="mora-colloc-list">
-            {current.confusions.map((c) => (
-              <div key={c.word} className="mora-confusion-row">
-                <div className="mora-etym-head">
-                  <strong>vs. {c.word}</strong>
-                  {c.source === 'agent' && <span className="mora-source-badge">Agent</span>}
-                </div>
-                <p className="mora-confusion-text">{c.diff}</p>
-              </div>
-            ))}
-          </div>
-        )}
-
-        {activeTab === 'note' && (
-          <div className="mora-note-box">
-            <p>{current.noteMd}</p>
-            <div className="mora-note-foot">
-              Markdown 笔记 · 与 Agent 物理隔离，同步至 Obsidian 归档
-            </div>
-          </div>
-        )}
-      </div>
-    </section>
-  );
-
   return (
-    <div className="mora-study-shell">
+    <div className="mora-study-page">
       <header className="mora-study-topbar">
-        <button type="button" className="mora-text-btn" onClick={() => setRoute('home')}>
-          <ArrowLeft size={16} strokeWidth={1.75} />
-          <span>返回</span>
-        </button>
-
-        <div className="mora-stage-indicator">
-          <span className="mora-stage-label">
-            Review · {current.overdueDays >= 2 ? '历史缓释池' : '新鲜到期池'} · S=
-            {current.stabilityDays}d · R={Math.round(current.retrievability * 100)}%
+        <div className="mora-study-topbar-left">
+          <button
+            type="button"
+            className="mora-icon-btn"
+            onClick={() => setRoute('home')}
+            aria-label="返回首页"
+          >
+            <ArrowLeft size={18} strokeWidth={1.7} />
+          </button>
+          <span className="mora-study-progress">
+            {wordIndex + 1} / {SAMPLE_WORDS.length}
           </span>
         </div>
 
-        <div className="mora-study-top-actions">
-          {isDualPane && (
+        <div className="mora-study-topbar-right">
+          {isCompact && (
             <button
               type="button"
-              className={`mora-pill-btn ${showScratchpad ? 'is-active' : ''}`}
-              onClick={() => setShowScratchpad((v) => !v)}
+              className={`mora-icon-btn ${scratchpadOpen ? 'is-active' : ''}`}
+              onClick={toggleScratchpad}
+              title="手写草稿"
+              aria-label="手写草稿"
             >
-              {showScratchpad ? '切回助记' : '手写草稿'}
+              <PenTool size={16} strokeWidth={1.7} />
             </button>
           )}
-          <button type="button" className="mora-pill-btn" onClick={nextCard}>
-            下一词
-          </button>
+
+          <div className="mora-more-wrap">
+            <button
+              type="button"
+              className="mora-icon-btn"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              title="更多选项"
+              aria-label="更多选项"
+            >
+              <MoreHorizontal size={18} strokeWidth={1.7} />
+            </button>
+            {moreMenuOpen && (
+              <div className="mora-popover-menu is-right">
+                <button
+                  type="button"
+                  className="mora-popover-item"
+                  onClick={() => {
+                    toggleSyllablesOnReveal();
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <span>揭晓时拆分音节</span>
+                  <span className="mora-popover-meta">{showSyllablesOnReveal ? '开' : '关'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="mora-popover-item"
+                  onClick={() => {
+                    toggleAccentMode();
+                    setMoreMenuOpen(false);
+                  }}
+                >
+                  <span>默认发音</span>
+                  <span className="mora-popover-meta">{accentMode === 'us' ? '美音' : '英音'}</span>
+                </button>
+                {!isCompact && (
+                  <button
+                    type="button"
+                    className="mora-popover-item"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      setShowHotkeysModal(true);
+                    }}
+                  >
+                    <span>快捷键说明</span>
+                    <span className="mora-popover-meta">?</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
-      <div className={`mora-study-grid ${isDualPane ? 'is-dual' : ''}`}>
-        <article className="mora-card-surface mora-study-card">
-          <div className="mora-card-badges">
-            <span className="mora-pill-subtle">
-              {revealed ? '揭晓页 · 词族活态联动' : '裸词开场 · 支持例句脚手架'}
-            </span>
-            {current.overdueDays >= 2 && (
-              <span className="mora-pill-subtle">
-                黄金窗延迟红利 · 逾期 {current.overdueDays} 天
-              </span>
-            )}
-          </div>
-
+      <div className="mora-study-scroll">
+        <div className={`mora-study-canvas ${revealed ? 'is-revealed' : 'is-front'}`}>
           <WordDisplay
             word={current.word}
             syllables={current.syllables}
             phoneticUs={current.phoneticUs}
             phoneticUk={current.phoneticUk}
-            showSyllables={showSyllables}
+            accentMode={accentMode}
+            onToggleAccent={toggleAccentMode}
+            showSyllables={revealed && showSyllablesOnReveal}
           />
 
-          {!revealed && !usedHint && (
-            <button
-              type="button"
-              className="mora-scaffold-trigger"
-              onClick={() => {
-                setUsedHint(true);
-                speakWordSample(current.exampleEn, 'us');
-              }}
-            >
-              <Lightbulb size={15} strokeWidth={1.75} />
-              <span>呼出单句英文例句脚手架（不直接剧透中文）</span>
-              <kbd className="mora-kbd-inline">E</kbd>
-            </button>
-          )}
+          {!revealed && (
+            <div className="mora-review-front-body">
+              <div className="mora-skeleton-stack" aria-hidden="true">
+                <div className="mora-skeleton-line is-long" />
+                <div className="mora-skeleton-line is-short" />
+              </div>
 
-          {(usedHint || revealed) && (
-            <div className="mora-example-card">
-              <div className="mora-example-en-row">
-                <p className="mora-example-en">{current.exampleEn}</p>
+              {hintOpened ? (
+                <div className="mora-surface-card mora-sentence-prompt-card">
+                  <p className="mora-example-en">{current.exampleEn}</p>
+                  <p className="mora-hint-note">看过例句，认识将记为模糊</p>
+                </div>
+              ) : (
                 <button
                   type="button"
-                  className="mora-icon-pill"
-                  onClick={() => speakWordSample(current.exampleEn, 'us')}
-                  title="朗读例句 (E)"
+                  className="mora-hint-circle-btn"
+                  onClick={() => setHintOpened(true)}
                 >
-                  <Volume2 size={14} strokeWidth={1.75} />
+                  <span className="mora-hint-circle-icon">
+                    <Lightbulb size={16} strokeWidth={1.7} />
+                  </span>
+                  <span>提示一句例句</span>
                 </button>
-              </div>
-              {revealed && <p className="mora-example-zh">{current.exampleZh}</p>}
-              {usedHint && !revealed && (
-                <div className="mora-hint-guard-note">
-                  <Sparkles size={13} strokeWidth={1.75} />
-                  <span>已借用语境脚手架 · 点选记起将自动按 Hard 落盘，守住 FSRS 诚实度</span>
-                </div>
               )}
             </div>
           )}
 
           {revealed && (
-            <div className="mora-defs-block">
-              {current.defs.map((d) => (
-                <div key={`${d.pos}-${d.zh}`} className="mora-def-row">
-                  <span className="mora-def-pos">{d.pos}</span>
-                  <span className="mora-def-zh">{d.zh}</span>
-                </div>
-              ))}
-            </div>
+            <WordAuxCard
+              word={current}
+              activeTab={auxTab}
+              onTabChange={setAuxTab}
+              noteValue={noteValue}
+              onNoteChange={(val) => setNotesById((prev) => ({ ...prev, [current.id]: val }))}
+              derivationStatuses={derivationStatuses}
+              onToggleMasterDerivation={(relId) =>
+                setDerivationStatuses((prev) => ({
+                  ...prev,
+                  [relId]: prev[relId] === 'mastered' ? 'learning' : 'mastered',
+                }))
+              }
+              showMemoryInfo
+            />
           )}
+        </div>
+      </div>
 
-          <div className="mora-review-actions">
-            <button
-              type="button"
-              className="mora-btn mora-btn--soft-again"
-              onClick={() => handleRate('again')}
-            >
+      <footer className="mora-study-bottom-bar">
+        {!revealed ? (
+          <div className="mora-bottom-actions is-three">
+            <button type="button" className="mora-bar-action" onClick={() => handleChoose('again')}>
               <span>忘记了</span>
-              <kbd className="mora-kbd-inline">1</kbd>
+              <span className="mora-bar-accent is-again" aria-hidden="true" />
+              {!isCompact && <span className="mora-bar-key">1</span>}
             </button>
-
-            <button
-              type="button"
-              className="mora-btn mora-btn--soft-hard"
-              onClick={() => handleRate('hard')}
-            >
+            <button type="button" className="mora-bar-action" onClick={() => handleChoose('hard')}>
               <span>模糊</span>
-              <kbd className="mora-kbd-inline">2</kbd>
+              <span className="mora-bar-accent is-hard" aria-hidden="true" />
+              {!isCompact && <span className="mora-bar-key">2</span>}
             </button>
-
-            <button
-              type="button"
-              className={`mora-btn ${usedHint ? 'mora-btn--hard-solid' : 'mora-btn--good'}`}
-              onClick={() => handleRate('good')}
-            >
-              <Check size={16} strokeWidth={2} />
-              <span>{usedHint ? '靠例句想起来了' : revealed ? '继续下一词' : '认识'}</span>
-              <kbd className="mora-kbd-inline">3</kbd>
+            <button type="button" className="mora-bar-action" onClick={() => handleChoose('good')}>
+              <span>{hintOpened ? '靠例句想起' : '认识'}</span>
+              <span
+                className={`mora-bar-accent ${hintOpened ? 'is-hard' : 'is-good'}`}
+                aria-hidden="true"
+              />
+              {!isCompact && <span className="mora-bar-key">3</span>}
             </button>
-          </div>
-
-          {!revealed && (
-            <button type="button" className="mora-reveal-link" onClick={() => setRevealed(true)}>
-              <Eye size={14} strokeWidth={1.75} />
-              <span>直接展开揭晓页与词族助记</span>
-            </button>
-          )}
-        </article>
-
-        {isDualPane ? (
-          <div className="mora-study-side">
-            {showScratchpad ? <InkScratchpad clearTrigger={current.id} /> : auxPanel}
           </div>
         ) : (
-          revealed && <div className="mora-study-side">{auxPanel}</div>
+          <div
+            className={`mora-bottom-actions ${pendingDecision === 'again' ? 'is-single' : 'is-two'}`}
+          >
+            <button type="button" className="mora-bar-action" onClick={handleAdvance}>
+              <span>下一词</span>
+              <span className="mora-bar-accent is-good" aria-hidden="true" />
+            </button>
+            {pendingDecision !== 'again' && (
+              <button type="button" className="mora-bar-action" onClick={handleRegret}>
+                <span>记错了</span>
+                <span className="mora-bar-accent is-again" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         )}
-      </div>
+      </footer>
+
+      <FloatingScratchpad
+        open={scratchpadOpen}
+        onToggle={toggleScratchpad}
+        onClose={() => setScratchpadOpen(false)}
+        clearTrigger={current.id}
+        showFab={!isCompact}
+      />
 
       {toast && <div className="mora-toast">{toast}</div>}
     </div>

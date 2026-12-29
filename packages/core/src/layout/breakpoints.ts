@@ -1,8 +1,8 @@
 export type BreakpointTier = 'compact' | 'medium' | 'expanded';
 
 export const BREAKPOINTS = {
-  medium: 600,
-  expanded: 840,
+  medium: 640,
+  expanded: 1024,
 } as const;
 
 export interface LayoutMetrics {
@@ -10,7 +10,7 @@ export interface LayoutMetrics {
   width: number;
   height: number;
   isLandscape: boolean;
-  isDualPane: boolean;
+  hasRail: boolean;
   contentMaxWidth: number;
 }
 
@@ -22,15 +22,15 @@ export function resolveBreakpointTier(width: number): BreakpointTier {
 
 export function computeLayoutMetrics(width: number, height: number): LayoutMetrics {
   const tier = resolveBreakpointTier(width);
-  const isDualPane = tier === 'expanded';
-  const contentMaxWidth = tier === 'expanded' ? 1240 : tier === 'medium' ? 640 : width;
+  const hasRail = tier === 'expanded';
+  const contentMaxWidth = tier === 'expanded' ? 1120 : tier === 'medium' ? 620 : width;
 
   return {
     tier,
     width,
     height,
     isLandscape: width > height,
-    isDualPane,
+    hasRail,
     contentMaxWidth,
   };
 }

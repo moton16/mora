@@ -4,8 +4,6 @@ import { parseColorToRgba } from '@mora/core/theme';
 export interface WallpaperPreset {
   id: string;
   name: string;
-  subtitle: string;
-  /** CSS multi-layer gradient simulating an offscreen 360px sigma=18 baked wallpaper */
   cssBackdrop: string;
   sample: WallpaperLumaSample;
 }
@@ -13,35 +11,31 @@ export interface WallpaperPreset {
 export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
   {
     id: 'mist-mountain',
-    name: '山岚晨雾',
-    subtitle: '偏亮暖灰 · 浅磨砂自动校对',
+    name: '晨雾',
     cssBackdrop:
-      'radial-gradient(circle at 18% 22%, rgba(237, 229, 212, 0.96) 0%, transparent 52%), radial-gradient(circle at 82% 28%, rgba(182, 202, 194, 0.90) 0%, transparent 55%), radial-gradient(circle at 50% 85%, rgba(118, 138, 128, 0.85) 0%, transparent 62%), linear-gradient(155deg, #d7dfd8 0%, #c8c1b2 48%, #7d8e84 100%)',
-    sample: { avgLuma: 0.61, p10Luma: 0.28, p90Luma: 0.86 },
+      'radial-gradient(circle at 20% 22%, rgba(242, 236, 224, 0.94) 0%, transparent 56%), radial-gradient(circle at 82% 28%, rgba(188, 206, 198, 0.88) 0%, transparent 58%), radial-gradient(circle at 50% 88%, rgba(126, 146, 138, 0.82) 0%, transparent 64%), linear-gradient(155deg, #dce2dc 0%, #cfc9bc 48%, #8b9b92 100%)',
+    sample: { avgLuma: 0.62, p10Luma: 0.3, p90Luma: 0.87 },
   },
   {
     id: 'bamboo-courtyard',
-    name: '青瓦竹影',
-    subtitle: '中明度冷青 · 兼顾明暗过渡',
+    name: '竹影',
     cssBackdrop:
-      'radial-gradient(circle at 25% 18%, rgba(162, 194, 178, 0.85) 0%, transparent 48%), radial-gradient(circle at 78% 72%, rgba(56, 86, 76, 0.92) 0%, transparent 55%), radial-gradient(circle at 42% 60%, rgba(210, 216, 206, 0.62) 0%, transparent 50%), linear-gradient(140deg, #647c72 0%, #3a524a 52%, #24332f 100%)',
+      'radial-gradient(circle at 26% 18%, rgba(170, 198, 184, 0.84) 0%, transparent 50%), radial-gradient(circle at 78% 76%, rgba(62, 92, 82, 0.92) 0%, transparent 58%), linear-gradient(142deg, #6b847a 0%, #3f5850 54%, #263632 100%)',
     sample: { avgLuma: 0.34, p10Luma: 0.09, p90Luma: 0.64 },
   },
   {
     id: 'dusk-study',
-    name: '暮色书房',
-    subtitle: '低明度夜蓝 · 深磨砂柔光',
+    name: '暮蓝',
     cssBackdrop:
-      'radial-gradient(circle at 75% 24%, rgba(186, 134, 88, 0.42) 0%, transparent 45%), radial-gradient(circle at 22% 76%, rgba(44, 66, 92, 0.88) 0%, transparent 58%), linear-gradient(160deg, #1b2431 0%, #161d28 50%, #241f1e 100%)',
+      'radial-gradient(circle at 76% 24%, rgba(176, 132, 92, 0.36) 0%, transparent 48%), radial-gradient(circle at 22% 76%, rgba(44, 68, 96, 0.88) 0%, transparent 60%), linear-gradient(160deg, #1b2432 0%, #151c27 52%, #231f20 100%)',
     sample: { avgLuma: 0.12, p10Luma: 0.03, p90Luma: 0.29 },
   },
   {
     id: 'autumn-window',
-    name: '秋林窗影',
-    subtitle: '高反差明暗 · 触发安全升 Alpha',
+    name: '秋光',
     cssBackdrop:
-      'radial-gradient(circle at 72% 20%, rgba(248, 224, 184, 0.96) 0%, transparent 44%), radial-gradient(circle at 20% 78%, rgba(42, 28, 22, 0.95) 0%, transparent 52%), radial-gradient(circle at 52% 48%, rgba(176, 108, 66, 0.72) 0%, transparent 52%), linear-gradient(135deg, #c79367 0%, #5a3829 60%, #221712 100%)',
-    sample: { avgLuma: 0.44, p10Luma: 0.04, p90Luma: 0.89 },
+      'radial-gradient(circle at 74% 20%, rgba(246, 224, 188, 0.92) 0%, transparent 48%), radial-gradient(circle at 20% 80%, rgba(48, 34, 28, 0.92) 0%, transparent 54%), linear-gradient(135deg, #c99a70 0%, #634030 60%, #261b16 100%)',
+    sample: { avgLuma: 0.44, p10Luma: 0.04, p90Luma: 0.88 },
   },
 ] as const;
 
@@ -50,9 +44,15 @@ function tintFromColor(color: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+export interface ThemeRuntimePrefs {
+  fontStyle: 'sans' | 'serif';
+  wordSize: 'normal' | 'large';
+}
+
 export function applyThemeToCssVars(
   theme: MoraThemeTokensV1,
   glassSolution?: GlassScrimSolution | null,
+  prefs: ThemeRuntimePrefs = { fontStyle: 'sans', wordSize: 'normal' },
 ): void {
   const root = document.documentElement.style;
   const isGlass = theme.mode === 'wallpaper-glass' && theme.glass.enabled;
@@ -70,7 +70,7 @@ export function applyThemeToCssVars(
 
   const isDarkSurface =
     theme.mode === 'dark' || (isGlass && glassSolution?.polarity === 'dark-scrim');
-  const tintAlpha = isDarkSurface ? 0.16 : 0.1;
+  const tintAlpha = isDarkSurface ? 0.16 : 0.09;
 
   root.setProperty('--mora-bg-canvas', theme.colors.bgCanvas);
   root.setProperty('--mora-bg-card', bgCard);
@@ -91,10 +91,15 @@ export function applyThemeToCssVars(
   root.setProperty('--mora-new-soft', tintFromColor(theme.colors.statusNew, tintAlpha));
   root.setProperty('--mora-ink-default', theme.colors.inkDefault);
 
+  const wordFont =
+    prefs.fontStyle === 'serif' ? theme.typography.fontSerif : theme.typography.fontSans;
+  const wordScale = (prefs.wordSize === 'large' ? 1.12 : 1) * theme.typography.wordSizeScale;
+
+  root.setProperty('--mora-font-word', wordFont);
   root.setProperty('--mora-font-serif', theme.typography.fontSerif);
   root.setProperty('--mora-font-sans', theme.typography.fontSans);
   root.setProperty('--mora-font-mono', theme.typography.fontMono);
-  root.setProperty('--mora-word-size-scale', String(theme.typography.wordSizeScale));
+  root.setProperty('--mora-word-size-scale', String(wordScale));
   root.setProperty('--mora-line-height', String(theme.typography.lineHeightBody));
 
   root.setProperty('--mora-radius-card', `${theme.radius.card}px`);
@@ -108,6 +113,10 @@ export function applyThemeToCssVars(
   root.setProperty('--mora-glass-blur', isGlass ? `${theme.glass.blurSigma}px` : '0px');
   root.setProperty(
     '--mora-shadow-card',
-    isDarkSurface ? '0 10px 30px rgba(0, 0, 0, 0.28)' : '0 8px 26px rgba(31, 27, 22, 0.06)',
+    isDarkSurface ? '0 8px 28px rgba(0, 0, 0, 0.28)' : '0 2px 14px rgba(28, 24, 20, 0.045)',
+  );
+  root.setProperty(
+    '--mora-shadow-float',
+    isDarkSurface ? '0 16px 40px rgba(0, 0, 0, 0.42)' : '0 12px 32px rgba(28, 24, 20, 0.1)',
   );
 }

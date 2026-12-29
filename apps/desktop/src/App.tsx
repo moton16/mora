@@ -1,21 +1,21 @@
 import { computeLayoutMetrics } from '@mora/core/layout';
 import {
   BookOpen,
-  EyeOff,
   Home,
-  Keyboard,
   Monitor,
-  Palette,
+  Settings,
   SlidersHorizontal,
   Smartphone,
   Tablet,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BrandMark } from './components/BrandMark.tsx';
 import { useMoraHotkeys } from './hotkeys/useMoraHotkeys.ts';
-import { applyThemeToCssVars, WALLPAPER_PRESETS } from './theme/applyTheme.ts';
+import { applyThemeToCssVars } from './theme/applyTheme.ts';
 import {
   computeActiveGlassSolution,
+  type LoadState,
   selectActiveTheme,
   selectActiveWallpaper,
   useMoraUiStore,
@@ -25,17 +25,26 @@ import { ContentInboxView } from './views/ContentInboxView.tsx';
 import { HomeView } from './views/HomeView.tsx';
 import { LearnView } from './views/LearnView.tsx';
 import { ReviewView } from './views/ReviewView.tsx';
-import { ThemeStudioView } from './views/ThemeStudioView.tsx';
+import { SettingsView } from './views/SettingsView.tsx';
 
 const HOTKEY_ROWS = [
-  ['1 – 4', 'Learn 选干扰项 / Review 评定（Again / Hard / Good）'],
-  ['Q / W', '播放美音（US）/ 英音（UK）单词发音'],
-  ['E', 'Review 呼出单句英文例句脚手架（自动按 Hard 防虚高）'],
-  ['D', '揭晓页切换助记 Tab（词根 / 派生 / 搭配 / 辨析 / 笔记）'],
-  ['F', 'Learn 标「熟」直接跳过'],
-  ['P', '全局循环切换主题包（极简纸感 / 暗黑 / 毛玻璃）'],
-  ['Esc', '退出输入框聚焦 / 关闭弹窗 / 返回首页'],
+  ['1 / 2 / 3', '复习：忘记了 / 模糊 / 认识（新学 2–3 阶：1 不认识 / 3 认识）'],
+  ['1 – 4', '新学 1 阶四选一'],
+  ['Space / Enter', '看答案 / 下一词'],
+  ['Q / W', '美音 / 英音发音'],
+  ['E', '提示一句例句（或提示中文）'],
+  ['D', '揭晓后切换助记标签'],
+  ['F', '标为熟词'],
+  ['S', '展开或收起悬浮手写草稿'],
+  ['P', '切换主题'],
+  ['Esc', '关闭浮层或返回首页'],
 ];
+
+const LOAD_SCENARIOS: readonly { id: LoadState; label: string }[] = [
+  { id: 'normal', label: '常规' },
+  { id: 'busy', label: '偏多' },
+  { id: 'backlog', label: '积压' },
+] as const;
 
 export function App() {
   const themes = useMoraUiStore((s) => s.themes);
@@ -43,18 +52,41 @@ export function App() {
   const activeWallpaper = useMoraUiStore(selectActiveWallpaper);
   const manualGlassAlpha = useMoraUiStore((s) => s.manualGlassAlpha);
   const viewportId = useMoraUiStore((s) => s.viewportId);
-  const showWorkbenchChrome = useMoraUiStore((s) => s.showWorkbenchChrome);
+  const showPreviewDock = useMoraUiStore((s) => s.showPreviewDock);
   const showHotkeysModal = useMoraUiStore((s) => s.showHotkeysModal);
   const route = useMoraUiStore((s) => s.route);
-  const unreadAgentInbox = useMoraUiStore((s) => s.unreadAgentInbox);
+  const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
+  const loadState = useMoraUiStore((s) => s.loadState);
+  const fontStyle = useMoraUiStore((s) => s.fontStyle);
+  const wordSize = useMoraUiStore((s) => s.wordSize);
 
   const setThemeById = useMoraUiStore((s) => s.setThemeById);
   const cycleTheme = useMoraUiStore((s) => s.cycleTheme);
-  const setWallpaperId = useMoraUiStore((s) => s.setWallpaperId);
   const setViewportId = useMoraUiStore((s) => s.setViewportId);
-  const toggleWorkbenchChrome = useMoraUiStore((s) => s.toggleWorkbenchChrome);
+  const setShowPreviewDock = useMoraUiStore((s) => s.setShowPreviewDock);
   const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
   const setRoute = useMoraUiStore((s) => s.setRoute);
+  const setLoadState = useMoraUiStore((s) => s.setLoadState);
+
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const [measured, setMeasured] = useState({ width: 1280, height: 800 });
+
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+
+    const update = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setMeasured({ width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    };
+
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
 
   const glassSolution = useMemo(
     () => computeActiveGlassSolution(activeTheme, activeWallpaper, manualGlassAlpha),
@@ -62,8 +94,8 @@ export function App() {
   );
 
   useEffect(() => {
-    applyThemeToCssVars(activeTheme, glassSolution);
-  }, [activeTheme, glassSolution]);
+    applyThemeToCssVars(activeTheme, glassSolution, { fontStyle, wordSize });
+  }, [activeTheme, glassSolution, fontStyle, wordSize]);
 
   const globalHotkeys = useMemo(
     () => ({
@@ -72,267 +104,243 @@ export function App() {
       onEsc: () => {
         if (showHotkeysModal) {
           setShowHotkeysModal(false);
+        } else if (showPreviewDock) {
+          setShowPreviewDock(false);
         }
       },
     }),
-    [cycleTheme, showHotkeysModal, setShowHotkeysModal],
+    [cycleTheme, showHotkeysModal, setShowHotkeysModal, showPreviewDock, setShowPreviewDock],
   );
 
   useMoraHotkeys(globalHotkeys, showHotkeysModal);
 
-  const viewport = VIEWPORT_PRESETS.find((v) => v.id === viewportId) ?? {
-    id: 'tablet' as const,
-    label: 'Android 平板横屏双栏',
-    shortLabel: '平板双栏 1160',
-    width: 1160,
-    height: 760,
-  };
-  const layout = computeLayoutMetrics(viewport.width, viewport.height);
+  const viewport =
+    VIEWPORT_PRESETS.find((v) => v.id === viewportId) ?? VIEWPORT_PRESETS[3] ?? VIEWPORT_PRESETS[0];
+
+  const layout = computeLayoutMetrics(measured.width, measured.height);
   const isGlass = activeTheme.mode === 'wallpaper-glass' && activeTheme.glass.enabled;
   const isStudyRoute = route === 'learn' || route === 'review';
+  const isCompact = layout.tier === 'compact';
 
   const navTab =
-    route === 'content' ? 'content' : route === 'studio' ? 'studio' : ('home' as const);
+    route === 'content' ? 'content' : route === 'settings' ? 'settings' : ('home' as const);
 
   const frameStyle =
     viewportId === 'desktop'
-      ? { width: '100%', minHeight: showWorkbenchChrome ? 'calc(100vh - 76px)' : '100vh' }
+      ? { width: '100%', height: '100dvh' }
       : {
-          width: `${viewport.width}px`,
-          minHeight: `${viewport.height}px`,
+          width: `min(${viewport?.width ?? 390}px, calc(100vw - 32px))`,
+          height: `min(${viewport?.height ?? 844}px, calc(100dvh - 32px))`,
         };
 
   return (
-    <div className={`mora-preview-root ${isGlass ? 'is-glass' : ''}`}>
-      {showWorkbenchChrome ? (
-        <header className="mora-workbench-bar">
-          <div className="mora-wb-brand">
-            <span className="mora-logo-mark" aria-hidden="true">
-              <span />
-              <span />
-            </span>
-            <strong>Mora 词拍</strong>
-            <span className="mora-wb-badge">UI & Theme v1 Preview</span>
-          </div>
-
-          <div className="mora-wb-group">
-            {VIEWPORT_PRESETS.map((vp) => {
-              const Icon =
-                vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
-              return (
-                <button
-                  key={vp.id}
-                  type="button"
-                  className={`mora-wb-pill ${viewportId === vp.id ? 'is-active' : ''}`}
-                  onClick={() => setViewportId(vp.id)}
-                  title={vp.label}
-                >
-                  <Icon size={13} strokeWidth={1.8} />
-                  <span>{vp.shortLabel}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="mora-wb-group">
-            {themes.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`mora-wb-pill ${activeTheme.id === t.id ? 'is-active' : ''}`}
-                onClick={() => setThemeById(t.id)}
-              >
-                {t.name}
-              </button>
-            ))}
-          </div>
-
-          {isGlass && (
-            <div className="mora-wb-group">
-              {WALLPAPER_PRESETS.map((wp) => (
-                <button
-                  key={wp.id}
-                  type="button"
-                  className={`mora-wb-wp-dot ${activeWallpaper.id === wp.id ? 'is-active' : ''}`}
-                  style={{ background: wp.cssBackdrop }}
-                  onClick={() => setWallpaperId(wp.id)}
-                  title={`壁纸：${wp.name}`}
-                />
-              ))}
-            </div>
-          )}
-
-          <div className="mora-wb-actions">
-            <button
-              type="button"
-              className="mora-wb-icon-btn"
-              onClick={() => setShowHotkeysModal(true)}
-              title="快捷键一览 (?)"
-            >
-              <Keyboard size={15} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="mora-wb-icon-btn"
-              onClick={toggleWorkbenchChrome}
-              title="隐藏预览工具条进入沉浸体验"
-            >
-              <EyeOff size={15} strokeWidth={1.75} />
-            </button>
-          </div>
-        </header>
-      ) : (
-        <button
-          type="button"
-          className="mora-restore-chrome-btn"
-          onClick={toggleWorkbenchChrome}
-          title="展开预览与主题切换工具条"
-        >
-          <SlidersHorizontal size={14} strokeWidth={1.8} />
-          <span>预览控制条</span>
-        </button>
-      )}
-
-      <main className={`mora-stage-outer ${viewportId === 'desktop' ? 'is-full' : ''}`}>
+    <div
+      className={`mora-stage-root ${viewportId === 'desktop' ? 'is-desktop-full' : 'is-device-preview'}`}
+    >
+      <div
+        ref={frameRef}
+        className={`mora-app-frame mora-tier--${layout.tier} ${viewportId === 'desktop' ? 'is-full' : ''} ${isGlass ? 'is-glass' : ''}`}
+        style={{
+          ...frameStyle,
+          background: isGlass ? activeWallpaper.cssBackdrop : 'var(--mora-bg-canvas)',
+        }}
+      >
         <div
-          className={`mora-app-frame mora-tier--${layout.tier} ${viewportId === 'desktop' ? 'is-desktop-full' : ''}`}
-          style={{
-            ...frameStyle,
-            background: isGlass ? activeWallpaper.cssBackdrop : 'var(--mora-bg-canvas)',
-          }}
+          className={`mora-app-shell ${!isStudyRoute && layout.hasRail ? 'has-rail' : 'has-bottom-nav'}`}
         >
-          {isGlass && <div className="mora-wallpaper-grain" aria-hidden="true" />}
+          {!isStudyRoute && layout.hasRail && (
+            <nav className="mora-side-rail" aria-label="主导航">
+              <button
+                type="button"
+                className="mora-rail-brand"
+                onClick={() => setRoute('home')}
+                title="Mora"
+                aria-label="Mora 首页"
+              >
+                <BrandMark size={22} />
+              </button>
 
-          <div className={`mora-app-shell ${layout.isDualPane ? 'has-rail' : 'has-bottom-nav'}`}>
-            {layout.isDualPane && (
-              <nav className="mora-side-rail" aria-label="主导航">
+              <div className="mora-rail-items">
                 <button
                   type="button"
-                  className="mora-rail-brand"
-                  onClick={() => setRoute('home')}
-                  title="Mora 词拍"
-                >
-                  <span className="mora-logo-mark" aria-hidden="true">
-                    <span />
-                    <span />
-                  </span>
-                </button>
-
-                <div className="mora-rail-items">
-                  <button
-                    type="button"
-                    className={`mora-nav-btn ${navTab === 'home' ? 'is-active' : ''}`}
-                    onClick={() => setRoute('home')}
-                    title="首页"
-                  >
-                    <Home size={19} strokeWidth={1.75} />
-                    <span>首页</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`mora-nav-btn ${navTab === 'content' ? 'is-active' : ''}`}
-                    onClick={() => setRoute('content')}
-                    title="我的内容"
-                  >
-                    <span className="mora-nav-icon-wrap">
-                      <BookOpen size={19} strokeWidth={1.75} />
-                      {unreadAgentInbox && <span className="mora-calm-dot" aria-hidden="true" />}
-                    </span>
-                    <span>内容</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`mora-nav-btn ${navTab === 'studio' ? 'is-active' : ''}`}
-                    onClick={() => setRoute('studio')}
-                    title="主题与偏好"
-                  >
-                    <Palette size={19} strokeWidth={1.75} />
-                    <span>主题</span>
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  className="mora-rail-kbd"
-                  onClick={cycleTheme}
-                  title="快速切主题 (快捷键 P)"
-                >
-                  P
-                </button>
-              </nav>
-            )}
-
-            <div className="mora-app-viewport">
-              {route === 'home' && <HomeView isDualPane={layout.isDualPane} />}
-              {route === 'learn' && <LearnView isDualPane={layout.isDualPane} />}
-              {route === 'review' && <ReviewView isDualPane={layout.isDualPane} />}
-              {route === 'content' && <ContentInboxView isDualPane={layout.isDualPane} />}
-              {route === 'studio' && <ThemeStudioView isDualPane={layout.isDualPane} />}
-            </div>
-
-            {!layout.isDualPane && !isStudyRoute && (
-              <nav className="mora-bottom-nav" aria-label="底部导航">
-                <button
-                  type="button"
-                  className={`mora-nav-btn ${navTab === 'home' ? 'is-active' : ''}`}
+                  className={`mora-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
                   onClick={() => setRoute('home')}
                 >
-                  <Home size={20} strokeWidth={1.75} />
+                  <Home size={19} strokeWidth={1.65} />
                   <span>首页</span>
                 </button>
                 <button
                   type="button"
-                  className={`mora-nav-btn ${navTab === 'content' ? 'is-active' : ''}`}
+                  className={`mora-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
                   onClick={() => setRoute('content')}
                 >
                   <span className="mora-nav-icon-wrap">
-                    <BookOpen size={20} strokeWidth={1.75} />
-                    {unreadAgentInbox && <span className="mora-calm-dot" aria-hidden="true" />}
+                    <BookOpen size={19} strokeWidth={1.65} />
+                    {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
                   </span>
-                  <span>我的内容</span>
+                  <span>内容</span>
                 </button>
                 <button
                   type="button"
-                  className={`mora-nav-btn ${navTab === 'studio' ? 'is-active' : ''}`}
-                  onClick={() => setRoute('studio')}
+                  className={`mora-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
+                  onClick={() => setRoute('settings')}
                 >
-                  <Palette size={20} strokeWidth={1.75} />
-                  <span>主题与偏好</span>
+                  <Settings size={19} strokeWidth={1.65} />
+                  <span>设置</span>
                 </button>
-              </nav>
-            )}
-          </div>
-        </div>
-      </main>
+              </div>
+            </nav>
+          )}
 
-      {showHotkeysModal && (
-        <div
-          className="mora-modal-backdrop"
-          role="dialog"
-          aria-modal="true"
-          aria-label="桌面键盘快捷键一览"
-        >
-          <button
-            type="button"
-            className="mora-modal-scrim-btn"
-            aria-label="关闭快捷键弹窗"
-            onClick={() => setShowHotkeysModal(false)}
-          />
-          <div className="mora-modal-card">
-            <header className="mora-modal-head">
-              <strong>桌面全键盘快捷键（带焦点隔离防误触）</strong>
+          <div className="mora-app-content">
+            {route === 'home' && <HomeView />}
+            {route === 'learn' && <LearnView isCompact={isCompact} />}
+            {route === 'review' && <ReviewView isCompact={isCompact} />}
+            {route === 'content' && <ContentInboxView />}
+            {route === 'settings' && <SettingsView />}
+          </div>
+
+          {!isStudyRoute && !layout.hasRail && (
+            <nav className="mora-bottom-nav" aria-label="主导航">
               <button
                 type="button"
-                className="mora-icon-pill"
-                onClick={() => setShowHotkeysModal(false)}
+                className={`mora-bottom-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
+                onClick={() => setRoute('home')}
               >
-                <X size={15} strokeWidth={1.75} />
+                <Home size={20} strokeWidth={1.65} />
+                <span>首页</span>
               </button>
-            </header>
+              <button
+                type="button"
+                className={`mora-bottom-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
+                onClick={() => setRoute('content')}
+              >
+                <span className="mora-nav-icon-wrap">
+                  <BookOpen size={20} strokeWidth={1.65} />
+                  {unreadArticle && <span className="mora-calm-dot" aria-hidden="true" />}
+                </span>
+                <span>内容</span>
+              </button>
+              <button
+                type="button"
+                className={`mora-bottom-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
+                onClick={() => setRoute('settings')}
+              >
+                <Settings size={20} strokeWidth={1.65} />
+                <span>设置</span>
+              </button>
+            </nav>
+          )}
+        </div>
+      </div>
+
+      {/* Unobtrusive floating preview dock for switching device frames & themes during review */}
+      <div className="mora-preview-dock-wrap">
+        {showPreviewDock && (
+          <div className="mora-preview-popover" role="dialog" aria-label="预览视口与主题">
+            <div className="mora-preview-pop-head">
+              <span>预览切换</span>
+              <button
+                type="button"
+                className="mora-icon-btn"
+                onClick={() => setShowPreviewDock(false)}
+                aria-label="关闭预览面板"
+              >
+                <X size={15} strokeWidth={1.7} />
+              </button>
+            </div>
+
+            <div className="mora-preview-section">
+              <span className="mora-preview-label">视口比例</span>
+              <div className="mora-preview-pills">
+                {VIEWPORT_PRESETS.map((vp) => {
+                  const Icon =
+                    vp.id === 'compact' ? Smartphone : vp.id === 'desktop' ? Monitor : Tablet;
+                  return (
+                    <button
+                      key={vp.id}
+                      type="button"
+                      className={`mora-preview-pill ${viewportId === vp.id ? 'is-active' : ''}`}
+                      onClick={() => setViewportId(vp.id)}
+                    >
+                      <Icon size={13} strokeWidth={1.7} />
+                      <span>{vp.shortLabel}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mora-preview-section">
+              <span className="mora-preview-label">主题</span>
+              <div className="mora-preview-pills">
+                {themes.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`mora-preview-pill ${activeTheme.id === t.id ? 'is-active' : ''}`}
+                    onClick={() => setThemeById(t.id)}
+                  >
+                    {t.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="mora-preview-section">
+              <span className="mora-preview-label">模拟词量</span>
+              <div className="mora-preview-pills">
+                {LOAD_SCENARIOS.map((sc) => (
+                  <button
+                    key={sc.id}
+                    type="button"
+                    className={`mora-preview-pill ${loadState === sc.id ? 'is-active' : ''}`}
+                    onClick={() => setLoadState(sc.id)}
+                  >
+                    {sc.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="mora-preview-trigger"
+          onClick={() => setShowPreviewDock(!showPreviewDock)}
+          title="切换设备比例与主题"
+          aria-label="切换设备比例与主题"
+        >
+          <SlidersHorizontal size={14} strokeWidth={1.75} />
+          <span>{viewport?.shortLabel}</span>
+        </button>
+      </div>
+
+      {showHotkeysModal && (
+        <div className="mora-modal-backdrop">
+          <button
+            type="button"
+            className="mora-modal-scrim"
+            onClick={() => setShowHotkeysModal(false)}
+            aria-label="关闭快捷键说明"
+          />
+          <div className="mora-modal-card" role="dialog" aria-modal="true" aria-label="快捷键说明">
+            <div className="mora-modal-header">
+              <strong>键盘快捷键</strong>
+              <button
+                type="button"
+                className="mora-icon-btn"
+                onClick={() => setShowHotkeysModal(false)}
+                aria-label="关闭"
+              >
+                <X size={16} strokeWidth={1.7} />
+              </button>
+            </div>
             <div className="mora-hotkey-table">
               {HOTKEY_ROWS.map(([key, desc]) => (
                 <div key={key} className="mora-hotkey-row">
-                  <kbd className="mora-kbd-badge">{key}</kbd>
+                  <kbd>{key}</kbd>
                   <span>{desc}</span>
                 </div>
               ))}
