@@ -11,6 +11,7 @@ import { generateUuidV7 } from '@mora/core/sync';
 import { MoraBridgeError } from '../config/errors.ts';
 import type { NodeSqliteExecutor } from '../db/nodeSqliteExecutor.ts';
 import type { UserRepo } from '../db/userRepo.ts';
+import { getWordsSchemaCaps, resolvePosDefsWithFallback } from '../db/wordsSchemaCompat.ts';
 import type { LemmaService } from '../services/lemma.service.ts';
 import type { SyncCoordinator } from '../sync/coordinator.ts';
 
@@ -327,6 +328,13 @@ export async function exportAnkiApkg(params: {
           due_at: number | null;
         }>(`SELECT word_id, state, stability, difficulty, reps, lapses, due_at FROM fsrs_cards;`);
 
+    const wordsCaps = await getWordsSchemaCaps(params.wordsDb);
+    const bwCols = [
+      'word',
+      'phonetic_us',
+      'pos_defs_json',
+      ...(wordsCaps.hasDomainNotes ? ['domain_notes_json'] : []),
+    ].join(', ');
     const cardsToPack: Parameters<typeof initAnkiCollectionSqlite>[1]['cards'] = [];
     for (const r of cardRows) {
       let word = r.word_id;
@@ -339,14 +347,15 @@ export async function exportAnkiApkg(params: {
           word: string;
           phonetic_us: string | null;
           pos_defs_json: string;
-        }>(`SELECT word, phonetic_us, pos_defs_json FROM words WHERE id = ?;`, [bId]);
+          domain_notes_json?: string | null;
+        }>(`SELECT ${bwCols} FROM words WHERE id = ?;`, [bId]);
         if (bw) {
           word = bw.word;
           phUs = bw.phonetic_us ? `/${bw.phonetic_us}/` : '';
-          const parsed = JSON.parse(bw.pos_defs_json || '[]') as Array<{
-            pos?: string;
-            zh?: string;
-          }>;
+          const parsed = resolvePosDefsWithFallback(
+            bw.pos_defs_json,
+            wordsCaps.hasDomainNotes ? bw.domain_notes_json : null,
+          ).posDefs;
           defsHtml = parsed.map((d) => `${d.pos ?? ''} ${d.zh ?? ''}`).join('<br>');
           const ex = await params.wordsDb.queryOne<{ en_text: string; zh_text: string | null }>(
             `SELECT en_text, zh_text FROM word_examples WHERE word_id = ? ORDER BY is_primary DESC LIMIT 1;`,

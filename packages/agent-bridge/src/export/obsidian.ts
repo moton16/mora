@@ -4,6 +4,11 @@ import { type GlobalWordId, parseBuiltinWordId, sha256Hex } from '@mora/core/dom
 import { CARD_STATE, createMoraFsrs6Engine } from '@mora/core/fsrs';
 import { MoraBridgeError } from '../config/errors.ts';
 import type { NodeSqliteExecutor } from '../db/nodeSqliteExecutor.ts';
+import {
+  getWordsSchemaCaps,
+  loadWordEnDefs,
+  resolvePosDefsWithFallback,
+} from '../db/wordsSchemaCompat.ts';
 import { loadSchedulerSettings } from '../services/diagnose.service.ts';
 
 const BEGIN_MARKER = '<!-- mora:begin -->';
@@ -266,6 +271,17 @@ export async function exportObsidianVault(
     if (lemma) exportedLemmas.add(lemma.toLowerCase());
   }
 
+  const wordsCaps = await getWordsSchemaCaps(opts.wordsDb);
+  const builtinWordCols = [
+    'word',
+    'phonetic_us',
+    'phonetic_uk',
+    'syllable_display',
+    'pos_defs_json',
+    'exchange_json',
+    ...(wordsCaps.hasDomainNotes ? ['domain_notes_json'] : []),
+  ].join(', ');
+
   for (const c of targetCards) {
     const isCustom = c.word_id.startsWith('c:');
     const bId = parseBuiltinWordId(c.word_id);
@@ -274,6 +290,7 @@ export async function exportObsidianVault(
     let phUk = '';
     let syllable = '';
     let posDefs: Array<{ pos?: string; zh?: string; is_key?: boolean }> = [];
+    let enDefs: Array<{ pos: string | null; def_en: string; register: string | null }> = [];
     let examples: Array<{ en_text: string; zh_text: string; source?: string }> = [];
     let etymLine = '';
     let aliases: string[] = [];
@@ -293,17 +310,19 @@ export async function exportObsidianVault(
         phonetic_uk: string | null;
         syllable_display: string;
         pos_defs_json: string;
+        domain_notes_json?: string | null;
         exchange_json: string | null;
-      }>(
-        `SELECT word, phonetic_us, phonetic_uk, syllable_display, pos_defs_json, exchange_json FROM words WHERE id = ?;`,
-        [bId],
-      );
+      }>(`SELECT ${builtinWordCols} FROM words WHERE id = ?;`, [bId]);
       if (!brow) continue;
       word = brow.word;
       phUs = brow.phonetic_us ? `/${brow.phonetic_us}/` : '';
       phUk = brow.phonetic_uk ? `/${brow.phonetic_uk}/` : '';
       syllable = brow.syllable_display;
-      posDefs = JSON.parse(brow.pos_defs_json || '[]');
+      posDefs = resolvePosDefsWithFallback(
+        brow.pos_defs_json,
+        wordsCaps.hasDomainNotes ? brow.domain_notes_json : null,
+      ).posDefs;
+      enDefs = await loadWordEnDefs(opts.wordsDb, wordsCaps, bId, 3);
       if (brow.exchange_json) {
         try {
           const exMap = JSON.parse(brow.exchange_json) as Record<string, string | string[]>;
@@ -410,6 +429,13 @@ export async function exportObsidianVault(
       '## 释义',
       ...posDefs.map((d) => `- **${d.pos ?? ''}** ${d.zh ?? ''}`),
     ];
+    if (enDefs.length > 0) {
+      controlledLines.push('', '## 英英释义');
+      for (const d of enDefs) {
+        const reg = d.register ? ` *(${d.register})*` : '';
+        controlledLines.push(`- **${d.pos ?? ''}**${reg} ${d.def_en}`);
+      }
+    }
     if (examples.length > 0) {
       controlledLines.push('', '## 例句');
       for (const ex of examples.slice(0, 4)) {

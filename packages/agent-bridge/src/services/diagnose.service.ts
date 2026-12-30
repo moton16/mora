@@ -16,6 +16,7 @@ import {
 import type { SyncStatus } from '@mora/core/sync';
 import { BRIDGE_LIMITS, MoraBridgeError } from '../config/errors.ts';
 import type { NodeSqliteExecutor } from '../db/nodeSqliteExecutor.ts';
+import { extractBriefMeaningWithFallback, getWordsSchemaCaps } from '../db/wordsSchemaCompat.ts';
 import type { SyncCoordinator } from '../sync/coordinator.ts';
 
 function resolvePresetFromDr(dr: number): RetentionPreset {
@@ -264,12 +265,12 @@ export class DiagnoseService {
         )
       ).map((r) => r.word_id),
     );
-    const noteWordIds = new Set(
-      (
-        await this.userDb.query<{ word_id: string }>(
-          `SELECT DISTINCT word_id FROM user_notes WHERE deleted_at IS NULL;`,
-        )
-      ).map((r) => r.word_id),
+    const noteRows = await this.userDb.query<{ word_id: string; origin: string }>(
+      `SELECT DISTINCT word_id, origin FROM user_notes WHERE deleted_at IS NULL;`,
+    );
+    const noteWordIds = new Set(noteRows.map((r) => r.word_id));
+    const agentNoteWordIds = new Set(
+      noteRows.filter((r) => r.origin === 'agent').map((r) => r.word_id),
     );
     const customMap = new Map(
       (
@@ -286,9 +287,26 @@ export class DiagnoseService {
 
     const builtinMeta = new Map<
       number,
-      { word: string; syllable_display: string | null; pos_defs_json: string }
+      {
+        word: string;
+        syllable_display: string | null;
+        pos_defs_json: string;
+        domain_notes_json?: string | null;
+        entry_type?: 'word' | 'phrase';
+        freq_stars?: number | null;
+      }
     >();
     if (this.wordsDb && cards.length > 0) {
+      const caps = await getWordsSchemaCaps(this.wordsDb);
+      const selectCols = [
+        'id',
+        'word',
+        'syllable_display',
+        'pos_defs_json',
+        ...(caps.hasDomainNotes ? ['domain_notes_json'] : []),
+        ...(caps.hasEntryType ? ['entry_type'] : []),
+        ...(caps.hasFreqStars ? ['freq_stars'] : []),
+      ].join(', ');
       const numericIds = cards
         .map((c) => parseBuiltinWordId(c.word_id))
         .filter((n): n is number => n !== null);
@@ -300,30 +318,13 @@ export class DiagnoseService {
           word: string;
           syllable_display: string | null;
           pos_defs_json: string;
-        }>(
-          `SELECT id, word, syllable_display, pos_defs_json FROM words WHERE id IN (${ph});`,
-          chunk,
-        );
+          domain_notes_json?: string | null;
+          entry_type?: 'word' | 'phrase';
+          freq_stars?: number | null;
+        }>(`SELECT ${selectCols} FROM words WHERE id IN (${ph});`, chunk);
         for (const r of rows) builtinMeta.set(r.id, r);
       }
     }
-
-    const extractBriefMeaning = (posDefsJson: string | undefined): string => {
-      if (!posDefsJson) return '';
-      try {
-        const arr = JSON.parse(posDefsJson) as Array<{
-          pos?: string;
-          zh?: string;
-          meaning_zh?: string;
-        }>;
-        const first = arr[0];
-        if (!first) return '';
-        const zh = first.zh ?? first.meaning_zh ?? '';
-        return first.pos ? `${first.pos} ${zh}`.trim() : zh;
-      } catch {
-        return '';
-      }
-    };
 
     const keyword = params.keyword?.trim().toLowerCase();
     const matched = cards
@@ -334,7 +335,10 @@ export class DiagnoseService {
         const bRow = bId !== null ? builtinMeta.get(bId) : undefined;
         const word = cRow?.word ?? bRow?.word ?? card.word_id;
         const syllable = cRow?.syllable_display ?? bRow?.syllable_display ?? null;
-        const briefMeaning = extractBriefMeaning(cRow?.pos_defs_json ?? bRow?.pos_defs_json);
+        const briefMeaning = extractBriefMeaningWithFallback(
+          cRow?.pos_defs_json ?? bRow?.pos_defs_json,
+          bRow?.domain_notes_json ?? null,
+        );
         const retrievability =
           card.state === CARD_STATE.New
             ? 1
@@ -347,6 +351,8 @@ export class DiagnoseService {
           word_id: card.word_id,
           word,
           source: (isCustom ? 'custom' : 'builtin') as 'custom' | 'builtin',
+          entry_type: (bRow?.entry_type === 'phrase' ? 'phrase' : 'word') as 'word' | 'phrase',
+          freq_stars: bRow?.freq_stars ?? null,
           syllable_display: syllable,
           brief_meaning_zh: briefMeaning,
           state: card.state,
@@ -363,6 +369,7 @@ export class DiagnoseService {
           updated_at: card.updated_at,
           has_agent_overlay: overlayWordIds.has(card.word_id),
           has_user_note: noteWordIds.has(card.word_id),
+          has_agent_note: agentNoteWordIds.has(card.word_id),
         };
       })
       .filter((item) => {

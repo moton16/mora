@@ -22,30 +22,34 @@ export function generateAgentDeviceId(): DeviceId {
   return `agent-${crypto.randomBytes(4).toString('hex')}`;
 }
 
-export function readBridgeConfig(): Partial<BridgeConfig> {
-  const cfgPath = getBridgeConfigPath();
-  if (!fs.existsSync(cfgPath)) return {};
+export function readBridgeConfig(configPath = getBridgeConfigPath()): Partial<BridgeConfig> {
+  if (!fs.existsSync(configPath)) return {};
   try {
-    return JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as Partial<BridgeConfig>;
+    return JSON.parse(fs.readFileSync(configPath, 'utf8')) as Partial<BridgeConfig>;
   } catch {
     return {};
   }
 }
 
-export function writeBridgeConfig(config: BridgeConfig): string {
-  const cfgPath = getBridgeConfigPath();
-  fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
-  const tmpPath = `${cfgPath}.tmp`;
+export function writeBridgeConfig(
+  config: BridgeConfig,
+  configPath = getBridgeConfigPath(),
+): string {
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  const tmpPath = `${configPath}.tmp`;
   fs.writeFileSync(tmpPath, `${JSON.stringify(config, null, 2)}\n`, 'utf8');
-  fs.renameSync(tmpPath, cfgPath);
-  return cfgPath;
+  fs.renameSync(tmpPath, configPath);
+  return configPath;
 }
 
 export function loadOrInitBridgeConfig(
   dataDir: string,
   overrides?: Partial<BridgeConfig>,
+  options: { persist?: boolean; configPath?: string } = {},
 ): BridgeConfig {
-  const existing = readBridgeConfig();
+  const persist = options.persist ?? true;
+  const configPath = options.configPath ?? getBridgeConfigPath();
+  const existing = persist || options.configPath ? readBridgeConfig(configPath) : {};
   const deviceId =
     overrides?.deviceId && isValidDeviceId(overrides.deviceId)
       ? overrides.deviceId
@@ -65,8 +69,8 @@ export function loadOrInitBridgeConfig(
     webdavPassword: overrides?.webdavPassword ?? existing.webdavPassword,
   };
 
-  if (!existing.deviceId || overrides) {
-    writeBridgeConfig(merged);
+  if (persist && (!existing.deviceId || overrides)) {
+    writeBridgeConfig(merged, configPath);
   }
   return merged;
 }

@@ -1,17 +1,20 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { type GlobalWordId, isGlobalWordId } from '@mora/core/domain';
 import type { RetentionPreset } from '@mora/core/fsrs';
 import type { OverlayKind } from '@mora/core/sync';
 import { loadOrInitBridgeConfig, type SyncMode } from '../config/bridge-config.ts';
 import { CLI_EXIT_CODE, MoraBridgeError } from '../config/errors.ts';
-import { ensureDataLayout, resolveDataDir } from '../config/paths.ts';
+import { ensureDataLayout, resolveDataDir, resolveDataDirWithSource } from '../config/paths.ts';
 import { exportAnkiApkg, importAnkiApkg } from '../export/anki-apkg.ts';
 import { exportAnkiCsv, importAnkiCsv } from '../export/anki-csv.ts';
 import { exportObsidianVault } from '../export/obsidian.ts';
 import { runMcpServer } from '../mcp/index.ts';
 import { MoraBridgeRuntime } from '../runtime.ts';
 import type { ArticleType } from '../services/article.service.ts';
+import { exportMoraTutorSkill, MORA_TUTOR_SKILL_CONTENT } from '../skill/moraTutorSkill.ts';
 
 interface ParsedCli {
   positionals: string[];
@@ -40,6 +43,7 @@ function parseArgv(argv: string[]): ParsedCli {
     'preserve-progress',
     'stdio',
     'http',
+    'stdout',
     'help',
     'h',
   ]);
@@ -141,6 +145,8 @@ Usage:
   mora import csv <file.csv> [--book <id>]
   mora config init --data-dir <D:\\MoraData> [--obsidian-dir <path>] [--sync-mode on-write]
   mora config show
+  mora skill show
+  mora skill export [<path>] [--stdout]
   mora mcp [--stdio | --http --port 38417]
 `;
 
@@ -167,6 +173,22 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
     return CLI_EXIT_CODE.OK;
   }
 
+  if (cmd === 'skill') {
+    if (sub === 'show' || (sub === 'export' && (boolFlag(flags, 'stdout') || !positionals[2]))) {
+      process.stdout.write(MORA_TUTOR_SKILL_CONTENT);
+      return CLI_EXIT_CODE.OK;
+    }
+    if (sub === 'export' && positionals[2]) {
+      const res = exportMoraTutorSkill(positionals[2]);
+      printOutput(res, asJson, quiet);
+      return CLI_EXIT_CODE.OK;
+    }
+    throw new MoraBridgeError(
+      'INVALID_INPUT',
+      `Usage: mora skill show | mora skill export [<path>] [--stdout]`,
+    );
+  }
+
   if (cmd === 'config') {
     if (sub === 'init') {
       const dataDir = resolveDataDir({ explicitDataDir, allowSystemDrive });
@@ -184,10 +206,14 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
       return CLI_EXIT_CODE.OK;
     }
     if (sub === 'show') {
-      const dataDir = resolveDataDir({ explicitDataDir, allowSystemDrive });
+      const { dataDir, source } = resolveDataDirWithSource({ explicitDataDir, allowSystemDrive });
       const cfg = loadOrInitBridgeConfig(dataDir);
       printOutput(
-        { ok: true, config: { ...cfg, webdavPassword: cfg.webdavPassword ? '***' : undefined } },
+        {
+          ok: true,
+          data_dir_source: source,
+          config: { ...cfg, webdavPassword: cfg.webdavPassword ? '***' : undefined },
+        },
         asJson,
         quiet,
       );
@@ -661,14 +687,16 @@ export async function runCli(argv: string[] = process.argv.slice(2)): Promise<nu
   }
 }
 
-const isDirectCli =
-  process.argv[1] &&
-  (process.argv[1].endsWith('cli\\index.ts') ||
-    process.argv[1].endsWith('cli/index.ts') ||
-    process.argv[1].endsWith('cli\\index.js') ||
-    process.argv[1].endsWith('cli/index.js'));
+function isDirectCliModule(): boolean {
+  if (!process.argv[1]) return false;
+  try {
+    return path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
 
-if (isDirectCli) {
+if (isDirectCliModule()) {
   runCli()
     .then((code) => {
       process.exit(code);

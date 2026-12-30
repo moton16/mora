@@ -1,10 +1,21 @@
 import type { SqlStatement } from '@mora/core/db';
-import { type DeviceId, type GlobalWordId, makeCustomWordId } from '@mora/core/domain';
+import {
+  type DeviceId,
+  type GlobalWordId,
+  isGlobalWordId,
+  makeCustomWordId,
+  parseBuiltinWordId,
+} from '@mora/core/domain';
 import { CARD_STATE, createMoraFsrs6Engine, createNewFsrsCard, DAY_MS } from '@mora/core/fsrs';
 import { generateUuidV7 } from '@mora/core/sync';
 import { BRIDGE_LIMITS, MoraBridgeError } from '../config/errors.ts';
 import type { NodeSqliteExecutor } from '../db/nodeSqliteExecutor.ts';
 import type { UserRepo } from '../db/userRepo.ts';
+import {
+  getWordsSchemaCaps,
+  loadWordEnDefs,
+  resolvePosDefsWithFallback,
+} from '../db/wordsSchemaCompat.ts';
 import type { SyncCoordinator } from '../sync/coordinator.ts';
 import { loadSchedulerSettings } from './diagnose.service.ts';
 import type { LemmaService } from './lemma.service.ts';
@@ -53,7 +64,49 @@ export class WordsService {
     const includeRelations = params.include_relations ?? true;
     const includeExamples = params.include_examples ?? true;
 
-    const resolved = await this.lemmaService.resolve(params.query);
+    const rawQuery = params.query.trim();
+    let resolved = await this.lemmaService.resolve(rawQuery);
+    if (!resolved.found && isGlobalWordId(rawQuery)) {
+      const bId = parseBuiltinWordId(rawQuery);
+      if (bId !== null && this.wordsDb) {
+        const w = await this.wordsDb.queryOne<{ id: number; word: string }>(
+          `SELECT id, word FROM words WHERE id = ?;`,
+          [bId],
+        );
+        if (w) {
+          resolved = {
+            found: true,
+            matchMode: 'exact',
+            source: 'builtin',
+            wordId: rawQuery,
+            numericId: w.id,
+            word: w.word,
+            normLemma: w.word.toLowerCase(),
+          };
+        }
+      } else if (rawQuery.startsWith('c:')) {
+        const c = await this.userDb.queryOne<{
+          word_id: string;
+          word: string;
+          norm_lemma: string;
+        }>(
+          `SELECT word_id, word, norm_lemma FROM custom_words WHERE word_id = ? AND deleted_at IS NULL;`,
+          [rawQuery],
+        );
+        if (c) {
+          resolved = {
+            found: true,
+            matchMode: 'custom',
+            source: 'custom',
+            wordId: c.word_id as GlobalWordId,
+            numericId: null,
+            word: c.word,
+            normLemma: c.norm_lemma,
+          };
+        }
+      }
+    }
+
     if (!resolved.found || !resolved.wordId) {
       return {
         ok: true as const,
@@ -66,6 +119,7 @@ export class WordsService {
         dictionary: null,
         overlays: [],
         notes: [],
+        dual_notes: { user_notes: [], agent_notes: [] },
       };
     }
 
@@ -105,6 +159,7 @@ export class WordsService {
 
     let dictionary: Record<string, unknown> | null = null;
     if (resolved.source === 'builtin' && resolved.numericId !== null && this.wordsDb) {
+      const caps = await getWordsSchemaCaps(this.wordsDb);
       const wRow = await this.wordsDb.queryOne<{
         id: number;
         word: string;
@@ -113,12 +168,20 @@ export class WordsService {
         syllable_display: string;
         primary_pos: string | null;
         pos_defs_json: string;
+        domain_notes_json?: string | null;
+        entry_type?: 'word' | 'phrase';
+        freq_stars?: number | null;
         tags: string | null;
         frq_rank: number | null;
         family_root_id: string | null;
       }>(`SELECT * FROM words WHERE id = ?;`, [resolved.numericId]);
 
       if (wRow) {
+        const { posDefs, domainNotes, usedDomainFallback } = resolvePosDefsWithFallback(
+          wRow.pos_defs_json,
+          caps.hasDomainNotes ? wRow.domain_notes_json : null,
+        );
+        const enDefs = await loadWordEnDefs(this.wordsDb, caps, resolved.numericId);
         const etym = await this.wordsDb.queryOne<Record<string, unknown>>(
           `SELECT origin_lang, morphemes_json, etymology_chain_json, raw_etymology_en, root_key
            FROM word_etymology_sa WHERE word_id = ?;`,
@@ -144,7 +207,12 @@ export class WordsService {
 
         dictionary = {
           ...wRow,
-          pos_defs: JSON.parse(wRow.pos_defs_json),
+          entry_type: caps.hasEntryType && wRow.entry_type === 'phrase' ? 'phrase' : 'word',
+          freq_stars: caps.hasFreqStars ? (wRow.freq_stars ?? null) : null,
+          pos_defs: posDefs,
+          domain_notes: domainNotes,
+          used_domain_fallback: usedDomainFallback,
+          en_defs: enDefs,
           etymology: etym ?? null,
           examples,
           relations,
@@ -158,7 +226,11 @@ export class WordsService {
       if (cRow) {
         dictionary = {
           ...cRow,
+          entry_type: 'word',
+          freq_stars: null,
           pos_defs: JSON.parse(String(cRow.pos_defs_json ?? '[]')),
+          domain_notes: null,
+          en_defs: [],
         };
       }
     }
@@ -171,7 +243,13 @@ export class WordsService {
       [resolved.wordId],
     );
 
-    const notes = await this.userDb.query<Record<string, unknown>>(
+    const notes = await this.userDb.query<{
+      id: string;
+      content_md: string;
+      origin: string;
+      conflict_of_id: string | null;
+      updated_at: number;
+    }>(
       `SELECT id, content_md, origin, conflict_of_id, updated_at
        FROM user_notes
        WHERE word_id = ? AND deleted_at IS NULL
@@ -190,6 +268,10 @@ export class WordsService {
       dictionary,
       overlays: overlays.map((o) => ({ ...o, payload: JSON.parse(String(o.payload_json)) })),
       notes,
+      dual_notes: {
+        user_notes: notes.filter((n) => n.origin === 'user'),
+        agent_notes: notes.filter((n) => n.origin === 'agent'),
+      },
     };
   }
 

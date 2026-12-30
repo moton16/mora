@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import { parseBuiltinWordId } from '@mora/core/domain';
 import type { NodeSqliteExecutor } from '../db/nodeSqliteExecutor.ts';
+import { getWordsSchemaCaps, resolvePosDefsWithFallback } from '../db/wordsSchemaCompat.ts';
 import type { WordsService } from '../services/words.service.ts';
 
 function escapeCsvCell(val: string, sep: string): string {
@@ -75,6 +76,17 @@ export async function exportAnkiCsv(params: {
     ].join('\t'),
   ];
 
+  const wordsCaps = await getWordsSchemaCaps(params.wordsDb);
+  const bwCols = [
+    'word',
+    'phonetic_us',
+    'phonetic_uk',
+    'syllable_display',
+    'pos_defs_json',
+    'tags',
+    ...(wordsCaps.hasDomainNotes ? ['domain_notes_json'] : []),
+  ].join(', ');
+
   let count = 0;
   for (const c of cards) {
     let word = c.word_id;
@@ -114,18 +126,19 @@ export async function exportAnkiCsv(params: {
         phonetic_uk: string | null;
         syllable_display: string;
         pos_defs_json: string;
+        domain_notes_json?: string | null;
         tags: string | null;
-      }>(
-        `SELECT word, phonetic_us, phonetic_uk, syllable_display, pos_defs_json, tags FROM words WHERE id = ?;`,
-        [bId],
-      );
+      }>(`SELECT ${bwCols} FROM words WHERE id = ?;`, [bId]);
       if (!bw) continue;
       word = bw.word;
       phUs = bw.phonetic_us ? `/${bw.phonetic_us}/` : '';
       phUk = bw.phonetic_uk ? `/${bw.phonetic_uk}/` : '';
       syl = bw.syllable_display;
       tags = bw.tags || 'mora';
-      const parsed = JSON.parse(bw.pos_defs_json || '[]') as Array<{ pos?: string; zh?: string }>;
+      const parsed = resolvePosDefsWithFallback(
+        bw.pos_defs_json,
+        wordsCaps.hasDomainNotes ? bw.domain_notes_json : null,
+      ).posDefs;
       posDefs = parsed.map((d) => `${d.pos ?? ''} ${d.zh ?? ''}`.trim()).join('<br>');
 
       const ex = await params.wordsDb.queryOne<{ en_text: string; zh_text: string | null }>(
@@ -150,10 +163,16 @@ export async function exportAnkiCsv(params: {
       }
     }
 
-    const note = await params.userDb.queryOne<{ content_md: string }>(
-      `SELECT content_md FROM user_notes WHERE word_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1;`,
+    const noteRows = await params.userDb.query<{ content_md: string; origin: string }>(
+      `SELECT content_md, origin FROM user_notes
+       WHERE word_id = ? AND deleted_at IS NULL
+       ORDER BY CASE WHEN origin = 'user' THEN 0 ELSE 1 END, updated_at DESC;`,
       [c.word_id],
     );
+    const notesText =
+      noteRows.length <= 1
+        ? (noteRows[0]?.content_md ?? '')
+        : noteRows.map((n) => `[${n.origin}] ${n.content_md}`).join('<br>');
 
     const cells = [
       c.word_id,
@@ -165,7 +184,7 @@ export async function exportAnkiCsv(params: {
       exEn,
       exZh,
       rootChain,
-      note?.content_md ?? '',
+      notesText,
       tags,
     ].map((cell) => escapeCsvCell(cell, '\t'));
     rows.push(cells.join('\t'));

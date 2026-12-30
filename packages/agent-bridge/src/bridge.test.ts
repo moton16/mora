@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -8,15 +9,21 @@ import { HlcClock, SYNC_PROTOCOL_VERSION } from '@mora/core/sync';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   convertArticleMarkdownForObsidian,
+  createMcpHttpRequestHandler,
   createMoraMcpServer,
   exportAnkiApkg,
   exportAnkiCsv,
+  exportMoraTutorSkill,
   exportObsidianVault,
   importAnkiApkg,
   importAnkiCsv,
+  isBearerAuthorized,
+  MORA_TUTOR_SKILL_CONTENT,
   type MoraBridgeError,
   MoraBridgeRuntime,
   NodeSqliteExecutor,
+  resolveDataDirWithSource,
+  resolveOrCreateMcpToken,
 } from './index.ts';
 
 function createTempWordsDb(dir: string): string {
@@ -142,6 +149,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       dataDir,
       allowSystemDrive: true,
       syncMode: 'none',
+      persistConfig: false,
     });
 
     try {
@@ -203,6 +211,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       dataDir,
       allowSystemDrive: true,
       syncMode: 'none',
+      persistConfig: false,
     });
 
     try {
@@ -236,6 +245,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       dataDir,
       allowSystemDrive: true,
       syncMode: 'none',
+      persistConfig: false,
     });
 
     try {
@@ -329,6 +339,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       dataDir,
       allowSystemDrive: true,
       syncMode: 'none',
+      persistConfig: false,
     });
 
     try {
@@ -419,6 +430,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       dataDir,
       allowSystemDrive: true,
       syncMode: 'none',
+      persistConfig: false,
     });
 
     try {
@@ -454,6 +466,7 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
         dataDir: dataDir2,
         allowSystemDrive: true,
         syncMode: 'none',
+        persistConfig: false,
       });
       try {
         const imp = await importAnkiApkg({
@@ -503,6 +516,369 @@ describe('@mora/agent-bridge Phase 2 integration', () => {
       const v2 = await reader.getDataVersion();
       expect(v2).toBeGreaterThan(v1);
       await reader.close();
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('resolves data directory in priority order with friendly CONFIG_MISSING guidance', () => {
+    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'mora-paths-test-'));
+    tempDirs.push(tmpRoot);
+    const prevEnv = process.env.MORA_DATA_DIR;
+    try {
+      delete process.env.MORA_DATA_DIR;
+
+      const desktopCfg = path.join(tmpRoot, 'data-dir.json');
+      const bridgeCfg = path.join(tmpRoot, 'bridge.json');
+      const fakeDDrive = path.join(tmpRoot, 'FakeMoraData');
+
+      // Nothing configured -> friendly CONFIG_MISSING
+      expect(() =>
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toThrow(/未找到 Mora 数据目录/);
+
+      // Fallback to existing default D:\MoraData
+      fs.mkdirSync(fakeDDrive, { recursive: true });
+      expect(
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(fakeDDrive), source: 'default_d_drive' });
+
+      // Stale bridge.json pointing to non-existent dir falls through to existing D:\MoraData
+      const staleData = path.join(tmpRoot, 'DeletedDir');
+      fs.writeFileSync(bridgeCfg, JSON.stringify({ dataDir: staleData }), 'utf8');
+      expect(
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(fakeDDrive), source: 'default_d_drive' });
+
+      // Existing bridge config beats default D drive
+      const bridgeData = path.join(tmpRoot, 'BridgeData');
+      fs.mkdirSync(bridgeData, { recursive: true });
+      fs.writeFileSync(bridgeCfg, JSON.stringify({ dataDir: bridgeData }), 'utf8');
+      expect(
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(bridgeData), source: 'bridge_config' });
+
+      // Desktop config beats bridge config
+      const desktopData = path.join(tmpRoot, 'DesktopData');
+      fs.writeFileSync(desktopCfg, JSON.stringify({ data_dir: desktopData }), 'utf8');
+      expect(
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(desktopData), source: 'desktop_config' });
+
+      // Env beats desktop config
+      const envData = path.join(tmpRoot, 'EnvData');
+      process.env.MORA_DATA_DIR = envData;
+      expect(
+        resolveDataDirWithSource({
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(envData), source: 'env' });
+
+      // Explicit beats env
+      const explicitData = path.join(tmpRoot, 'ExplicitData');
+      expect(
+        resolveDataDirWithSource({
+          explicitDataDir: explicitData,
+          allowSystemDrive: true,
+          desktopConfigPath: desktopCfg,
+          bridgeConfigPath: bridgeCfg,
+          defaultWinDataDir: fakeDDrive,
+        }),
+      ).toEqual({ dataDir: path.resolve(explicitData), source: 'explicit' });
+    } finally {
+      if (prevEnv === undefined) delete process.env.MORA_DATA_DIR;
+      else process.env.MORA_DATA_DIR = prevEnv;
+    }
+  });
+
+  it('persists HTTP MCP token and serves concurrent HTTP requests without cross-talk', async () => {
+    const dataDir = makeTempDataDir();
+    const stateDir = path.join(dataDir, 'state');
+    const prevToken = process.env.MORA_MCP_TOKEN;
+
+    try {
+      delete process.env.MORA_MCP_TOKEN;
+      const t1 = resolveOrCreateMcpToken(stateDir);
+      const t2 = resolveOrCreateMcpToken(stateDir);
+      expect(t1.source).toBe('file');
+      expect(t2.source).toBe('file');
+      expect(t1.token).toBe(t2.token);
+      expect(isBearerAuthorized(`Bearer ${t1.token}`, t1.token)).toBe(true);
+      expect(isBearerAuthorized('Bearer wrong', t1.token)).toBe(false);
+
+      process.env.MORA_MCP_TOKEN = 'fixed-desktop-managed-token';
+      const tEnv = resolveOrCreateMcpToken(stateDir);
+      expect(tEnv).toEqual({ token: 'fixed-desktop-managed-token', source: 'env' });
+
+      const runtime = await MoraBridgeRuntime.create({
+        dataDir,
+        allowSystemDrive: true,
+        syncMode: 'none',
+        persistConfig: false,
+      });
+      const httpServer = http.createServer((req, res) => {
+        void createMcpHttpRequestHandler(runtime, tEnv.token)(req, res);
+      });
+      await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+
+      try {
+        const addr = httpServer.address();
+        if (!addr || typeof addr === 'string') throw new Error('Failed to bind ephemeral port');
+        const url = `http://127.0.0.1:${addr.port}/mcp`;
+
+        // Unauthorized rejected with 401
+        const unauth = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'tools/list', params: {} }),
+        });
+        expect(unauth.status).toBe(401);
+
+        const parseMcpBody = async (res: Response): Promise<Record<string, unknown>> => {
+          const ct = res.headers.get('content-type') ?? '';
+          const text = await res.text();
+          if (ct.includes('text/event-stream')) {
+            const dataLine = text
+              .split(/\r?\n/)
+              .find((l) => l.startsWith('data:'))
+              ?.slice(5)
+              .trim();
+            return JSON.parse(dataLine ?? '{}') as Record<string, unknown>;
+          }
+          return JSON.parse(text) as Record<string, unknown>;
+        };
+
+        const postMcp = async (id: number, method: string, params: Record<string, unknown>) => {
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${tEnv.token}`,
+              'Content-Type': 'application/json',
+              Accept: 'application/json, text/event-stream',
+            },
+            body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
+          });
+          expect(res.status).toBe(200);
+          return parseMcpBody(res);
+        };
+
+        // Fire 4 concurrent stateless requests (2 tool calls + tools/list + resources/list)
+        const [rTools, rRes, rLookup1, rLookup2] = await Promise.all([
+          postMcp(101, 'tools/list', {}),
+          postMcp(102, 'resources/list', {}),
+          postMcp(103, 'tools/call', {
+            name: 'mora_lookup_word',
+            arguments: { query: 'deposit' },
+          }),
+          postMcp(104, 'tools/call', {
+            name: 'mora_lookup_word',
+            arguments: { query: 'word1' },
+          }),
+        ]);
+
+        expect(rTools.id).toBe(101);
+        expect(rRes.id).toBe(102);
+        expect(rLookup1.id).toBe(103);
+        expect(rLookup2.id).toBe(104);
+
+        const tools = ((rTools.result as { tools?: Array<{ name: string }> })?.tools ?? []).map(
+          (t) => t.name,
+        );
+        expect(tools.length).toBe(20);
+        for (const name of tools) {
+          expect(MORA_TUTOR_SKILL_CONTENT).toContain(`\`${name}\``);
+        }
+
+        const resources = (
+          (rRes.result as { resources?: Array<{ uri: string }> })?.resources ?? []
+        ).map((r) => r.uri);
+        for (const uri of resources) {
+          expect(MORA_TUTOR_SKILL_CONTENT).toContain(`\`${uri}\``);
+        }
+        expect(MORA_TUTOR_SKILL_CONTENT).toContain('`mora://words/{word}`');
+        expect(MORA_TUTOR_SKILL_CONTENT).toContain('`mora://articles/{id}`');
+
+        const s1 = (rLookup1.result as { structuredContent?: { word?: string } })
+          ?.structuredContent;
+        const s2 = (rLookup2.result as { structuredContent?: { word?: string } })
+          ?.structuredContent;
+        expect(s1?.word).toBe('deposit');
+        expect(s2?.word).toBe('word1');
+
+        // Verify skill export creates SKILL.md inside target directory
+        const skillDir = path.join(dataDir, 'exported-skill');
+        const exported = exportMoraTutorSkill(skillDir);
+        expect(exported.path).toBe(path.join(skillDir, 'SKILL.md'));
+        expect(fs.readFileSync(exported.path, 'utf8')).toBe(MORA_TUTOR_SKILL_CONTENT);
+      } finally {
+        await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+        await runtime.close();
+      }
+    } finally {
+      if (prevToken === undefined) delete process.env.MORA_MCP_TOKEN;
+      else process.env.MORA_MCP_TOKEN = prevToken;
+    }
+  });
+
+  it('supports extended words.db columns (entry_type, domain_notes_json, word_en_defs_sa) and multiple notes', async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mora-ext-words-'));
+    tempDirs.push(dataDir);
+    const db = new DatabaseSync(path.join(dataDir, 'words.db'));
+    db.exec(`
+      CREATE TABLE words (
+        id INTEGER PRIMARY KEY,
+        word TEXT NOT NULL,
+        phonetic_us TEXT,
+        phonetic_uk TEXT,
+        syllable_display TEXT NOT NULL,
+        primary_pos TEXT,
+        pos_defs_json TEXT NOT NULL,
+        domain_notes_json TEXT,
+        entry_type TEXT NOT NULL DEFAULT 'word',
+        freq_stars INTEGER,
+        exchange_json TEXT,
+        tags TEXT,
+        frq_rank INTEGER,
+        family_root_id TEXT
+      );
+      CREATE TABLE word_examples (
+        id INTEGER PRIMARY KEY,
+        word_id INTEGER NOT NULL,
+        en_text TEXT NOT NULL,
+        zh_text TEXT,
+        sense_pos TEXT,
+        register_score REAL,
+        is_primary INTEGER DEFAULT 0,
+        source TEXT NOT NULL,
+        license_tag TEXT NOT NULL
+      );
+      CREATE TABLE word_etymology_sa (
+        word_id INTEGER PRIMARY KEY,
+        origin_lang TEXT,
+        morphemes_json TEXT,
+        etymology_chain_json TEXT,
+        raw_etymology_en TEXT,
+        root_key TEXT,
+        source TEXT,
+        license_tag TEXT
+      );
+      CREATE TABLE word_relations (
+        id INTEGER PRIMARY KEY,
+        word_id INTEGER NOT NULL,
+        rel_type TEXT NOT NULL,
+        target_word_id INTEGER,
+        target_text TEXT NOT NULL,
+        meaning_zh TEXT,
+        source TEXT NOT NULL,
+        license_tag TEXT NOT NULL
+      );
+      CREATE TABLE word_en_defs_sa (
+        id INTEGER PRIMARY KEY,
+        word_id INTEGER NOT NULL,
+        pos TEXT,
+        def_en TEXT NOT NULL,
+        register TEXT,
+        source TEXT,
+        license TEXT
+      );
+    `);
+    db.prepare(
+      `INSERT INTO words (id, word, phonetic_us, phonetic_uk, syllable_display, primary_pos, pos_defs_json, domain_notes_json, entry_type, freq_stars, exchange_json, tags, frq_rank, family_root_id)
+       VALUES (1, 'internet', 'ˈɪntərnet', 'ˈɪntənet', 'in·ter·net', 'n', '[]', ?, 'word', 5, '{}', 'cet6', 500, 'net');`,
+    ).run(JSON.stringify([{ domain: '[计]', zh: '因特网，互联网' }]));
+    db.prepare(
+      `INSERT INTO words (id, word, phonetic_us, phonetic_uk, syllable_display, primary_pos, pos_defs_json, domain_notes_json, entry_type, freq_stars, exchange_json, tags, frq_rank, family_root_id)
+       VALUES (2, 'carry out', NULL, NULL, 'carry out', 'phr', ?, NULL, 'phrase', 4, '{}', 'phrases-core', 900, NULL);`,
+    ).run(JSON.stringify([{ pos: 'phr', zh: '执行；实施', is_key: true }]));
+    db.prepare(
+      `INSERT INTO word_en_defs_sa (word_id, pos, def_en, register, source, license)
+       VALUES (1, 'n', 'a global computer network', 'computing', 'kaikki', 'CC-BY-SA-4.0');`,
+    ).run();
+    db.close();
+
+    const runtime = await MoraBridgeRuntime.create({
+      dataDir,
+      allowSystemDrive: true,
+      syncMode: 'none',
+      persistConfig: false,
+    });
+    try {
+      await runtime.wordsService.addWords({
+        reason: 'Seed extended entries',
+        items: [{ word: 'internet' }, { word: 'carry out' }],
+      });
+      await runtime.dbs.userDb.execute(
+        `INSERT INTO user_notes (id, word_id, content_md, content_sha256, origin, base_hlc, conflict_of_id, batch_id, last_event_id, hlc, updated_at, deleted_at)
+         VALUES ('u1', 'b:1', 'User note stays intact', 'h1', 'user', NULL, NULL, NULL, 'e0', '1798464000000:0001:win-11112222', 1798464000000, NULL);`,
+      );
+      await runtime.enrichService.appendAgentNote({
+        reason: 'Add agent note alongside user note',
+        items: [{ word_id: 'b:1', content_md: 'Agent note kept separate' }],
+      });
+
+      const luNet = await runtime.wordsService.lookupWord({ query: 'b:1' });
+      const dictNet = luNet.dictionary as {
+        pos_defs: Array<{ zh: string }>;
+        used_domain_fallback: boolean;
+        freq_stars: number;
+        en_defs: Array<{ def_en: string }>;
+      };
+      expect(dictNet.used_domain_fallback).toBe(true);
+      expect(dictNet.pos_defs[0]?.zh).toContain('因特网');
+      expect(dictNet.freq_stars).toBe(5);
+      expect(dictNet.en_defs[0]?.def_en).toBe('a global computer network');
+      expect(luNet.notes.length).toBe(2);
+      expect(luNet.dual_notes.user_notes.length).toBe(1);
+      expect(luNet.dual_notes.agent_notes.length).toBe(1);
+
+      const luPhrase = await runtime.wordsService.lookupWord({ query: 'carry out' });
+      expect((luPhrase.dictionary as { entry_type: string }).entry_type).toBe('phrase');
+
+      const qRes = await runtime.diagnoseService.queryWords({});
+      const qNet = qRes.items.find((i) => i.word_id === 'b:1');
+      const qPhr = qRes.items.find((i) => i.word_id === 'b:2');
+      expect(qNet?.brief_meaning_zh).toContain('因特网');
+      expect(qNet?.has_agent_note).toBe(true);
+      expect(qPhr?.entry_type).toBe('phrase');
+
+      const csvPath = path.join(dataDir, 'multi-note.csv');
+      await exportAnkiCsv({
+        outPath: csvPath,
+        userDb: runtime.dbs.userDb,
+        wordsDb: runtime.dbs.wordsDb,
+      });
+      const csvText = fs.readFileSync(csvPath, 'utf8');
+      expect(csvText).toContain('因特网');
+      expect(csvText).toContain('User note stays intact');
+      expect(csvText).toContain('Agent note kept separate');
     } finally {
       await runtime.close();
     }

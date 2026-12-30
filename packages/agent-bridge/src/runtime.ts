@@ -24,6 +24,8 @@ export interface CreateBridgeRuntimeOptions {
   syncMode?: SyncMode;
   transport?: WebDavTransport;
   deviceId?: string;
+  persistConfig?: boolean;
+  configPath?: string;
 }
 
 export class MoraBridgeRuntime {
@@ -108,10 +110,14 @@ export class MoraBridgeRuntime {
       allowSystemDrive: options.allowSystemDrive,
     });
     const layout = ensureDataLayout(dataDir);
-    const config = loadOrInitBridgeConfig(dataDir, {
-      ...(options.syncMode ? { syncMode: options.syncMode } : {}),
-      ...(options.deviceId ? { deviceId: options.deviceId } : {}),
-    });
+    const config = loadOrInitBridgeConfig(
+      dataDir,
+      {
+        ...(options.syncMode ? { syncMode: options.syncMode } : {}),
+        ...(options.deviceId ? { deviceId: options.deviceId } : {}),
+      },
+      { persist: options.persistConfig ?? true, configPath: options.configPath },
+    );
     const dbs = await openMoraDatabases({
       userDbPath: layout.userDbPath,
       wordsDbPath: layout.wordsDbPath,

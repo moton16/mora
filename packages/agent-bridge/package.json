@@ -8,9 +8,9 @@
     "mora-mcp": "./dist/mcp/index.js"
   },
   "scripts": {
-    "build": "esbuild src/cli/index.ts src/mcp/index.ts --bundle --platform=node --format=esm --outdir=dist --external:@modelcontextprotocol/* --external:zod --external:node:*",
+    "build": "esbuild src/cli/index.ts src/mcp/index.ts --bundle --platform=node --format=esm --outdir=dist --external:node:* --banner:js=\"import { createRequire as __moraCreateRequire } from 'node:module'; const require = __moraCreateRequire(import.meta.url);\"",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run --root ../.. packages/agent-bridge/src"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.25.0",
