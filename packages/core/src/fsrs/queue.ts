@@ -7,11 +7,60 @@ import {
   type DailyQueuePlan,
   DEFAULT_SCHEDULER_SETTINGS,
   type GateZone,
+  MAX_DAILY_NEW_GOAL,
+  MIN_DAILY_NEW_GOAL,
   type MoraFsrsCard,
   type NewCardGateDecision,
   type PlannedReviewItem,
   type SchedulerSettings,
 } from './types.ts';
+
+/**
+ * Normalizes a configured daily new-word goal into the supported 5..100 range.
+ */
+export function clampDailyNewGoal(goal: number): number {
+  if (!Number.isFinite(goal)) return DEFAULT_SCHEDULER_SETTINGS.dailyNewGoal;
+  return Math.max(MIN_DAILY_NEW_GOAL, Math.min(MAX_DAILY_NEW_GOAL, Math.round(goal)));
+}
+
+/**
+ * Estimates the UTC completion date (`YYYY-MM-DD`) for finishing `remainingWords`
+ * at `dailyNewGoal` words per day (`todayIso + ceil(remainingWords / goal)` days).
+ * Returns `null` when in free study mode or when `dailyNewGoal <= 0`.
+ */
+export function estimateCompletionDate(
+  remainingWords: number,
+  dailyNewGoal: number,
+  todayIso?: string,
+  options?: { freeStudyMode?: boolean },
+): string | null {
+  if (options?.freeStudyMode) return null;
+  if (!Number.isFinite(dailyNewGoal) || dailyNewGoal <= 0) return null;
+  if (!Number.isFinite(remainingWords) || remainingWords < 0) return null;
+
+  const baseIso = todayIso?.trim() || new Date().toISOString().slice(0, 10);
+  const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(baseIso);
+  let baseMs: number;
+  if (dateOnlyMatch?.[1] && dateOnlyMatch[2] && dateOnlyMatch[3]) {
+    baseMs = Date.UTC(
+      Number(dateOnlyMatch[1]),
+      Number(dateOnlyMatch[2]) - 1,
+      Number(dateOnlyMatch[3]),
+    );
+  } else {
+    const parsed = Date.parse(baseIso);
+    if (!Number.isFinite(parsed)) return null;
+    const d = new Date(parsed);
+    baseMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  }
+
+  const normalizedRemaining = Math.max(0, Math.ceil(remainingWords));
+  const normalizedGoal = Math.max(1, Math.round(dailyNewGoal));
+  const daysNeeded =
+    normalizedRemaining === 0 ? 0 : Math.ceil(normalizedRemaining / normalizedGoal);
+  const target = new Date(baseMs + daysNeeded * DAY_MS);
+  return target.toISOString().slice(0, 10);
+}
 
 /** Overdue threshold separating Fresh Pool (<= 1d / < 2d) and Backlog Relief Pool (>= 2d). */
 export const BACKLOG_OVERDUE_THRESHOLD_DAYS = 2;
@@ -112,6 +161,7 @@ export function evaluateNewCardGate(params: {
 
   let zone: GateZone;
   let suggestedNewToday: number;
+  const freeStudyMode = Boolean(params.settings.freeStudyMode);
 
   if (loadRatioRho >= 0.95 || params.backlogCount > 0.3 * effectiveDailyCap) {
     zone = 'red';
@@ -123,6 +173,10 @@ export function evaluateNewCardGate(params: {
     suggestedNewToday = Math.round(params.settings.dailyNewGoal * factor);
   } else {
     zone = 'green';
+    suggestedNewToday = Math.max(0, Math.round(params.settings.dailyNewGoal));
+  }
+
+  if (freeStudyMode) {
     suggestedNewToday = Math.max(0, Math.round(params.settings.dailyNewGoal));
   }
 
@@ -140,6 +194,7 @@ export function evaluateNewCardGate(params: {
     effectiveNewToday,
     recoveryMode,
     estimatedClearDays,
+    freeStudyMode,
   };
 }
 

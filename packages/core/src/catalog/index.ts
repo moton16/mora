@@ -37,6 +37,12 @@ export const CatalogWordbookSchema = z.object({
   wordCount: z.number().int().positive(),
   dictionaryPackId: z.string().min(1).max(64),
   audioPackId: z.string().regex(MPACK_PACK_ID_REGEX).nullable().optional(),
+  source: z.string().min(1).max(160).optional(),
+  license: z.string().min(1).max(80).optional(),
+  year: z.number().int().min(1990).max(2100).optional(),
+  inclusionRule: z.string().min(1).max(240).optional(),
+  entryType: z.enum(['word', 'phrase']).optional(),
+  recommendedOrder: z.enum(['ord', 'freq', 'random']).optional(),
 });
 
 export const ResourceCatalogV1Schema = z.object({
@@ -130,24 +136,39 @@ export const DEFAULT_RESOURCE_CATALOG: ResourceCatalogV1 = {
       wordCount: 6559,
       dictionaryPackId: 'core-en-v1',
       audioPackId: 'ky-cet6-v1',
+      source: 'skywind3000/ECDICT + OEWN 2026 + Tatoeba / WikiMatrix',
+      license: 'MIT / CC BY 4.0 / CC BY-SA',
+      inclusionRule: 'ECDICT ky(4,804) 与 cet6(5,407) 并集，另补 60 个四级词与 400 个高频雅思词',
+      entryType: 'word',
+      recommendedOrder: 'freq',
     },
     {
       id: 'ky',
       name: '考研英语核心词汇',
-      description: '全国硕士研究生招生考试英语核心大纲词表',
+      description: '基于公开开源词库标签提取的考研英语核心词表',
       category: 'exam',
       wordCount: 4804,
       dictionaryPackId: 'core-en-v1',
       audioPackId: 'ky-cet6-v1',
+      source: 'skywind3000/ECDICT (tag: ky)',
+      license: 'MIT',
+      inclusionRule: 'ECDICT ky 标签词条与 3 个基础补漏词（相较常见考研词量约缺 700 词）',
+      entryType: 'word',
+      recommendedOrder: 'freq',
     },
     {
       id: 'cet6',
       name: '大学英语六级 (CET-6)',
-      description: '大学英语六级高频与核心词汇',
+      description: '基于公开开源词库标签提取的六级高频与核心词汇',
       category: 'exam',
       wordCount: 5407,
       dictionaryPackId: 'core-en-v1',
       audioPackId: 'ky-cet6-v1',
+      source: 'skywind3000/ECDICT (tag: cet6)',
+      license: 'MIT',
+      inclusionRule: 'ECDICT cet6 标签词条',
+      entryType: 'word',
+      recommendedOrder: 'freq',
     },
   ],
 };
@@ -228,3 +249,49 @@ export function formatResourceSize(bytes: number): string {
   if (mb >= 1) return `${mb.toFixed(1)} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
+
+export function getRecommendedCatalogSources(options?: {
+  preferMirror?: boolean;
+  locale?: string;
+}): readonly CatalogSourcePreset[] {
+  const isZhLocale = Boolean(options?.locale && /^zh\b/i.test(options.locale));
+  const preferMirror = options?.preferMirror ?? isZhLocale;
+  if (!preferMirror) return CATALOG_SOURCE_PRESETS;
+  const order: Array<Exclude<CatalogSourcePresetId, 'custom'>> = [
+    'mirror_ghfast',
+    'mirror_ghproxy',
+    'github_direct',
+  ];
+  return order
+    .map((id) => CATALOG_SOURCE_PRESETS.find((p) => p.id === id))
+    .filter((p): p is CatalogSourcePreset => Boolean(p));
+}
+
+export function getCatalogSourceHint(sourceId: CatalogSourcePresetId): string {
+  switch (sourceId) {
+    case 'github_direct':
+      return '如遇下载缓慢或连接超时，建议切换为镜像线路 1 或镜像线路 2。';
+    case 'mirror_ghfast':
+      return '当前使用镜像线路 1，适合国内网络下载离线词库与语音包。';
+    case 'mirror_ghproxy':
+      return '当前使用镜像线路 2，可作为镜像线路 1 的备用加速通道。';
+    case 'custom':
+      return '当前使用自定义地址，请确保该地址托管了完整的 catalog.json 与对应资源文件。';
+  }
+}
+
+export function pickFallbackCatalogSource(
+  failedSourceId: CatalogSourcePresetId,
+): CatalogSourcePresetId | null {
+  switch (failedSourceId) {
+    case 'github_direct':
+      return 'mirror_ghfast';
+    case 'mirror_ghfast':
+      return 'mirror_ghproxy';
+    case 'mirror_ghproxy':
+    case 'custom':
+      return null;
+  }
+}
+
+export * from './updateCheck.ts';

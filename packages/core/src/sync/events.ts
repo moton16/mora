@@ -149,7 +149,65 @@ export interface ScheduleQuotaChangedPayload {
   daily_review_cap?: number;
   desired_retention?: number;
   weekend_easy?: boolean;
+  dailyNewGoal?: number;
+  dailyReviewCap?: number;
+  freeStudyMode?: boolean;
+  wordOrder?: 'ord' | 'freq' | 'random';
 }
+
+export const MemoryPaceSchema = z.enum(['easy', 'balanced', 'sprint']);
+export const AccentModeSchema = z.enum(['us', 'uk']);
+export const WordOrderSchema = z.enum(['ord', 'freq', 'random']);
+
+export const MoraUserSettingsSchema = z.object({
+  themeId: z.string().min(1).max(64).default('xuanzhi'),
+  wallpaperId: z.string().min(1).max(64).default('none'),
+  glassAlpha: z.number().min(0).max(1).default(0.72),
+  fontFamily: z.string().min(1).max(64).default('sans'),
+  wordSizeScale: z.number().min(0.75).max(1.6).default(1),
+  groupSize: z.number().int().min(5).max(50).default(10),
+  memoryPace: MemoryPaceSchema.default('balanced'),
+  accentMode: AccentModeSchema.default('us'),
+  showSyllablesOnReveal: z.boolean().default(true),
+  autoPlayAudio: z.boolean().default(true),
+  activeBookId: z.string().min(1).max(64).default('kaoyan-cet6'),
+  dailyNewGoal: z.number().int().min(5).max(100).default(20),
+  dailyReviewCap: z.number().int().min(1).max(1000).default(80),
+  freeStudyMode: z.boolean().default(false),
+  wordOrder: WordOrderSchema.default('ord'),
+  onboardingCompleted: z.boolean().default(false),
+});
+
+export type MoraUserSettings = z.infer<typeof MoraUserSettingsSchema>;
+
+export const MoraUserSettingsPatchSchema = MoraUserSettingsSchema.partial().passthrough();
+
+export const DEFAULT_MORA_USER_SETTINGS: Readonly<MoraUserSettings> = Object.freeze(
+  MoraUserSettingsSchema.parse({}),
+);
+
+export const SettingsPatchedPayloadSchema = z.object({
+  patch: z.record(
+    z.string(),
+    z.object({
+      value: z.unknown(),
+      hlc: z.string().default(''),
+    }),
+  ),
+});
+
+export const ScheduleQuotaChangedPayloadSchema = z
+  .object({
+    daily_new_goal: z.number().int().min(5).max(100).optional(),
+    daily_review_cap: z.number().int().min(1).max(1000).optional(),
+    desired_retention: z.number().gt(0).lt(1).optional(),
+    weekend_easy: z.boolean().optional(),
+    dailyNewGoal: z.number().int().min(5).max(100).optional(),
+    dailyReviewCap: z.number().int().min(1).max(1000).optional(),
+    freeStudyMode: z.boolean().optional(),
+    wordOrder: WordOrderSchema.optional(),
+  })
+  .passthrough();
 
 export interface NoteUpsertedPayload {
   id: string;

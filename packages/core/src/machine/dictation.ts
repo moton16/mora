@@ -158,3 +158,125 @@ export function reduceDictationSession(
     }
   }
 }
+
+export type SpellingDiffKind = 'match' | 'wrong' | 'missing' | 'extra';
+
+export interface SpellingDiffSegment {
+  kind: SpellingDiffKind;
+  expected: string;
+  actual: string;
+}
+
+export interface SpellingDiffResult {
+  normalizedInput: string;
+  normalizedTarget: string;
+  segments: SpellingDiffSegment[];
+  isExactMatch: boolean;
+  accuracy: number;
+}
+
+function normalizeSpellingText(raw: string): string {
+  return raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function pushSegment(
+  segments: SpellingDiffSegment[],
+  kind: SpellingDiffKind,
+  expected: string,
+  actual: string,
+): void {
+  const prev = segments[segments.length - 1];
+  if (prev && prev.kind === kind) {
+    prev.expected += expected;
+    prev.actual += actual;
+    return;
+  }
+  segments.push({ kind, expected, actual });
+}
+
+/**
+ * Pure TypeScript character/segment-level spelling comparison for keyboard dictation.
+ * Zero OCR dependencies; preserves space boundaries for multi-word phrases.
+ */
+export function diffSpelling(input: string, target: string): SpellingDiffResult {
+  const a = normalizeSpellingText(input);
+  const b = normalizeSpellingText(target);
+
+  if (a === b) {
+    return {
+      normalizedInput: a,
+      normalizedTarget: b,
+      segments: a.length > 0 ? [{ kind: 'match', expected: b, actual: a }] : [],
+      isExactMatch: true,
+      accuracy: 1,
+    };
+  }
+
+  const m = a.length;
+  const n = b.length;
+  const stride = n + 1;
+  const dp = new Int32Array((m + 1) * stride);
+
+  for (let i = 1; i <= m; i++) dp[i * stride] = i;
+  for (let j = 1; j <= n; j++) dp[j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    const chA = a[i - 1];
+    for (let j = 1; j <= n; j++) {
+      const cost = chA === b[j - 1] ? 0 : 1;
+      const diag = (dp[(i - 1) * stride + (j - 1)] ?? 0) + cost;
+      const del = (dp[(i - 1) * stride + j] ?? 0) + 1;
+      const ins = (dp[i * stride + (j - 1)] ?? 0) + 1;
+      dp[i * stride + j] = Math.min(diag, del, ins);
+    }
+  }
+
+  const revOps: Array<{ kind: SpellingDiffKind; expected: string; actual: string }> = [];
+  let i = m;
+  let j = n;
+  let matchCount = 0;
+
+  while (i > 0 || j > 0) {
+    const cur = dp[i * stride + j] ?? 0;
+    if (i > 0 && j > 0) {
+      const chA = a[i - 1] ?? '';
+      const chB = b[j - 1] ?? '';
+      const cost = chA === chB ? 0 : 1;
+      if (cur === (dp[(i - 1) * stride + (j - 1)] ?? 0) + cost) {
+        if (cost === 0) {
+          matchCount += 1;
+          revOps.push({ kind: 'match', expected: chB, actual: chA });
+        } else {
+          revOps.push({ kind: 'wrong', expected: chB, actual: chA });
+        }
+        i -= 1;
+        j -= 1;
+        continue;
+      }
+    }
+    if (j > 0 && cur === (dp[i * stride + (j - 1)] ?? 0) + 1) {
+      revOps.push({ kind: 'missing', expected: b[j - 1] ?? '', actual: '' });
+      j -= 1;
+      continue;
+    }
+    revOps.push({ kind: 'extra', expected: '', actual: a[i - 1] ?? '' });
+    i -= 1;
+  }
+
+  const segments: SpellingDiffSegment[] = [];
+  for (let k = revOps.length - 1; k >= 0; k--) {
+    const op = revOps[k];
+    if (op) pushSegment(segments, op.kind, op.expected, op.actual);
+  }
+
+  const maxLen = Math.max(m, n);
+  const accuracy = maxLen === 0 ? 1 : Number((matchCount / maxLen).toFixed(4));
+
+  return {
+    normalizedInput: a,
+    normalizedTarget: b,
+    segments,
+    isExactMatch: false,
+    accuracy,
+  };
+}

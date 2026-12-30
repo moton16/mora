@@ -19,7 +19,10 @@ import {
   type CustomWordUpsertedPayload,
   compareCardEvents,
   compareEventsByHlc,
+  DEFAULT_MORA_USER_SETTINGS,
   type FsrsParamsUpdatedPayload,
+  type MoraUserSettings,
+  MoraUserSettingsPatchSchema,
   type NoteDeletedPayload,
   type NoteUpsertedPayload,
   type OpRevertedPayload,
@@ -547,6 +550,86 @@ export function reduceUserSettings(
   }
 
   return settings;
+}
+
+const LEGACY_SETTINGS_KEY_ALIASES: Readonly<Record<string, keyof MoraUserSettings>> = Object.freeze(
+  {
+    theme_id: 'themeId',
+    wallpaper_id: 'wallpaperId',
+    glass_alpha: 'glassAlpha',
+    font_family: 'fontFamily',
+    word_size_scale: 'wordSizeScale',
+    group_size: 'groupSize',
+    memory_pace: 'memoryPace',
+    accent_mode: 'accentMode',
+    show_syllables_on_reveal: 'showSyllablesOnReveal',
+    auto_play_audio: 'autoPlayAudio',
+    active_book_id: 'activeBookId',
+    daily_new_goal: 'dailyNewGoal',
+    daily_review_cap: 'dailyReviewCap',
+    free_study_mode: 'freeStudyMode',
+    word_order: 'wordOrder',
+    onboarding_completed: 'onboardingCompleted',
+  },
+);
+
+const CANONICAL_SETTINGS_KEYS = new Set<keyof MoraUserSettings>([
+  'themeId',
+  'wallpaperId',
+  'glassAlpha',
+  'fontFamily',
+  'wordSizeScale',
+  'groupSize',
+  'memoryPace',
+  'accentMode',
+  'showSyllablesOnReveal',
+  'autoPlayAudio',
+  'activeBookId',
+  'dailyNewGoal',
+  'dailyReviewCap',
+  'freeStudyMode',
+  'wordOrder',
+  'onboardingCompleted',
+]);
+
+/**
+ * Resolves a field-level LWW settings map into a strongly-typed `MoraUserSettings` snapshot.
+ * Safely maps legacy snake_case keys (e.g. `theme_id`, `daily_review_cap`) to camelCase while
+ * keeping newer HLC writes winning and filling any missing fields with defaults.
+ */
+export function resolveTypedUserSettings(
+  reducedSettings: ReadonlyMap<string, ReducedSettingEntry>,
+): MoraUserSettings {
+  const winners = new Map<keyof MoraUserSettings, ReducedSettingEntry>();
+
+  for (const entry of reducedSettings.values()) {
+    const canonical = CANONICAL_SETTINGS_KEYS.has(entry.key as keyof MoraUserSettings)
+      ? (entry.key as keyof MoraUserSettings)
+      : LEGACY_SETTINGS_KEY_ALIASES[entry.key];
+    if (!canonical) continue;
+
+    const prev = winners.get(canonical);
+    if (
+      !prev ||
+      compareHlc(entry.hlc, prev.hlc) > 0 ||
+      (entry.hlc === prev.hlc && entry.event_id > prev.event_id)
+    ) {
+      winners.set(canonical, entry);
+    }
+  }
+
+  const candidate: Record<string, unknown> = {};
+  for (const [key, entry] of winners) {
+    const parsedField = MoraUserSettingsPatchSchema.safeParse({ [key]: entry.value });
+    if (parsedField.success && parsedField.data[key] !== undefined) {
+      candidate[key] = parsedField.data[key];
+    }
+  }
+
+  return {
+    ...DEFAULT_MORA_USER_SETTINGS,
+    ...(candidate as Partial<MoraUserSettings>),
+  };
 }
 
 export interface ReducedAgentArticle {

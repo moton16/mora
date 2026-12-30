@@ -1,9 +1,12 @@
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { makeBuiltinWordId } from '../domain/wordId.ts';
+import { createMoraFsrs6Engine } from '../fsrs/engine.ts';
 import {
   type GzipCodec,
+  type HeadDocument,
   type LocalStoreAdapter,
+  type ManifestDocument,
   SYNC_LIMITS,
   SYNC_PROTOCOL_VERSION,
   type SyncCursor,
@@ -285,5 +288,165 @@ describe('SyncEngine (WebDAV protocol B1)', () => {
     for (const evs of perDeviceEvents) {
       expect(evs).toHaveLength(3);
     }
+  });
+
+  it('compacts segments past 60 into a deterministic snapshot so new devices never lose early history', async () => {
+    const transport = new MemoryWebDavTransport();
+    const baseMs = 1_798_464_000_000;
+    const devAEvents: SyncEventEnvelope[] = [];
+    const storeA = createMemoryStore(devAEvents);
+    let nowMs = baseMs;
+
+    const engineA = new SyncEngine({
+      deviceId: 'win-compactor',
+      transport,
+      gzip: nodeGzip,
+      store: storeA,
+      now: () => nowMs,
+    });
+
+    // Push 65 separate segments (each exceeding the 60-segment head.json rolling window)
+    for (let i = 1; i <= 65; i++) {
+      nowMs = baseMs + i * 10_000;
+      devAEvents.push({
+        v: SYNC_PROTOCOL_VERSION,
+        event_id: `01940000-0000-7000-8000-${String(i).padStart(12, '0')}`,
+        device_id: 'win-compactor',
+        seq: i,
+        type: 'review.logged',
+        entity_type: 'card',
+        entity_id: makeBuiltinWordId(i),
+        hlc: `${nowMs}:0000:win-compactor`,
+        event_time: nowMs,
+        origin: 'user',
+        payload: { rating: 3, used_hint: 0, mode: 'review', fuzz_offset_days: 0 },
+      });
+      const res = await engineA.sync({ direction: 'push', force: true });
+      expect(res.ok).toBe(true);
+    }
+
+    const headRaw = transport.files.get('events/dev_win-compactor/head.json')?.body;
+    const manRaw = transport.files.get('manifest.json')?.body;
+    expect(headRaw).toBeDefined();
+    expect(manRaw).toBeDefined();
+    const head = JSON.parse(new TextDecoder().decode(headRaw)) as HeadDocument;
+    const manifest = JSON.parse(new TextDecoder().decode(manRaw)) as ManifestDocument;
+    expect(head.recent_segments).toHaveLength(60);
+    expect(head.snapshot).not.toBeNull();
+    expect(head.snapshot?.max_seg_seq).toBe(5);
+    expect(head.snapshot?.event_count).toBe(5);
+    expect(manifest.latest_snapshot).not.toBeNull();
+
+    // Brand-new device pulls from scratch and must receive all 65 historical events
+    const devBEvents: SyncEventEnvelope[] = [];
+    const engineB = new SyncEngine({
+      deviceId: 'mob-newdevice',
+      transport,
+      gzip: nodeGzip,
+      store: createMemoryStore(devBEvents),
+      now: () => nowMs + 10_000,
+    });
+    const pullRes = await engineB.sync({ direction: 'pull', force: true });
+    expect(pullRes.ok).toBe(true);
+    expect(pullRes.pulled_events).toBe(65);
+    expect(devBEvents).toHaveLength(65);
+    const seqSet = new Set(devBEvents.map((e) => e.seq));
+    for (let i = 1; i <= 65; i++) {
+      expect(seqSet.has(i)).toBe(true);
+    }
+  });
+
+  it('recomputes pulled cards using explicit desiredRetention or synced memoryPace instead of hardcoded 0.87', async () => {
+    const transport = new MemoryWebDavTransport();
+    const nowMs = 1_798_464_000_000;
+    const wordId = makeBuiltinWordId(77);
+
+    const devAEvents: SyncEventEnvelope[] = [
+      {
+        v: SYNC_PROTOCOL_VERSION,
+        event_id: '01940000-0000-7000-8000-000000000701',
+        device_id: 'win-retention',
+        seq: 1,
+        type: 'review.logged',
+        entity_type: 'card',
+        entity_id: wordId,
+        hlc: `${nowMs}:0000:win-retention`,
+        event_time: nowMs,
+        origin: 'user',
+        payload: { rating: 3, used_hint: 0, mode: 'learn', fuzz_offset_days: 0 },
+      },
+    ];
+
+    const engineA = new SyncEngine({
+      deviceId: 'win-retention',
+      transport,
+      gzip: nodeGzip,
+      store: createMemoryStore(devAEvents),
+      now: () => nowMs,
+    });
+    await engineA.sync({ direction: 'push', force: true });
+
+    let capturedDueAt: number | null = null;
+    const devBEvents: SyncEventEnvelope[] = [];
+    const baseStoreB = createMemoryStore(devBEvents);
+    const engineB = new SyncEngine({
+      deviceId: 'mob-retention',
+      transport,
+      gzip: nodeGzip,
+      desiredRetention: 0.9,
+      store: {
+        ...baseStoreB,
+        applyReducedCards: async (cards) => {
+          capturedDueAt = cards[0]?.due_at ?? null;
+        },
+      },
+      now: () => nowMs + 1000,
+    });
+    await engineB.sync({ direction: 'pull', force: true });
+
+    const engineSprint = createMoraFsrs6Engine({ desiredRetention: 0.9 });
+    const expectedSprint = engineSprint.review(engineSprint.newCard(wordId), 3, nowMs).card.due_at;
+    expect(capturedDueAt).toBe(expectedSprint);
+
+    // Also test picking up memoryPace='easy' (0.85) from synced settings events
+    const devCEvents: SyncEventEnvelope[] = [
+      {
+        v: SYNC_PROTOCOL_VERSION,
+        event_id: '01940000-0000-7000-8000-000000000702',
+        device_id: 'win-retention',
+        seq: 2,
+        type: 'settings.patched',
+        entity_type: 'settings',
+        entity_id: 'global',
+        hlc: `${nowMs}:0001:win-retention`,
+        event_time: nowMs,
+        origin: 'user',
+        payload: { patch: { memoryPace: { value: 'easy', hlc: `${nowMs}:0001:win-retention` } } },
+      },
+    ];
+    devAEvents.push(...devCEvents);
+    await engineA.sync({ direction: 'push', force: true });
+
+    let capturedEasyDueAt: number | null = null;
+    const devDEvents: SyncEventEnvelope[] = [];
+    const baseStoreD = createMemoryStore(devDEvents);
+    const engineD = new SyncEngine({
+      deviceId: 'tab-retention',
+      transport,
+      gzip: nodeGzip,
+      store: {
+        ...baseStoreD,
+        getAllEvents: async () => devDEvents,
+        applyReducedCards: async (cards) => {
+          capturedEasyDueAt = cards[0]?.due_at ?? null;
+        },
+      },
+      now: () => nowMs + 2000,
+    });
+    await engineD.sync({ direction: 'pull', force: true });
+
+    const engineEasy = createMoraFsrs6Engine({ desiredRetention: 0.85 });
+    const expectedEasy = engineEasy.review(engineEasy.newCard(wordId), 3, nowMs).card.due_at;
+    expect(capturedEasyDueAt).toBe(expectedEasy);
   });
 });

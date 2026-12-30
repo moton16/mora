@@ -7,6 +7,8 @@
     ".": "./src/index.ts",
     "./article": "./src/article/index.ts",
     "./catalog": "./src/catalog/index.ts",
+    "./dict": "./src/dict/index.ts",
+    "./export": "./src/export/index.ts",
     "./theme": "./src/theme/index.ts",
     "./layout": "./src/layout/index.ts",
     "./domain": "./src/domain/index.ts",

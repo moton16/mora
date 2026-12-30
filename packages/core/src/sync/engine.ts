@@ -1,7 +1,7 @@
 import { sha256Bytes } from '../domain/hash.ts';
 import type { DeviceId, GlobalWordId } from '../domain/wordId.ts';
 import { createMoraFsrs6Engine } from '../fsrs/engine.ts';
-import type { MoraFsrsCard } from '../fsrs/types.ts';
+import { DEFAULT_DESIRED_RETENTION, type MoraFsrsCard, RETENTION_PRESETS } from '../fsrs/types.ts';
 import {
   type CircuitBreakerState,
   computeRateLimitCooldownUntil,
@@ -15,8 +15,13 @@ import {
   type SyncStatus,
   type WebDavTransport,
 } from './contracts.ts';
-import { type SyncEventEnvelope, SyncEventEnvelopeSchema } from './events.ts';
-import { buildRevertedMap, reduceCardState, resolveActiveFsrsWeights } from './reducer.ts';
+import { compareCardEvents, type SyncEventEnvelope, SyncEventEnvelopeSchema } from './events.ts';
+import {
+  buildRevertedMap,
+  reduceCardState,
+  reduceUserSettings,
+  resolveActiveFsrsWeights,
+} from './reducer.ts';
 
 export interface ManifestSegmentRef {
   s: number;
@@ -60,12 +65,24 @@ export interface HeadSegmentDescriptor {
   sha256: string;
 }
 
+export interface HeadSnapshotRef {
+  epoch: number;
+  snapshot_id: string;
+  path: string;
+  sha256: string;
+  max_seg_seq: number;
+  max_event_seq: number;
+  event_count: number;
+  created_at: number;
+}
+
 export interface HeadDocument {
   v: 1;
   device_id: DeviceId;
   latest_seg_seq: number;
   latest_event_seq: number;
   updated_at: number;
+  snapshot?: HeadSnapshotRef | null;
   recent_segments: HeadSegmentDescriptor[];
 }
 
@@ -111,8 +128,13 @@ export interface SyncRunOutcome {
 }
 
 export const GLOBAL_CURSOR_ID = '_global' as const;
+const MAX_HEAD_RECENT_SEGMENTS = 60;
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder();
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 function formatYearMonth(ms: number): string {
   const d = new Date(ms);
@@ -174,11 +196,14 @@ export interface SyncEngineOptions {
   lock?: SyncLockProvider;
   now?: () => number;
   enabled?: boolean;
+  /** Optional desired retention override used during cross-device card replay (defaults to synced settings or 0.87). */
+  desiredRetention?: number;
 }
 
 /**
  * Pure TypeScript Nutstore WebDAV Sync Engine (spec B1):
  * - Zero bare `.db` sync: appends immutable `.jsonl.gz` segments under `/events/dev_<id>/<YYYY-MM>/`
+ * - Compacts segments overflowed past the 60-segment `head.json` window into deterministic snapshots
  * - Uses `manifest.json` inline recent segments to avoid daily `head.json` and `PROPFIND` overhead
  * - Enforces 30-min sliding-window soft fuse (120 req/30m) & 35m cooldown on 429 / 503 BlockedTemporarily
  * - Supports frozen segment recovery via `HEAD` and `If-Match` 412 conflict-merge retry
@@ -191,6 +216,7 @@ export class SyncEngine {
   private readonly lock?: SyncLockProvider;
   private readonly now: () => number;
   private readonly enabled: boolean;
+  private readonly desiredRetention?: number;
   private readonly knownDirs = new Set<string>();
 
   constructor(options: SyncEngineOptions) {
@@ -201,6 +227,7 @@ export class SyncEngine {
     this.lock = options.lock;
     this.now = options.now ?? (() => Date.now());
     this.enabled = options.enabled ?? true;
+    this.desiredRetention = options.desiredRetention;
   }
 
   async getStatus(): Promise<SyncStatus> {
@@ -457,6 +484,8 @@ export class SyncEngine {
       const devCursor = (await this.store.getCursor(remoteDevId)) ?? createEmptyCursor(remoteDevId);
       if (devState.latest_seg_seq <= devCursor.last_pulled_seg_seq) continue;
 
+      let maxSeg = devCursor.last_pulled_seg_seq;
+      let maxEventSeq = devCursor.last_pulled_event_seq;
       let segmentsToFetch: Array<{ seg_seq: number; path: string }> = [];
       const inline = (devState.recent_segments ?? [])
         .filter((s) => s.s > devCursor.last_pulled_seg_seq)
@@ -473,15 +502,39 @@ export class SyncEngine {
         });
         if (headRes.status >= 200 && headRes.status < 300) {
           const head = JSON.parse(TEXT_DECODER.decode(headRes.bodyBytes)) as HeadDocument;
+          if (head.snapshot && maxSeg < head.snapshot.max_seg_seq) {
+            const snapRes = await meteredRequest({ method: 'GET', path: head.snapshot.path });
+            if (snapRes.status < 200 || snapRes.status >= 300) {
+              throw new Error(
+                `GET snapshot ${head.snapshot.path} failed with HTTP ${snapRes.status}`,
+              );
+            }
+            const actualSha = bytesToHex(sha256Bytes(snapRes.bodyBytes));
+            if (head.snapshot.sha256 && actualSha !== head.snapshot.sha256) {
+              throw new Error(`Snapshot checksum mismatch for ${head.snapshot.path}`);
+            }
+            const snapRaw = await this.gzip.decompress(snapRes.bodyBytes);
+            const snapEvents = parseEventsJsonl(snapRaw);
+            if (snapEvents.length > 0) {
+              const { inserted, dirtyWordIds: dirty } =
+                await this.store.insertIncomingEvents(snapEvents);
+              totalPulled += inserted;
+              if (inserted > 0) {
+                allPulledEvents.push(...snapEvents);
+              }
+              for (const w of dirty) dirtyWordIds.add(w);
+              for (const ev of snapEvents) {
+                if (ev.seq > maxEventSeq) maxEventSeq = ev.seq;
+              }
+            }
+            maxSeg = Math.max(maxSeg, head.snapshot.max_seg_seq);
+          }
           segmentsToFetch = (head.recent_segments ?? [])
-            .filter((s) => s.seg_seq > devCursor.last_pulled_seg_seq)
+            .filter((s) => s.seg_seq > maxSeg)
             .sort((a, b) => a.seg_seq - b.seg_seq)
             .map((s) => ({ seg_seq: s.seg_seq, path: s.path }));
         }
       }
-
-      let maxSeg = devCursor.last_pulled_seg_seq;
-      let maxEventSeq = devCursor.last_pulled_event_seq;
       for (const seg of segmentsToFetch) {
         const segRes = await meteredRequest({ method: 'GET', path: seg.path });
         if (segRes.status < 200 || segRes.status >= 300) {
@@ -531,6 +584,34 @@ export class SyncEngine {
     return { pulled: totalPulled, manifest: { doc: manifest, etag: manEtag } };
   }
 
+  private resolveDesiredRetention(
+    allEvents: readonly SyncEventEnvelope[],
+    revertedMap: ReturnType<typeof buildRevertedMap>,
+  ): number {
+    if (
+      typeof this.desiredRetention === 'number' &&
+      Number.isFinite(this.desiredRetention) &&
+      this.desiredRetention > 0 &&
+      this.desiredRetention < 1
+    ) {
+      return this.desiredRetention;
+    }
+
+    const settings = reduceUserSettings(allEvents, revertedMap);
+    const rawDr =
+      settings.get('desired_retention')?.value ?? settings.get('desiredRetention')?.value;
+    if (typeof rawDr === 'number' && Number.isFinite(rawDr) && rawDr > 0 && rawDr < 1) {
+      return rawDr;
+    }
+
+    const rawPace = settings.get('memoryPace')?.value ?? settings.get('memory_pace')?.value;
+    if (rawPace === 'easy' || rawPace === 'balanced' || rawPace === 'sprint') {
+      return RETENTION_PRESETS[rawPace];
+    }
+
+    return DEFAULT_DESIRED_RETENTION;
+  }
+
   private async recomputeDirtyCards(wordIds: readonly GlobalWordId[]): Promise<void> {
     const eventsByWord = await this.store.getCardEventsForWords(Array.from(wordIds));
     const allEvents = this.store.getAllEvents
@@ -538,7 +619,8 @@ export class SyncEngine {
       : Array.from(eventsByWord.values()).flat();
     const revertedMap = buildRevertedMap(allEvents);
     const { weights } = resolveActiveFsrsWeights(allEvents, revertedMap);
-    const engine = createMoraFsrs6Engine({ weights, clipWeights: true });
+    const desiredRetention = this.resolveDesiredRetention(allEvents, revertedMap);
+    const engine = createMoraFsrs6Engine({ weights, clipWeights: true, desiredRetention });
 
     const reducedCards: MoraFsrsCard[] = [];
     for (const wid of wordIds) {
@@ -726,13 +808,108 @@ export class SyncEngine {
       }
     }
     mergedRecent.sort((a, b) => a.seg_seq - b.seg_seq);
-    const trimmedHeadRecent = mergedRecent.slice(-60);
+
+    let nextHeadSnapshot: HeadSnapshotRef | null = prevHead?.snapshot ?? null;
+    let compactedManifestSnapshot: { ref: HeadSnapshotRef; minRetainedMonth: string } | null = null;
+    let trimmedHeadRecent = mergedRecent;
+
+    if (mergedRecent.length > MAX_HEAD_RECENT_SEGMENTS) {
+      const overflow = mergedRecent.slice(0, mergedRecent.length - MAX_HEAD_RECENT_SEGMENTS);
+      trimmedHeadRecent = mergedRecent.slice(-MAX_HEAD_RECENT_SEGMENTS);
+      const prevSnapMaxSeg = nextHeadSnapshot?.max_seg_seq ?? 0;
+      const segsToFold = overflow.filter((s) => s.seg_seq > prevSnapMaxSeg);
+      const overflowMaxSeg = overflow[overflow.length - 1];
+
+      if (segsToFold.length > 0 && overflowMaxSeg) {
+        const foldedById = new Map<string, SyncEventEnvelope>();
+        const addEvents = (evs: readonly SyncEventEnvelope[]) => {
+          for (const ev of evs) {
+            if (!foldedById.has(ev.event_id)) foldedById.set(ev.event_id, ev);
+          }
+        };
+
+        if (nextHeadSnapshot) {
+          const prevSnapRes = await meteredRequest({ method: 'GET', path: nextHeadSnapshot.path });
+          if (prevSnapRes.status < 200 || prevSnapRes.status >= 300) {
+            throw new Error(
+              `GET snapshot ${nextHeadSnapshot.path} failed with HTTP ${prevSnapRes.status}`,
+            );
+          }
+          const actualSha = bytesToHex(sha256Bytes(prevSnapRes.bodyBytes));
+          if (nextHeadSnapshot.sha256 && actualSha !== nextHeadSnapshot.sha256) {
+            throw new Error(`Snapshot checksum mismatch for ${nextHeadSnapshot.path}`);
+          }
+          addEvents(parseEventsJsonl(await this.gzip.decompress(prevSnapRes.bodyBytes)));
+        }
+
+        const localBatchBySeq = new Map<number, SyncEventEnvelope[]>();
+        for (const pub of segmentsToPublish) {
+          localBatchBySeq.set(pub.seg_seq, pub.events);
+        }
+
+        for (const seg of segsToFold) {
+          const inMemory = localBatchBySeq.get(seg.seg_seq);
+          if (inMemory) {
+            addEvents(inMemory);
+            continue;
+          }
+          const segRes = await meteredRequest({ method: 'GET', path: seg.path });
+          if (segRes.status < 200 || segRes.status >= 300) {
+            throw new Error(
+              `GET segment ${seg.path} for compaction failed with HTTP ${segRes.status}`,
+            );
+          }
+          addEvents(parseEventsJsonl(await this.gzip.decompress(segRes.bodyBytes)));
+        }
+
+        const compactedEvents = Array.from(foldedById.values()).sort(compareCardEvents);
+        const snapGz = await this.gzip.compress(serializeEventsJsonl(compactedEvents));
+        const snapSha = bytesToHex(sha256Bytes(snapGz));
+        const nextSnapEpoch = (nextHeadSnapshot?.epoch ?? 0) + 1;
+        const snapDir = `snapshots/dev_${this.deviceId}`;
+        const snapId = `dev_${this.deviceId}/epoch_${String(nextSnapEpoch).padStart(6, '0')}`;
+        const snapPath = `${snapDir}/epoch_${String(nextSnapEpoch).padStart(6, '0')}.jsonl.gz`;
+
+        await this.ensureRemoteDir(snapDir, meteredRequest);
+        const putSnapRes = await meteredRequest({
+          method: 'PUT',
+          path: snapPath,
+          headers: { 'Content-Type': 'application/gzip' },
+          body: snapGz,
+        });
+        if (putSnapRes.status < 200 || putSnapRes.status >= 300) {
+          throw new Error(`PUT snapshot ${snapPath} failed with HTTP ${putSnapRes.status}`);
+        }
+
+        nextHeadSnapshot = {
+          epoch: nextSnapEpoch,
+          snapshot_id: snapId,
+          path: snapPath,
+          sha256: snapSha,
+          max_seg_seq: overflowMaxSeg.seg_seq,
+          max_event_seq: Math.max(
+            prevHead?.snapshot?.max_event_seq ?? 0,
+            overflowMaxSeg.max_event_seq,
+          ),
+          event_count: compactedEvents.length,
+          created_at: nowMs,
+        };
+
+        const oldestTime = compactedEvents[0]?.event_time ?? nowMs;
+        compactedManifestSnapshot = {
+          ref: nextHeadSnapshot,
+          minRetainedMonth: formatYearMonth(oldestTime),
+        };
+      }
+    }
+
     const nextHead: HeadDocument = {
       v: 1,
       device_id: this.deviceId,
       latest_seg_seq: nextSegSeq,
       latest_event_seq: lastEventSeq,
       updated_at: nowMs,
+      ...(nextHeadSnapshot ? { snapshot: nextHeadSnapshot } : {}),
       recent_segments: trimmedHeadRecent,
     };
     const putHeadRes = await meteredRequest({
@@ -771,11 +948,25 @@ export class SyncEngine {
         }
       }
 
+      const nextManifestSnapshot: ManifestSnapshotRef | null = compactedManifestSnapshot
+        ? {
+            epoch: Math.max(
+              (curManifest?.latest_snapshot?.epoch ?? 0) + 1,
+              compactedManifestSnapshot.ref.epoch,
+            ),
+            snapshot_id: compactedManifestSnapshot.ref.snapshot_id,
+            path: compactedManifestSnapshot.ref.path,
+            sha256: compactedManifestSnapshot.ref.sha256,
+            min_retained_month: compactedManifestSnapshot.minRetainedMonth,
+            created_at: nowMs,
+          }
+        : (curManifest?.latest_snapshot ?? null);
+
       const nextManifest: ManifestDocument = {
         v: 1,
         updated_at: nowMs,
         updated_by: this.deviceId,
-        latest_snapshot: curManifest?.latest_snapshot ?? null,
+        latest_snapshot: nextManifestSnapshot,
         devices: {
           ...(curManifest?.devices ?? {}),
           [this.deviceId]: {

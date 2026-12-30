@@ -16,6 +16,15 @@ export type RetentionPreset = keyof typeof RETENTION_PRESETS;
 export const DEFAULT_DESIRED_RETENTION = RETENTION_PRESETS.balanced;
 export const DEFAULT_MAXIMUM_INTERVAL_DAYS = 36_500;
 
+export const MIN_DAILY_NEW_GOAL = 5 as const;
+export const MAX_DAILY_NEW_GOAL = 100 as const;
+export const DAILY_NEW_GOAL_PRESETS = Object.freeze([
+  5, 10, 15, 20, 25, 30, 35, 50, 75, 100,
+] as const);
+
+export const WORD_ORDERS = Object.freeze(['ord', 'freq', 'random'] as const);
+export type WordOrder = (typeof WORD_ORDERS)[number];
+
 export const CARD_STATE = Object.freeze({
   New: 0,
   Learning: 1,
@@ -92,6 +101,10 @@ export interface SchedulerSettings {
   dailyNewGoal: number;
   dailyReviewCap: number;
   desiredRetention: number;
+  /** Free study mode bypasses backlog new-card throttling so users can learn without daily locks. */
+  freeStudyMode?: boolean;
+  /** New-word retrieval ordering strategy. */
+  wordOrder?: WordOrder;
   weekendLightMode: boolean;
   /** Cap multiplier on weekends when `weekendLightMode` is enabled (default 0.6). */
   weekendCapFactor: number;
@@ -107,6 +120,8 @@ export const DEFAULT_SCHEDULER_SETTINGS: Readonly<SchedulerSettings> = Object.fr
   dailyNewGoal: 20,
   dailyReviewCap: 80,
   desiredRetention: DEFAULT_DESIRED_RETENTION,
+  freeStudyMode: false,
+  wordOrder: 'ord',
   weekendLightMode: false,
   weekendCapFactor: 0.6,
   leechDailyCap: 4,
@@ -128,6 +143,7 @@ export interface NewCardGateDecision {
   effectiveNewToday: number;
   recoveryMode: boolean;
   estimatedClearDays: number;
+  freeStudyMode?: boolean;
 }
 
 export interface PlannedReviewItem {

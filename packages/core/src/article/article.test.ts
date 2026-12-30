@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseArticleInline, parseArticleMarkdown } from './parser.ts';
+import { buildWeakWordsArticlePrompt, validateImportedArticleMarkdown } from './prompt.ts';
 
 describe('article markdown & mora-quiz parser', () => {
   it('parses mora://w/ links while ignoring inline code and escaped brackets', () => {
@@ -79,5 +80,48 @@ describe('article markdown & mora-quiz parser', () => {
     const doc = parseArticleMarkdown(md);
     expect(doc.quizCount).toBe(0);
     expect(doc.blocks.some((b) => b.kind === 'code')).toBe(true);
+  });
+
+  it('builds a mora-quiz prompt and validates imported consolidation markdown', () => {
+    const prompt = buildWeakWordsArticlePrompt(
+      [
+        { wordId: 'b:1517', word: 'deposit', meaning: '沉淀；押金', lapses: 4 },
+        { wordId: 'c:abcdef012345', word: 'break down', meaning: '出故障' },
+      ],
+      { level: 'kaoyan', articleType: 'story', quizCount: 2 },
+    );
+    expect(prompt).toContain('mora://w/b:1517');
+    expect(prompt).toContain('mora://w/c:abcdef012345');
+    expect(prompt).toContain('```mora-quiz');
+
+    const goodMd = [
+      '# Valley Notes',
+      '',
+      'Heavy rain leaves a [deposit](mora://w/b:1517) when engines [break down](mora://w/c:abcdef012345).',
+      '',
+      '```mora-quiz',
+      JSON.stringify([
+        {
+          stem: 'The bus ____ on the mountain road.',
+          options: ['[break down](mora://w/c:abcdef012345)', 'went up', 'ran out', 'came by'],
+          answer_index: 0,
+          explanation_md: 'Fixed phrase.',
+        },
+      ]),
+      '```',
+    ].join('\n');
+
+    const ok = validateImportedArticleMarkdown(goodMd);
+    expect(ok.valid).toBe(true);
+    expect(ok.errors).toHaveLength(0);
+    expect(ok.stats.quizCount).toBe(1);
+    expect(ok.stats.annotatedWordCount).toBe(2);
+
+    const badQuiz = validateImportedArticleMarkdown('Title\n\n```mora-quiz\n{oops\n```');
+    expect(badQuiz.valid).toBe(false);
+    expect(badQuiz.errors.length).toBeGreaterThan(0);
+
+    const unclosed = validateImportedArticleMarkdown('# Title\n\n```mora-quiz\n[]');
+    expect(unclosed.valid).toBe(false);
   });
 });

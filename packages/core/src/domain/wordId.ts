@@ -50,6 +50,11 @@ export function parseBuiltinWordId(wordId: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
+export function parseCustomWordId(wordId: string): string | null {
+  const m = CUSTOM_WORD_ID_REGEX.exec(wordId);
+  return m?.[1] ?? null;
+}
+
 /**
  * Deterministically maps an out-of-dictionary lemma to `"c:<sha256_12(norm_lemma)>"`
  * so offline devices independently adding the same word converge on the same ID.

@@ -8,17 +8,22 @@ import {
   clampEventTimeForFsrs,
   compareHlc,
   computeRateLimitCooldownUntil,
+  DEFAULT_MORA_USER_SETTINGS,
   evaluateSyncRateBudget,
   formatHlc,
   generateUuidV7,
   HlcClock,
   isValidHlc,
+  MoraUserSettingsPatchSchema,
   parseHlc,
   reduceAgentArticles,
   reduceCardState,
   reduceUserNotes,
   reduceUserSettings,
   resolveActiveFsrsWeights,
+  resolveTypedUserSettings,
+  ScheduleQuotaChangedPayloadSchema,
+  SettingsPatchedPayloadSchema,
   SYNC_LIMITS,
   type SyncEventEnvelope,
   SyncEventEnvelopeSchema,
@@ -697,5 +702,106 @@ describe('Event-Sourced Sync Reducer: Strong Eventual Consistency & Partial Reve
       buildRevertedMap([...articleEvents, revertArt]),
     );
     expect(artsAfterRevert.has('art-1')).toBe(false);
+  });
+
+  it('validates extended settings.patched & schedule.quota_changed schemas with legacy snake_case compatibility', () => {
+    const hOld = formatHlc({ ts: T0, counter: 0, deviceId: 'mob-a1b2c3d4' });
+    const hNew = formatHlc({ ts: T0 + 5_000, counter: 0, deviceId: 'win-11223344' });
+
+    expect(
+      SettingsPatchedPayloadSchema.safeParse({
+        patch: {
+          themeId: { value: 'songyan', hlc: hNew },
+          dailyNewGoal: { value: 35, hlc: hNew },
+          freeStudyMode: { value: true, hlc: hNew },
+          wordOrder: { value: 'freq', hlc: hNew },
+          onboardingCompleted: { value: true, hlc: hNew },
+        },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      ScheduleQuotaChangedPayloadSchema.safeParse({
+        daily_new_goal: 20,
+        daily_review_cap: 100,
+        freeStudyMode: true,
+        wordOrder: 'random',
+      }).success,
+    ).toBe(true);
+
+    expect(MoraUserSettingsPatchSchema.safeParse({ dailyNewGoal: 200 }).success).toBe(false);
+    expect(MoraUserSettingsPatchSchema.safeParse({ glassAlpha: 0.65 }).success).toBe(true);
+
+    const events: SyncEventEnvelope[] = [
+      makeEvent({
+        event_id: 'ev-s-legacy',
+        device_id: 'mob-a1b2c3d4',
+        seq: 1,
+        type: 'settings.patched',
+        entity_type: 'settings',
+        entity_id: 'global',
+        hlc: hOld,
+        event_time: T0,
+        origin: 'user',
+        payload: {
+          patch: {
+            theme_id: { value: 'morn', hlc: hOld },
+            daily_review_cap: { value: 120, hlc: hOld },
+          },
+        },
+      }),
+      makeEvent({
+        event_id: 'ev-s-new',
+        device_id: 'win-11223344',
+        seq: 1,
+        type: 'settings.patched',
+        entity_type: 'settings',
+        entity_id: 'global',
+        hlc: hNew,
+        event_time: T0 + 5_000,
+        origin: 'user',
+        payload: {
+          patch: {
+            themeId: { value: 'songyan', hlc: hNew },
+            wallpaperId: { value: 'mist', hlc: hNew },
+            glassAlpha: { value: 0.68, hlc: hNew },
+            fontFamily: { value: 'serif', hlc: hNew },
+            wordSizeScale: { value: 1.15, hlc: hNew },
+            groupSize: { value: 15, hlc: hNew },
+            memoryPace: { value: 'sprint', hlc: hNew },
+            accentMode: { value: 'uk', hlc: hNew },
+            showSyllablesOnReveal: { value: false, hlc: hNew },
+            autoPlayAudio: { value: false, hlc: hNew },
+            activeBookId: { value: 'ky', hlc: hNew },
+            dailyNewGoal: { value: 35, hlc: hNew },
+            freeStudyMode: { value: true, hlc: hNew },
+            wordOrder: { value: 'freq', hlc: hNew },
+            onboardingCompleted: { value: true, hlc: hNew },
+          },
+        },
+      }),
+    ];
+
+    const rawMap = reduceUserSettings(events, new Map());
+    const typed = resolveTypedUserSettings(rawMap);
+    expect(typed).toEqual({
+      ...DEFAULT_MORA_USER_SETTINGS,
+      themeId: 'songyan',
+      wallpaperId: 'mist',
+      glassAlpha: 0.68,
+      fontFamily: 'serif',
+      wordSizeScale: 1.15,
+      groupSize: 15,
+      memoryPace: 'sprint',
+      accentMode: 'uk',
+      showSyllablesOnReveal: false,
+      autoPlayAudio: false,
+      activeBookId: 'ky',
+      dailyNewGoal: 35,
+      dailyReviewCap: 120,
+      freeStudyMode: true,
+      wordOrder: 'freq',
+      onboardingCompleted: true,
+    });
   });
 });

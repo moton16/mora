@@ -4,10 +4,12 @@ import {
   buildDailyReviewQueue,
   CARD_STATE,
   chooseLoadAwareFuzz,
+  clampDailyNewGoal,
   computeUtilityAgingScore,
   createMoraFsrs6Engine,
   DAY_MS,
   DEFAULT_DESIRED_RETENTION,
+  estimateCompletionDate,
   FSRS_MODEL_VERSION,
   FSRS6_WEIGHT_COUNT,
   isCardLeech,
@@ -389,5 +391,35 @@ describe('180-day long-term simulation: anti-loan-shark & anti-starvation proof'
     );
     expect(moraBreak.endBacklog).toBe(0);
     expect(fifoBreak.endBacklog).toBeGreaterThan(150);
+  });
+
+  it('bypasses backlog new-card locks in freeStudyMode and estimates completion date accurately', () => {
+    const engine = createMoraFsrs6Engine();
+    const heavyBacklog = Array.from({ length: 120 }, (_, i) =>
+      makeReviewCard(i + 1, { due_at: BASE_NOW - 5 * DAY_MS }),
+    );
+    const lockedPlan = buildDailyReviewQueue(heavyBacklog, engine, {
+      nowMs: BASE_NOW,
+      settings: { dailyNewGoal: 30, dailyReviewCap: 80, freeStudyMode: false, wordOrder: 'freq' },
+    });
+    expect(lockedPlan.gate.zone).toBe('red');
+    expect(lockedPlan.gate.suggestedNewToday).toBe(0);
+
+    const freePlan = buildDailyReviewQueue(heavyBacklog, engine, {
+      nowMs: BASE_NOW,
+      settings: { dailyNewGoal: 30, dailyReviewCap: 80, freeStudyMode: true, wordOrder: 'random' },
+    });
+    expect(freePlan.gate.freeStudyMode).toBe(true);
+    expect(freePlan.gate.suggestedNewToday).toBe(30);
+    expect(freePlan.gate.effectiveNewToday).toBe(30);
+
+    expect(clampDailyNewGoal(2)).toBe(5);
+    expect(clampDailyNewGoal(150)).toBe(100);
+    expect(clampDailyNewGoal(25.4)).toBe(25);
+
+    expect(estimateCompletionDate(100, 20, '2026-12-30')).toBe('2027-01-04');
+    expect(estimateCompletionDate(0, 20, '2026-12-30')).toBe('2026-12-30');
+    expect(estimateCompletionDate(100, 20, '2026-12-30', { freeStudyMode: true })).toBeNull();
+    expect(estimateCompletionDate(100, 0, '2026-12-30')).toBeNull();
   });
 });
