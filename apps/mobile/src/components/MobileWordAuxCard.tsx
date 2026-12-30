@@ -4,7 +4,9 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import type { MobileWordCard, WordStatus } from '../data/starterWords.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
+import { MoraIcon } from './MoraIcon.tsx';
 import { MoraPressable } from './MoraPressable.tsx';
 
 export type MobileAuxTabId = 'colloc' | 'derive' | 'root' | 'confusion' | 'note';
@@ -68,26 +70,32 @@ export function MobileWordAuxCard({
   memoryStats = null,
 }: MobileWordAuxCardProps) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const [infoOpen, setInfoOpen] = useState(false);
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
 
   const statusDotColor = (status: WordStatus): string => {
     if (status === 'mastered') return theme.colors.statusGood;
     if (status === 'leech') return theme.colors.statusAgain;
     if (status === 'learning') return theme.colors.accentPrimary;
-    return theme.colors.borderSubtle;
+    return semantics.trackSubtle;
   };
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: theme.colors.bgCard,
-          borderRadius: theme.radius.card,
-        },
-      ]}
-    >
+    <View style={[styles.card, cardSurface]}>
       <Animated.View
         key={`${word.id}-${activeTab}`}
         entering={motion.reduced ? undefined : FadeIn.duration(130)}
@@ -103,15 +111,19 @@ export function MobileWordAuxCard({
                     styles.collocRow,
                     idx > 0 && {
                       borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.colors.borderSubtle,
+                      borderTopColor: semantics.dividerSubtle,
                       paddingTop: 12,
                     },
                   ]}
                 >
-                  <Text style={[styles.collocEn, { color: theme.colors.textPrimary }]}>
+                  <Text
+                    style={[styles.collocEn, fontSemiBold, { color: theme.colors.textPrimary }]}
+                  >
                     {item.phrase}
                   </Text>
-                  <Text style={[styles.collocZh, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[styles.collocZh, fontRegular, { color: theme.colors.textSecondary }]}
+                  >
                     {item.zh}
                   </Text>
                 </View>
@@ -142,7 +154,7 @@ export function MobileWordAuxCard({
                       styles.deriveRow,
                       idx > 0 && {
                         borderTopWidth: StyleSheet.hairlineWidth,
-                        borderTopColor: theme.colors.borderSubtle,
+                        borderTopColor: semantics.dividerSubtle,
                         paddingTop: 12,
                       },
                     ]}
@@ -156,17 +168,29 @@ export function MobileWordAuxCard({
                       style={styles.deriveMain}
                     >
                       <View style={styles.deriveTop}>
-                        <Text style={[styles.deriveWord, { color: theme.colors.textPrimary }]}>
+                        <Text
+                          style={[
+                            styles.deriveWord,
+                            fontSemiBold,
+                            { color: theme.colors.textPrimary },
+                          ]}
+                        >
                           {rel.word}
                         </Text>
-                        <Text style={[styles.derivePos, { color: theme.colors.textMuted }]}>
+                        <Text
+                          style={[styles.derivePos, fontRegular, { color: theme.colors.textMuted }]}
+                        >
                           {rel.pos}
                         </Text>
                       </View>
                       {rel.zh.length > 0 && (
                         <Text
                           numberOfLines={2}
-                          style={[styles.deriveZh, { color: theme.colors.textSecondary }]}
+                          style={[
+                            styles.deriveZh,
+                            fontRegular,
+                            { color: theme.colors.textSecondary },
+                          ]}
                         >
                           {rel.zh}
                         </Text>
@@ -180,7 +204,7 @@ export function MobileWordAuxCard({
                         {
                           backgroundColor: isMastered
                             ? theme.colors.bgCardElevated
-                            : theme.colors.bgCanvas,
+                            : semantics.trackSubtle,
                           borderRadius: theme.radius.pill,
                         },
                       ]}
@@ -188,6 +212,7 @@ export function MobileWordAuxCard({
                       <Text
                         style={[
                           styles.masterBtnText,
+                          fontMedium,
                           {
                             color: isMastered
                               ? theme.colors.statusGood
@@ -212,7 +237,7 @@ export function MobileWordAuxCard({
         {activeTab === 'root' && (
           <View style={styles.rootStack}>
             {word.etymology.origin.length > 0 && (
-              <Text style={[styles.originLabel, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.originLabel, fontMedium, { color: theme.colors.textMuted }]}>
                 词源：{word.etymology.origin}
               </Text>
             )}
@@ -229,14 +254,16 @@ export function MobileWordAuxCard({
                       },
                     ]}
                   >
-                    <Text style={[styles.rootChipText, { color: theme.colors.textPrimary }]}>
+                    <Text
+                      style={[styles.rootChipText, fontMedium, { color: theme.colors.textPrimary }]}
+                    >
                       {part}
                     </Text>
                   </View>
                 ))}
               </View>
             )}
-            <Text style={[styles.rootChain, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.rootChain, fontRegular, { color: theme.colors.textPrimary }]}>
               {word.etymology.chain || '暂无词根拆解'}
             </Text>
           </View>
@@ -252,15 +279,27 @@ export function MobileWordAuxCard({
                     styles.confusionRow,
                     idx > 0 && {
                       borderTopWidth: StyleSheet.hairlineWidth,
-                      borderTopColor: theme.colors.borderSubtle,
+                      borderTopColor: semantics.dividerSubtle,
                       paddingTop: 12,
                     },
                   ]}
                 >
-                  <Text style={[styles.confusionWord, { color: theme.colors.accentPrimary }]}>
+                  <Text
+                    style={[
+                      styles.confusionWord,
+                      fontSemiBold,
+                      { color: theme.colors.accentPrimary },
+                    ]}
+                  >
                     {item.word}
                   </Text>
-                  <Text style={[styles.confusionDiff, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[
+                      styles.confusionDiff,
+                      fontRegular,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
                     {item.diff}
                   </Text>
                 </View>
@@ -302,34 +341,38 @@ export function MobileWordAuxCard({
             styles.memoryBox,
             {
               backgroundColor: theme.colors.bgCardElevated,
-              borderTopColor: theme.colors.borderSubtle,
+              borderTopColor: semantics.dividerSubtle,
             },
           ]}
         >
           <View style={styles.memoryCell}>
-            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>记忆稳定度</Text>
-            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.memoryLabel, fontRegular, { color: theme.colors.textMuted }]}>
+              记忆稳定度
+            </Text>
+            <Text style={[styles.memoryVal, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {memoryStats.stabilityDays} 天
             </Text>
           </View>
           <View style={styles.memoryCell}>
-            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>当前回忆率</Text>
-            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.memoryLabel, fontRegular, { color: theme.colors.textMuted }]}>
+              当前回忆率
+            </Text>
+            <Text style={[styles.memoryVal, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {memoryStats.retrievabilityPct}%
             </Text>
           </View>
           <View style={styles.memoryCell}>
-            <Text style={[styles.memoryLabel, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.memoryLabel, fontRegular, { color: theme.colors.textMuted }]}>
               预计下次复习
             </Text>
-            <Text style={[styles.memoryVal, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.memoryVal, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {memoryStats.nextIntervalDays} 天后
             </Text>
           </View>
         </Animated.View>
       )}
 
-      <View style={[styles.footer, { borderTopColor: theme.colors.borderSubtle }]}>
+      <View style={[styles.footer, { borderTopColor: semantics.dividerSubtle }]}>
         <View style={styles.tabRow}>
           {MOBILE_AUX_TABS.map((tab) => {
             const active = activeTab === tab.id;
@@ -350,9 +393,9 @@ export function MobileWordAuxCard({
                 <Text
                   style={[
                     styles.tabLabel,
+                    active ? fontSemiBold : fontMedium,
                     {
                       color: active ? theme.colors.accentPrimary : theme.colors.textMuted,
-                      fontWeight: active ? '600' : '500',
                     },
                   ]}
                 >
@@ -367,7 +410,8 @@ export function MobileWordAuxCard({
           <MoraPressable
             onPress={() => setInfoOpen((v) => !v)}
             feedback="tap"
-            scaleTo={0.96}
+            scaleTo={0.94}
+            accessibilityLabel="记忆详情"
             style={[
               styles.infoBtn,
               infoOpen && {
@@ -376,14 +420,11 @@ export function MobileWordAuxCard({
               },
             ]}
           >
-            <Text
-              style={[
-                styles.infoBtnText,
-                { color: infoOpen ? theme.colors.accentPrimary : theme.colors.textMuted },
-              ]}
-            >
-              详情
-            </Text>
+            <MoraIcon
+              name="info"
+              size={16}
+              color={infoOpen ? theme.colors.accentPrimary : theme.colors.textMuted}
+            />
           </MoraPressable>
         )}
       </View>
@@ -408,7 +449,6 @@ const styles = StyleSheet.create({
   },
   collocEn: {
     fontSize: 14,
-    fontWeight: '600',
   },
   collocZh: {
     fontSize: 13,
@@ -435,11 +475,9 @@ const styles = StyleSheet.create({
   },
   deriveWord: {
     fontSize: 15,
-    fontWeight: '600',
   },
   derivePos: {
     fontSize: 12,
-    fontWeight: '400',
   },
   deriveZh: {
     fontSize: 13,
@@ -451,14 +489,12 @@ const styles = StyleSheet.create({
   },
   masterBtnText: {
     fontSize: 12,
-    fontWeight: '500',
   },
   rootStack: {
     gap: 12,
   },
   originLabel: {
     fontSize: 12,
-    fontWeight: '500',
   },
   chipWrap: {
     flexDirection: 'row',
@@ -471,7 +507,6 @@ const styles = StyleSheet.create({
   },
   rootChipText: {
     fontSize: 12,
-    fontWeight: '500',
   },
   rootChain: {
     fontSize: 14,
@@ -482,7 +517,6 @@ const styles = StyleSheet.create({
   },
   confusionWord: {
     fontSize: 14,
-    fontWeight: '600',
   },
   confusionDiff: {
     fontSize: 13,
@@ -515,11 +549,9 @@ const styles = StyleSheet.create({
   },
   memoryLabel: {
     fontSize: 11,
-    fontWeight: '400',
   },
   memoryVal: {
     fontSize: 13,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   footer: {
@@ -546,11 +578,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
   },
   infoBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  infoBtnText: {
-    fontSize: 12,
-    fontWeight: '500',
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });

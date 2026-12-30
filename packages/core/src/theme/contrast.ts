@@ -99,6 +99,74 @@ export function formatRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${clamped})`;
 }
 
+export interface MoraThemeSemantics {
+  /** WCAG AA (>= 4.5:1) foreground text/icon color on top of `colors.accentPrimary`. */
+  onAccent: string;
+  /** Neutral low-alpha track fill for progress bars, inactive 7-day cadence bars, stage dots & empty status dots (derived from effective textPrimary). */
+  trackSubtle: string;
+  /** Neutral off-state track fill for toggle switches (~16% textPrimary light / ~22% dark). */
+  trackSwitchOff: string;
+  /** Recessed neutral background for segmented controls (~6% textPrimary light / ~12% dark). */
+  segmentedTrack: string;
+  /** Elevated active pill background inside segmented controls. */
+  segmentedActiveBg: string;
+  /** Solid opaque thumb fill for toggle switches (`#FFFFFF`). */
+  switchThumb: string;
+  /** Opaque foreground text color for inverted `MoraToast` (rendered on `textPrimary` surface). */
+  toastText: string;
+  /** Crisp hairline divider for inner list rows (based on effective textPrimary low-alpha so glass mode never renders harsh white lines). */
+  dividerSubtle: string;
+  /** True when effective surface polarity is dark (`mode === 'dark'` or glass `dark-scrim`). */
+  isDarkSurface: boolean;
+  /** True when glass wallpaper mode is active (`mode === 'wallpaper-glass' && glass.enabled`). */
+  isGlassSurface: boolean;
+}
+
+/**
+ * Picks whichever candidate (light or dark) achieves higher WCAG 2.1 contrast over `background`.
+ */
+export function pickContrastColor(
+  background: string,
+  lightCandidate = '#FFFFFF',
+  darkCandidate = '#141619',
+): string {
+  const lightRatio = contrastRatio(lightCandidate, background);
+  const darkRatio = contrastRatio(darkCandidate, background);
+  return lightRatio >= darkRatio ? lightCandidate : darkCandidate;
+}
+
+/**
+ * Derives cross-platform neutral & contrast-safe semantic UI tokens from a theme and optional
+ * glass scrim solution so solid and wallpaper-glass surfaces never leak hardcoded white/gray chrome.
+ */
+export function deriveThemeSemantics(
+  theme: MoraThemeTokensV1,
+  glassSolution?: GlassScrimSolution | null,
+): MoraThemeSemantics {
+  const isGlassSurface = theme.mode === 'wallpaper-glass' && theme.glass.enabled;
+  const isDarkSurface =
+    theme.mode === 'dark' || (isGlassSurface && glassSolution?.polarity === 'dark-scrim');
+  const effectiveTextPrimary =
+    isGlassSurface && glassSolution ? glassSolution.textPrimaryHex : theme.colors.textPrimary;
+
+  return {
+    onAccent: pickContrastColor(theme.colors.accentPrimary),
+    trackSubtle: formatRgba(effectiveTextPrimary, isDarkSurface ? 0.16 : 0.12),
+    trackSwitchOff: formatRgba(effectiveTextPrimary, isDarkSurface ? 0.22 : 0.16),
+    segmentedTrack: formatRgba(effectiveTextPrimary, isDarkSurface ? 0.12 : 0.06),
+    segmentedActiveBg: isGlassSurface
+      ? isDarkSurface
+        ? 'rgba(34, 42, 56, 0.92)'
+        : 'rgba(255, 253, 249, 0.92)'
+      : theme.colors.bgCard,
+    switchThumb: '#FFFFFF',
+    toastText: isDarkSurface ? '#141619' : '#FCFBF8',
+    dividerSubtle: formatRgba(effectiveTextPrimary, isDarkSurface ? 0.12 : 0.08),
+    isDarkSurface,
+    isGlassSurface,
+  };
+}
+
 export interface SolveGlassOptions {
   minAlpha?: number;
   maxAlpha?: number;

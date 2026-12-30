@@ -137,3 +137,19 @@
 
 - **设计系统规范（`docs/reference/design-system.md`）**：在原则三与 §3 跨端实现对齐表中补全 `B2 · 静谧词拍` 的 `24×24` 光学几何参数、`L2 · 极净亮白` 应用图标色值与阴影坐标系规则、Android `108dp/66dp` 安全区要求，以及双端侧栏 `BrandMark` 单色统一约定。
 - **开发者指南（`docs/DEVELOPER.md`）**：同步更新仓库地图中 `assets/brand/` 说明与 §4 桌面端/移动端模块职责表及图标坑位（`assets/brand/` 单一真源、移动端满幅 `icon.png` 与自适应安全区）。
+
+### C23 — moton16,2026-12-29,antigravity — 对齐安卓与桌面端主题渲染和视觉设计语言（保留安卓首页三段式布局）
+
+- **跨端主题语义契约与 WCAG 护栏（`packages/core/src/theme` & `apps/desktop`）**：
+  - 在 `packages/core/src/theme/contrast.ts` 新增纯 TS `pickContrastColor()` 与 `deriveThemeSemantics()`（导出 `MoraThemeSemantics`），统一推导 `onAccent`（四套内置主题下均 `>= 4.5:1`，宣纸/暖雾得 `#FFFFFF`，松烟/暮色得 `#141619`）、基于 `textPrimary` 低透明派生的 `trackSubtle` / `trackSwitchOff` / `segmentedTrack` / `dividerSubtle`、实心 `switchThumb`（`#FFFFFF`）、`segmentedActiveBg` 与不透明 `toastText`；同步补充 `theme.test.ts` 单测门禁。
+  - 桌面端 `applyTheme.ts` 注入 `--mora-on-accent`，修正 `mora.css` 中 `.mora-swatch-check`、`.mora-preview-bar-btn.is-active` 与 `.mora-preview-pill.is-active` 在松烟/暮色下的硬编码白字残留。
+- **安卓端光影壁纸、字体与 Lucide 细线图标基础设施（`apps/mobile/src/`）**：
+  - 重写 `MobileWallpaperBackdrop.tsx` 与 `wallpaperPresets.ts`：内置光影预设彻底弃用易在 Android 跨 EGL 上下文静默失效的 `Skia.Surface.MakeOffscreen`，改用单一全屏声明式 Skia `<Canvas>` 直接渲染 `<LinearGradient>` + 同 RGB 渐隐 `<RadialGradient>`（`basePositions` 与桌面端 1:1 对齐）；相册选图优先走 CPU `Skia.Surface.Make` + 显式 `RGBA_8888` 像素采样，失败降级为声明式 `<Blur mode="clamp" />` 并输出诊断日志。
+  - 安装纯 TTF 零原生依赖包 `lucide-static`、`@expo-google-fonts/inter`、`@expo-google-fonts/newsreader`，在 `_layout.tsx` 以按字重子路径导入仅加载 `400/500/600` 6 个字重（裁减 26 个未用字重约 6.5 MB）及 `lucide.ttf`；新增 `ThemeProvider` 的 `useMoraThemeSemantics()` / `useMoraFonts()`、`surfaceStyles.ts`（毛玻璃 `1px` `borderSubtle` 高光边 + `elevation: 0` 防 Android 半透明灰底伪影；纯色模式无边框 + 轻阴影）、`MoraIcon.tsx`（含 `MoraIcon.test.ts` 21 项码点全核验）与 `MoraSegmentedControl.tsx`。
+  - 修复 `MoraSwitch.tsx`（实心白球 + 中性暗墨关态轨 + 对齐桌面 `44×26` 尺寸）与 `MoraMotionParts.tsx`（进度条、7 日柱、阶段圆点与 Toast 不再误用 `borderSubtle` 与半透明 `bgCard`）。
+- **安卓端全页面视觉对齐与对比度清零（不改首页布局）**：
+  - `apps/mobile/src/app/(tabs)/index.tsx`：原封不动保留 `compact` 三段式布局与 `expanded` Bento；删除 0 记录时的硬编码假数据 `WEEKLY_CADENCE` 回退改走 `buildStudyCalendar` 实时日历；对齐「复习」数字强调色、卡片表面材质、克制细线图标与 Inter/Newsreader 字体。
+  - `apps/mobile/src/app/(tabs)/settings.tsx`：对齐桌面端「圆形主题色球 + 外环对勾徽标」「背景光影圆形预览球」「凹槽分段控制器」（复习节奏/默认发音/同步方式/下载线路/补充语音），清零全文件及 `stats.tsx` 全部硬编码 `#FFFFFF`。
+  - 同步升级 `(tabs)/_layout.tsx`（底栏与侧轨补齐三图标）、`content.tsx`、`learn.tsx`（极简底部「看答案」+ 音标播音图标 + 返回/草稿图标）、`review.tsx`、`stats.tsx`、`article.tsx`、`dictation.tsx`、`MobileWordAuxCard.tsx`、`AuditHistoryDrawer.tsx` 与 `FloatingScratchpadOverlay.tsx`。
+- **验证**：
+  - 全量通过 Biome（182 文件 0 错误）、四包 `tsc --noEmit`、Vitest（21 文件 / 77 测试全过）、`@mora/desktop` Vite 构建及 Android Expo Metro + Hermes 实包导出干跑（2,176 模块、34 项精简资产、6.1 MB `.hbc` 零报错，产物落 `F:\mora-cache\expo-bundle-check`）。

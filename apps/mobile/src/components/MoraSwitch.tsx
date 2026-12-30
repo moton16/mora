@@ -9,7 +9,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
 
 interface MoraSwitchProps {
   value: boolean;
@@ -18,10 +18,11 @@ interface MoraSwitchProps {
 }
 
 /**
- * Calm sliding toggle matching Desktop `.mora-switch` (Reanimated v4, 140ms).
+ * Calm sliding toggle matching Desktop `.mora-switch` (`44x26`, solid `#FFFFFF` thumb, 140ms).
  */
 export function MoraSwitch({ value, onValueChange, accessibilityLabel }: MoraSwitchProps) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
   const motion = useMoraMotion();
   const progress = useSharedValue(value ? 1 : 0);
 
@@ -32,13 +33,15 @@ export function MoraSwitch({ value, onValueChange, accessibilityLabel }: MoraSwi
     });
   }, [value, motion.reduced, motion.fastMs, progress]);
 
-  const trackStyle = useAnimatedStyle(() => ({
-    backgroundColor: interpolateColor(
-      progress.value,
-      [0, 1],
-      [theme.colors.borderSubtle, theme.colors.accentPrimary],
-    ),
-  }));
+  const trackOff = semantics.trackSwitchOff;
+  const trackOn = theme.colors.accentPrimary;
+
+  const trackStyle = useAnimatedStyle(
+    () => ({
+      backgroundColor: interpolateColor(progress.value, [0, 1], [trackOff, trackOn]),
+    }),
+    [trackOff, trackOn],
+  );
 
   const thumbStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: progress.value * 18 }],
@@ -57,7 +60,7 @@ export function MoraSwitch({ value, onValueChange, accessibilityLabel }: MoraSwi
     >
       <Animated.View style={[styles.track, trackStyle]}>
         <Animated.View
-          style={[styles.thumb, { backgroundColor: theme.colors.bgCard }, thumbStyle]}
+          style={[styles.thumb, { backgroundColor: semantics.switchThumb }, thumbStyle]}
         />
       </Animated.View>
     </Pressable>
@@ -66,16 +69,20 @@ export function MoraSwitch({ value, onValueChange, accessibilityLabel }: MoraSwi
 
 const styles = StyleSheet.create({
   track: {
-    width: 42,
-    height: 24,
+    width: 44,
+    height: 26,
     borderRadius: 999,
     padding: 3,
     justifyContent: 'center',
   },
   thumb: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
+    shadowRadius: 2,
+    shadowOffset: { width: 0, height: 1 },
     elevation: 1,
   },
 });

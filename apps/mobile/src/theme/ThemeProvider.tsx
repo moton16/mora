@@ -1,6 +1,8 @@
 import {
   DEFAULT_THEME_ID,
+  deriveThemeSemantics,
   type GlassScrimSolution,
+  type MoraThemeSemantics,
   type MoraThemeTokensV1,
   PAPER_LIGHT_THEME,
   PRESET_THEMES,
@@ -96,16 +98,41 @@ export const useMobileThemeStore = create<MobileThemeStoreState>((set, get) => (
   },
 }));
 
+export interface MoraFontFamilies {
+  loaded: boolean;
+  sansRegular?: string;
+  sansMedium?: string;
+  sansSemiBold?: string;
+  serifRegular?: string;
+  serifMedium?: string;
+  serifSemiBold?: string;
+}
+
+const UNLOADED_FONTS: MoraFontFamilies = { loaded: false };
+const LOADED_FONTS: MoraFontFamilies = {
+  loaded: true,
+  sansRegular: 'Inter_400Regular',
+  sansMedium: 'Inter_500Medium',
+  sansSemiBold: 'Inter_600SemiBold',
+  serifRegular: 'Newsreader_400Regular',
+  serifMedium: 'Newsreader_500Medium',
+  serifSemiBold: 'Newsreader_600SemiBold',
+};
+
 interface ResolvedThemeContextValue {
   rawTheme: MoraThemeTokensV1;
   effectiveTheme: MoraThemeTokensV1;
   glassSolution: GlassScrimSolution | null;
+  semantics: MoraThemeSemantics;
+  fonts: MoraFontFamilies;
 }
 
 const ThemeContext = createContext<ResolvedThemeContextValue>({
   rawTheme: PAPER_LIGHT_THEME,
   effectiveTheme: PAPER_LIGHT_THEME,
   glassSolution: null,
+  semantics: deriveThemeSemantics(PAPER_LIGHT_THEME, null),
+  fonts: UNLOADED_FONTS,
 });
 
 /**
@@ -114,7 +141,13 @@ const ThemeContext = createContext<ResolvedThemeContextValue>({
  * against the active wallpaper luminance sample and exposes transparent canvas + WCAG-safe
  * frosted card colors to all downstream screens.
  */
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
+export function ThemeProvider({
+  children,
+  fontsLoaded = false,
+}: {
+  children: React.ReactNode;
+  fontsLoaded?: boolean;
+}) {
   const themes = useMobileThemeStore((s) => s.themes);
   const activeThemeId = useMobileThemeStore((s) => s.activeThemeId);
   const wallpaperId = useMobileThemeStore((s) => s.wallpaperId);
@@ -122,11 +155,16 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const customWallpaperSample = useMobileThemeStore((s) => s.customWallpaperSample);
   const manualGlassAlpha = useMobileThemeStore((s) => s.manualGlassAlpha);
 
-  const value = useMemo<ResolvedThemeContextValue>(() => {
+  const themeState = useMemo(() => {
     const rawTheme = themes.find((t) => t.id === activeThemeId) ?? PAPER_LIGHT_THEME;
     const isGlass = rawTheme.mode === 'wallpaper-glass' && rawTheme.glass.enabled;
     if (!isGlass) {
-      return { rawTheme, effectiveTheme: rawTheme, glassSolution: null };
+      return {
+        rawTheme,
+        effectiveTheme: rawTheme,
+        glassSolution: null,
+        semantics: deriveThemeSemantics(rawTheme, null),
+      };
     }
 
     const preset = findMobileWallpaperPreset(wallpaperId);
@@ -160,7 +198,8 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       },
     };
 
-    return { rawTheme, effectiveTheme, glassSolution };
+    const semantics = deriveThemeSemantics(rawTheme, glassSolution);
+    return { rawTheme, effectiveTheme, glassSolution, semantics };
   }, [
     themes,
     activeThemeId,
@@ -169,6 +208,14 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     customWallpaperSample,
     manualGlassAlpha,
   ]);
+
+  const value = useMemo<ResolvedThemeContextValue>(
+    () => ({
+      ...themeState,
+      fonts: fontsLoaded ? LOADED_FONTS : UNLOADED_FONTS,
+    }),
+    [themeState, fontsLoaded],
+  );
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }
@@ -183,4 +230,12 @@ export function useMoraThemeRaw(): MoraThemeTokensV1 {
 
 export function useMoraGlassSolution(): GlassScrimSolution | null {
   return useContext(ThemeContext).glassSolution;
+}
+
+export function useMoraThemeSemantics(): MoraThemeSemantics {
+  return useContext(ThemeContext).semantics;
+}
+
+export function useMoraFonts(): MoraFontFamilies {
+  return useContext(ThemeContext).fonts;
 }

@@ -3,29 +3,44 @@ import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BrandMark } from '../../components/BrandMark.tsx';
+import { MoraIcon, type MoraIconName } from '../../components/MoraIcon.tsx';
 import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { useMoraMotion } from '../../motion/useMoraMotion.ts';
-import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../../theme/ThemeProvider.tsx';
 
-const TABS = [
-  { key: 'home', href: '/' as const, label: '首页' },
-  { key: 'content', href: '/content' as const, label: '内容' },
-  { key: 'settings', href: '/settings' as const, label: '设置' },
+const TABS: readonly {
+  key: string;
+  href: '/' | '/content' | '/settings';
+  label: string;
+  icon: MoraIconName;
+}[] = [
+  { key: 'home', href: '/', label: '首页', icon: 'house' },
+  { key: 'content', href: '/content', label: '内容', icon: 'book-open' },
+  { key: 'settings', href: '/settings', label: '设置', icon: 'settings' },
 ];
 
 /**
  * Design System v2 §3 responsive navigation shell:
- * - compact (< 640dp) & medium (640-1023dp): 60dp bottom 3-tab bar
- * - expanded (>= 1024dp): 68dp borderless left narrow rail
+ * - compact (< 640dp) & medium (640-1023dp): 60dp bottom 3-tab bar with hairline Lucide icons
+ * - expanded (>= 1024dp): 68dp left narrow rail (soft border only in glass mode)
  * Note: learn & review routes live outside (tabs) so navigation hides completely during study.
  */
 export default function TabsLayout() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const layout = useBreakpoint();
   const pathname = usePathname();
   const router = useRouter();
+
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
 
   const activeKey = pathname.startsWith('/content')
     ? 'content'
@@ -36,18 +51,29 @@ export default function TabsLayout() {
   if (layout.hasRail) {
     return (
       <SafeAreaView style={[styles.rootRow, { backgroundColor: theme.colors.bgCanvas }]}>
-        <View style={[styles.rail, { backgroundColor: theme.colors.bgCard }]}>
+        <View
+          style={[
+            styles.rail,
+            {
+              backgroundColor: theme.colors.bgCard,
+              borderRightWidth: semantics.isGlassSurface ? 1 : 0,
+              borderRightColor: theme.colors.borderSubtle,
+            },
+          ]}
+        >
           <View style={styles.brandMarkWrap}>
             <BrandMark size={22} color={theme.colors.textPrimary} />
           </View>
           <View style={styles.railItems}>
             {TABS.map((tab) => {
               const active = activeKey === tab.key;
+              const tint = active ? theme.colors.accentPrimary : theme.colors.textMuted;
               return (
                 <MoraPressable
                   key={tab.key}
                   feedback="tap"
                   scaleTo={0.95}
+                  accessibilityLabel={tab.label}
                   onPress={() => {
                     if (!active) router.replace(tab.href);
                   }}
@@ -56,14 +82,9 @@ export default function TabsLayout() {
                     active && { backgroundColor: theme.colors.bgCardElevated },
                   ]}
                 >
+                  <MoraIcon name={tab.icon} size={20} color={tint} />
                   <Text
-                    style={[
-                      styles.navLabel,
-                      {
-                        color: active ? theme.colors.accentPrimary : theme.colors.textMuted,
-                        fontWeight: active ? '600' : '500',
-                      },
-                    ]}
+                    style={[styles.navLabel, active ? fontSemiBold : fontMedium, { color: tint }]}
                   >
                     {tab.label}
                   </Text>
@@ -89,32 +110,30 @@ export default function TabsLayout() {
           styles.bottomBar,
           {
             backgroundColor: theme.colors.bgCard,
-            borderTopColor: theme.colors.borderSubtle,
+            borderTopWidth: semantics.isGlassSurface ? 1 : StyleSheet.hairlineWidth,
+            borderTopColor: semantics.isGlassSurface
+              ? theme.colors.borderSubtle
+              : semantics.dividerSubtle,
           },
         ]}
       >
         {TABS.map((tab) => {
           const active = activeKey === tab.key;
+          const tint = active ? theme.colors.accentPrimary : theme.colors.textMuted;
           return (
             <MoraPressable
               key={tab.key}
               feedback="tap"
               scaleTo={0.96}
               noRipple
+              accessibilityLabel={tab.label}
               onPress={() => {
                 if (!active) router.replace(tab.href);
               }}
               style={styles.bottomBtn}
             >
-              <Text
-                style={[
-                  styles.navLabel,
-                  {
-                    color: active ? theme.colors.accentPrimary : theme.colors.textMuted,
-                    fontWeight: active ? '600' : '500',
-                  },
-                ]}
-              >
+              <MoraIcon name={tab.icon} size={20} color={tint} />
+              <Text style={[styles.navLabel, active ? fontSemiBold : fontMedium, { color: tint }]}>
                 {tab.label}
               </Text>
               {active && (
@@ -156,26 +175,30 @@ const styles = StyleSheet.create({
   },
   railBtn: {
     width: 52,
-    height: 44,
+    height: 52,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 4,
   },
   bottomBar: {
     height: 60,
     flexDirection: 'row',
-    borderTopWidth: StyleSheet.hairlineWidth,
   },
   bottomBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
+    paddingBottom: 4,
   },
   navLabel: {
-    fontSize: 13,
+    fontSize: 11,
+    lineHeight: 14,
   },
   activeBar: {
+    position: 'absolute',
+    bottom: 4,
     width: 18,
     height: 3,
     borderRadius: 2,

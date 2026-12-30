@@ -2,11 +2,17 @@ import { describe, expect, it } from 'vitest';
 import {
   auditThemeContrast,
   contrastRatio,
+  DARK_FOCUS_THEME,
+  deriveThemeSemantics,
   exportThemeJson,
+  formatRgba,
+  GLASS_DUSK_THEME,
+  GLASS_WARM_THEME,
   MoraThemeTokensV1Schema,
   PAPER_LIGHT_THEME,
   PRESET_THEMES,
   parseThemeJson,
+  pickContrastColor,
   solveGlassScrim,
 } from './index.ts';
 
@@ -80,6 +86,103 @@ describe('Mora Theme Token v1 & WCAG Contrast Engine', () => {
     expect(badColor.ok).toBe(false);
     if (!badColor.ok) {
       expect(badColor.errors.length).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it('derives WCAG AA onAccent and textPrimary-based neutral semantics across all 4 built-in themes', () => {
+    expect(pickContrastColor('#2A5C4E')).toBe('#FFFFFF');
+    expect(pickContrastColor('#7CB9A6')).toBe('#141619');
+    expect(pickContrastColor('#265447', '#FCFBF8', '#1C1917')).toBe('#FCFBF8');
+
+    const warmSolution = solveGlassScrim(
+      { avgLuma: 0.62, p10Luma: 0.3, p90Luma: 0.87 },
+      { preferredPolarity: 'light-scrim' },
+    );
+    const duskSolution = solveGlassScrim(
+      { avgLuma: 0.12, p10Luma: 0.03, p90Luma: 0.29 },
+      { preferredPolarity: 'dark-scrim' },
+    );
+
+    const cases = [
+      {
+        theme: PAPER_LIGHT_THEME,
+        solution: null,
+        expectedOnAccent: '#FFFFFF',
+        expectedDark: false,
+        expectedGlass: false,
+        expectedTrackAlpha: 0.12,
+        expectedSwitchOffAlpha: 0.16,
+        expectedSegTrackAlpha: 0.06,
+        expectedDividerAlpha: 0.08,
+        expectedTextPrimary: PAPER_LIGHT_THEME.colors.textPrimary,
+      },
+      {
+        theme: DARK_FOCUS_THEME,
+        solution: null,
+        expectedOnAccent: '#141619',
+        expectedDark: true,
+        expectedGlass: false,
+        expectedTrackAlpha: 0.16,
+        expectedSwitchOffAlpha: 0.22,
+        expectedSegTrackAlpha: 0.12,
+        expectedDividerAlpha: 0.12,
+        expectedTextPrimary: DARK_FOCUS_THEME.colors.textPrimary,
+      },
+      {
+        theme: GLASS_WARM_THEME,
+        solution: warmSolution,
+        expectedOnAccent: '#FFFFFF',
+        expectedDark: false,
+        expectedGlass: true,
+        expectedTrackAlpha: 0.12,
+        expectedSwitchOffAlpha: 0.16,
+        expectedSegTrackAlpha: 0.06,
+        expectedDividerAlpha: 0.08,
+        expectedTextPrimary: warmSolution.textPrimaryHex,
+      },
+      {
+        theme: GLASS_DUSK_THEME,
+        solution: duskSolution,
+        expectedOnAccent: '#141619',
+        expectedDark: true,
+        expectedGlass: true,
+        expectedTrackAlpha: 0.16,
+        expectedSwitchOffAlpha: 0.22,
+        expectedSegTrackAlpha: 0.12,
+        expectedDividerAlpha: 0.12,
+        expectedTextPrimary: duskSolution.textPrimaryHex,
+      },
+    ];
+
+    for (const entry of cases) {
+      const sem = deriveThemeSemantics(entry.theme, entry.solution);
+      expect(sem.onAccent, entry.theme.id).toBe(entry.expectedOnAccent);
+      expect(
+        contrastRatio(sem.onAccent, entry.theme.colors.accentPrimary),
+        `${entry.theme.id} onAccent contrast`,
+      ).toBeGreaterThanOrEqual(4.5);
+      expect(sem.switchThumb).toBe('#FFFFFF');
+      expect(sem.isDarkSurface).toBe(entry.expectedDark);
+      expect(sem.isGlassSurface).toBe(entry.expectedGlass);
+      expect(sem.trackSubtle).toBe(formatRgba(entry.expectedTextPrimary, entry.expectedTrackAlpha));
+      expect(sem.trackSubtle).not.toBe(entry.theme.colors.borderSubtle);
+      expect(sem.trackSwitchOff).toBe(
+        formatRgba(entry.expectedTextPrimary, entry.expectedSwitchOffAlpha),
+      );
+      expect(sem.segmentedTrack).toBe(
+        formatRgba(entry.expectedTextPrimary, entry.expectedSegTrackAlpha),
+      );
+      expect(sem.dividerSubtle).toBe(
+        formatRgba(entry.expectedTextPrimary, entry.expectedDividerAlpha),
+      );
+      expect(sem.toastText).toBe(entry.expectedDark ? '#141619' : '#FCFBF8');
+      if (entry.expectedGlass) {
+        expect(sem.segmentedActiveBg).toBe(
+          entry.expectedDark ? 'rgba(34, 42, 56, 0.92)' : 'rgba(255, 253, 249, 0.92)',
+        );
+      } else {
+        expect(sem.segmentedActiveBg).toBe(entry.theme.colors.bgCard);
+      }
     }
   });
 });

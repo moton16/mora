@@ -9,7 +9,9 @@ import Animated, {
 } from 'react-native-reanimated';
 import { InkScratchpadSlot } from '../../modules/mora-native/src/index.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
+import { MoraIcon } from './MoraIcon.tsx';
 import { MoraPressable } from './MoraPressable.tsx';
 
 interface FloatingScratchpadOverlayProps {
@@ -32,11 +34,21 @@ export function FloatingScratchpadOverlay({
   allowFingerDraw,
 }: FloatingScratchpadOverlayProps) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const { width } = useWindowDimensions();
   const [manualClear, setManualClear] = useState(0);
 
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
   const drawerWidth = Math.min(350, Math.max(260, width - 32));
+  const drawerSurface = getCardSurfaceStyle(theme, semantics, {
+    radius: theme.radius.card,
+    elevated: true,
+  });
 
   return (
     <View style={styles.backdrop} pointerEvents={open ? 'box-none' : 'none'}>
@@ -59,27 +71,34 @@ export function FloatingScratchpadOverlay({
           }
           style={[
             styles.drawer,
+            drawerSurface,
             {
               width: drawerWidth,
-              backgroundColor: theme.colors.bgCardElevated,
-              borderColor: theme.colors.borderSubtle,
-              borderRadius: theme.radius.card,
             },
           ]}
         >
-          <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
-            <Text style={[styles.title, { color: theme.colors.textPrimary }]}>草稿</Text>
+          <View style={[styles.header, { borderBottomColor: semantics.dividerSubtle }]}>
+            <Text style={[styles.title, fontSemiBold, { color: theme.colors.textPrimary }]}>
+              草稿
+            </Text>
             <View style={styles.headerActions}>
               <MoraPressable
                 onPress={() => setManualClear((n) => n + 1)}
                 feedback="tap"
                 noRipple
-                style={styles.actionBtn}
+                accessibilityLabel="清空"
+                style={styles.iconActionBtn}
               >
-                <Text style={[styles.actionText, { color: theme.colors.textSecondary }]}>清空</Text>
+                <MoraIcon name="rotate-ccw" size={16} color={theme.colors.textSecondary} />
               </MoraPressable>
-              <MoraPressable onPress={onClose} feedback="tap" noRipple style={styles.actionBtn}>
-                <Text style={[styles.actionText, { color: theme.colors.textPrimary }]}>收起</Text>
+              <MoraPressable
+                onPress={onClose}
+                feedback="tap"
+                noRipple
+                accessibilityLabel="收起"
+                style={styles.iconActionBtn}
+              >
+                <MoraIcon name="x" size={18} color={theme.colors.textPrimary} />
               </MoraPressable>
             </View>
           </View>
@@ -114,9 +133,7 @@ const styles = StyleSheet.create({
   },
   drawer: {
     height: '100%',
-    borderWidth: 1,
     overflow: 'hidden',
-    elevation: 8,
   },
   header: {
     height: 48,
@@ -128,19 +145,18 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 15,
-    fontWeight: '600',
   },
   headerActions: {
     flexDirection: 'row',
-    gap: 12,
+    alignItems: 'center',
+    gap: 8,
   },
-  actionBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  actionText: {
-    fontSize: 13,
-    fontWeight: '500',
+  iconActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   canvas: {
     flex: 1,

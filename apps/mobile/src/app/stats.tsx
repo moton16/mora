@@ -3,10 +3,18 @@ import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoraIcon } from '../components/MoraIcon.tsx';
 import { MoraPressable } from '../components/MoraPressable.tsx';
+import { MoraSegmentedControl } from '../components/MoraSegmentedControl.tsx';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { paceToDesiredRetention, useMobileStudyStore } from '../store/useMobileStudyStore.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
+
+const FORECAST_MODE_OPTIONS = [
+  { value: 'all', label: '含新词' },
+  { value: 'review', label: '仅复习' },
+] as const;
 
 function zoneLabel(zone: ForecastDayPoint['zone']): string {
   if (zone === 'red') return '偏重';
@@ -24,9 +32,23 @@ function heatCellOpacity(level: 0 | 1 | 2 | 3 | 4): number {
 
 export default function StatsScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
 
   const [includeNewCards, setIncludeNewCards] = useState(true);
   const [selectedDateIso, setSelectedDateIso] = useState<string | null>(null);
@@ -76,11 +98,19 @@ export default function StatsScreen() {
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: theme.colors.bgCanvas }}>
       <View style={styles.topBar}>
-        <MoraPressable feedback="tap" noRipple onPress={() => router.back()} style={styles.backBtn}>
-          <Text style={[styles.backText, { color: theme.colors.textSecondary }]}>返回</Text>
+        <MoraPressable
+          feedback="tap"
+          noRipple
+          accessibilityLabel="返回"
+          onPress={() => router.back()}
+          style={styles.backBtn}
+        >
+          <MoraIcon name="arrow-left" size={20} color={theme.colors.textSecondary} />
         </MoraPressable>
-        <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>学习统计</Text>
-        <View style={{ width: 44 }} />
+        <Text style={[styles.pageTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+          学习统计
+        </Text>
+        <View style={{ width: 40 }} />
       </View>
 
       <ScrollView
@@ -91,74 +121,57 @@ export default function StatsScreen() {
       >
         <View style={[styles.inner, layout.tier === 'expanded' && { maxWidth: 760 }]}>
           <View style={styles.kpiGrid}>
-            <View
-              style={[
-                styles.kpiCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
-              <Text style={[styles.kpiLabel, { color: theme.colors.textMuted }]}>连续学习</Text>
-              <Text style={[styles.kpiValue, { color: theme.colors.textPrimary }]}>
+            <View style={[styles.kpiCard, cardSurface]}>
+              <Text style={[styles.kpiLabel, fontMedium, { color: theme.colors.textMuted }]}>
+                连续学习
+              </Text>
+              <Text style={[styles.kpiValue, fontSemiBold, { color: theme.colors.textPrimary }]}>
                 {calendar.streakDays} 天
               </Text>
             </View>
-            <View
-              style={[
-                styles.kpiCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
-              <Text style={[styles.kpiLabel, { color: theme.colors.textMuted }]}>近 12 周累计</Text>
-              <Text style={[styles.kpiValue, { color: theme.colors.textPrimary }]}>
+            <View style={[styles.kpiCard, cardSurface]}>
+              <Text style={[styles.kpiLabel, fontMedium, { color: theme.colors.textMuted }]}>
+                近 12 周累计
+              </Text>
+              <Text style={[styles.kpiValue, fontSemiBold, { color: theme.colors.textPrimary }]}>
                 {calendar.totalCompletedInRange} 词
               </Text>
             </View>
-            <View
-              style={[
-                styles.kpiCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
-              <Text style={[styles.kpiLabel, { color: theme.colors.textMuted }]}>已掌握</Text>
-              <Text style={[styles.kpiValue, { color: theme.colors.textPrimary }]}>
+            <View style={[styles.kpiCard, cardSurface]}>
+              <Text style={[styles.kpiLabel, fontMedium, { color: theme.colors.textMuted }]}>
+                已掌握
+              </Text>
+              <Text style={[styles.kpiValue, fontSemiBold, { color: theme.colors.textPrimary }]}>
                 {masteredCount} 词
               </Text>
             </View>
-            <View
-              style={[
-                styles.kpiCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
-              <Text style={[styles.kpiLabel, { color: theme.colors.textMuted }]}>近 14 日峰值</Text>
-              <Text style={[styles.kpiValue, { color: theme.colors.textPrimary }]}>
+            <View style={[styles.kpiCard, cardSurface]}>
+              <Text style={[styles.kpiLabel, fontMedium, { color: theme.colors.textMuted }]}>
+                近 14 日峰值
+              </Text>
+              <Text style={[styles.kpiValue, fontSemiBold, { color: theme.colors.textPrimary }]}>
                 {forecast.peakLoad} 词
               </Text>
             </View>
           </View>
 
           {/* 12-week study calendar heatmap */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
+          <View style={[styles.card, cardSurface]}>
             <View style={styles.cardHeaderRow}>
               <View>
-                <Text style={[styles.cardTitle, { color: theme.colors.textPrimary }]}>
+                <Text style={[styles.cardTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
                   学习日历
                 </Text>
-                <Text style={[styles.cardSub, { color: theme.colors.textMuted }]}>
+                <Text style={[styles.cardSub, fontRegular, { color: theme.colors.textMuted }]}>
                   近 12 周活跃 {calendar.activeDaysCount} 天
                 </Text>
               </View>
               {selectedCalDay && (
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={[styles.selDate, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.selDate, fontRegular, { color: theme.colors.textMuted }]}>
                     {selectedCalDay.dateIso}
                   </Text>
-                  <Text style={[styles.selVal, { color: theme.colors.textPrimary }]}>
+                  <Text style={[styles.selVal, fontMedium, { color: theme.colors.textPrimary }]}>
                     {selectedCalDay.totalCount > 0
                       ? `复习 ${selectedCalDay.reviewCount} · 新学 ${selectedCalDay.learnCount}`
                       : '当日未学习'}
@@ -184,7 +197,7 @@ export default function StatsScreen() {
                           style={[
                             styles.calCell,
                             {
-                              backgroundColor: theme.colors.bgCardElevated,
+                              backgroundColor: semantics.trackSubtle,
                               opacity: cell.isFuturePad ? 0 : 1,
                               borderWidth: cell.isToday ? 1.5 : 0,
                               borderColor: theme.colors.textPrimary,
@@ -213,69 +226,21 @@ export default function StatsScreen() {
           </View>
 
           {/* 14-day load forecast */}
-          <View
-            style={[
-              styles.card,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
+          <View style={[styles.card, cardSurface]}>
             <View style={styles.cardHeaderRow}>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.cardTitle, { color: theme.colors.textPrimary }]}>
+                <Text style={[styles.cardTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
                   未来 14 天负荷预测
                 </Text>
-                <Text style={[styles.cardSub, { color: theme.colors.textMuted }]}>
+                <Text style={[styles.cardSub, fontRegular, { color: theme.colors.textMuted }]}>
                   日均约 {forecast.avgDailyLoad} 词 · 约 {forecast.avgDailyMinutes} 分钟
                 </Text>
               </View>
-              <View style={styles.segRow}>
-                <MoraPressable
-                  feedback="select"
-                  scaleTo={0.95}
-                  onPress={() => setIncludeNewCards(true)}
-                  style={[
-                    styles.segBtn,
-                    {
-                      backgroundColor: includeNewCards
-                        ? theme.colors.accentPrimary
-                        : theme.colors.bgCardElevated,
-                      borderRadius: theme.radius.pill,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segText,
-                      { color: includeNewCards ? '#FFFFFF' : theme.colors.textSecondary },
-                    ]}
-                  >
-                    含新词
-                  </Text>
-                </MoraPressable>
-                <MoraPressable
-                  feedback="select"
-                  scaleTo={0.95}
-                  onPress={() => setIncludeNewCards(false)}
-                  style={[
-                    styles.segBtn,
-                    {
-                      backgroundColor: !includeNewCards
-                        ? theme.colors.accentPrimary
-                        : theme.colors.bgCardElevated,
-                      borderRadius: theme.radius.pill,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segText,
-                      { color: !includeNewCards ? '#FFFFFF' : theme.colors.textSecondary },
-                    ]}
-                  >
-                    仅复习
-                  </Text>
-                </MoraPressable>
-              </View>
+              <MoraSegmentedControl
+                options={FORECAST_MODE_OPTIONS}
+                value={includeNewCards ? 'all' : 'review'}
+                onChange={(next) => setIncludeNewCards(next === 'all')}
+              />
             </View>
 
             <View style={styles.forecastRow}>
@@ -305,7 +270,9 @@ export default function StatsScreen() {
                       },
                     ]}
                   >
-                    <Text style={[styles.forecastNum, { color: theme.colors.textMuted }]}>
+                    <Text
+                      style={[styles.forecastNum, fontRegular, { color: theme.colors.textMuted }]}
+                    >
                       {day.totalLoad}
                     </Text>
                     <View style={styles.forecastTrack}>
@@ -336,6 +303,7 @@ export default function StatsScreen() {
                     <Text
                       style={[
                         styles.forecastDay,
+                        day.isToday ? fontSemiBold : fontMedium,
                         {
                           color: day.isToday ? theme.colors.accentPrimary : theme.colors.textMuted,
                         },
@@ -349,11 +317,11 @@ export default function StatsScreen() {
             </View>
 
             {activeForecast && (
-              <View style={[styles.detailRow, { borderTopColor: theme.colors.borderSubtle }]}>
-                <Text style={[styles.detailDate, { color: theme.colors.textMuted }]}>
+              <View style={[styles.detailRow, { borderTopColor: semantics.dividerSubtle }]}>
+                <Text style={[styles.detailDate, fontRegular, { color: theme.colors.textMuted }]}>
                   {activeForecast.shortDate}
                 </Text>
-                <Text style={[styles.detailVal, { color: theme.colors.textPrimary }]}>
+                <Text style={[styles.detailVal, fontMedium, { color: theme.colors.textPrimary }]}>
                   复习 {activeForecast.dueExisting} · 新学 {activeForecast.projectedNew} · 约{' '}
                   {activeForecast.estimatedMinutes} 分钟（{zoneLabel(activeForecast.zone)}）
                 </Text>
@@ -371,21 +339,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   backBtn: {
-    paddingVertical: 6,
-    paddingHorizontal: 8,
-    minWidth: 44,
-  },
-  backText: {
-    fontSize: 15,
-    fontWeight: '500',
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   pageTitle: {
     fontSize: 17,
-    fontWeight: '600',
   },
   scrollContent: {
     padding: 16,
@@ -407,20 +372,18 @@ const styles = StyleSheet.create({
     width: '47.5%',
     flexGrow: 1,
     padding: 16,
-    gap: 6,
+    gap: 8,
   },
   kpiLabel: {
     fontSize: 12,
-    fontWeight: '500',
   },
   kpiValue: {
     fontSize: 22,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   card: {
     padding: 16,
-    gap: 14,
+    gap: 16,
   },
   cardHeaderRow: {
     flexDirection: 'row',
@@ -430,11 +393,10 @@ const styles = StyleSheet.create({
   },
   cardTitle: {
     fontSize: 16,
-    fontWeight: '600',
   },
   cardSub: {
     fontSize: 12,
-    marginTop: 2,
+    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
   selDate: {
@@ -443,16 +405,15 @@ const styles = StyleSheet.create({
   },
   selVal: {
     fontSize: 12,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   calRow: {
     flexDirection: 'row',
-    gap: 5,
+    gap: 4,
     paddingVertical: 4,
   },
   calCol: {
-    gap: 5,
+    gap: 4,
   },
   calCell: {
     width: 18,
@@ -460,23 +421,11 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     overflow: 'hidden',
   },
-  segRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  segBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  segText: {
-    fontSize: 12,
-    fontWeight: '500',
-  },
   forecastRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    gap: 2,
+    gap: 4,
   },
   forecastCol: {
     flex: 1,
@@ -492,7 +441,7 @@ const styles = StyleSheet.create({
     height: 98,
     justifyContent: 'flex-end',
     alignItems: 'center',
-    gap: 2,
+    gap: 4,
   },
   forecastSeg: {
     width: 7,
@@ -500,14 +449,13 @@ const styles = StyleSheet.create({
   },
   forecastDay: {
     fontSize: 10,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   detailRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 10,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
     gap: 8,
   },
@@ -517,7 +465,6 @@ const styles = StyleSheet.create({
   },
   detailVal: {
     fontSize: 12,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
     flexShrink: 1,
     textAlign: 'right',

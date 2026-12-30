@@ -10,7 +10,9 @@ import {
 } from 'react-native';
 import type { MobileAuditLogItem } from '../data/starterWords.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
+import { MoraIcon } from './MoraIcon.tsx';
 import { MoraPressable } from './MoraPressable.tsx';
 
 interface AuditHistoryDrawerProps {
@@ -40,13 +42,29 @@ export function AuditHistoryDrawer({
   onRevertOp,
 }: AuditHistoryDrawerProps) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const layout = useBreakpoint();
   const { width, height } = useWindowDimensions();
   const [revertingId, setRevertingId] = useState<string | null>(null);
 
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
   const isWide = layout.tier !== 'compact';
   const sheetWidth = isWide ? Math.min(420, width - 48) : width;
   const maxSheetHeight = isWide ? height - 48 : Math.round(height * 0.78);
+  const sheetSurface = getCardSurfaceStyle(theme, semantics, {
+    radius: theme.radius.card,
+    elevated: true,
+  });
 
   const handleRevert = async (opId: string) => {
     setRevertingId(opId);
@@ -70,36 +88,44 @@ export function AuditHistoryDrawer({
         <View
           style={[
             styles.sheet,
+            sheetSurface,
             {
               width: sheetWidth,
               maxHeight: maxSheetHeight,
-              backgroundColor: theme.colors.bgCard,
-              borderTopLeftRadius: theme.radius.card,
-              borderTopRightRadius: theme.radius.card,
               borderBottomLeftRadius: isWide ? theme.radius.card : 0,
               borderBottomRightRadius: isWide ? theme.radius.card : 0,
             },
           ]}
         >
-          <View style={[styles.header, { borderBottomColor: theme.colors.borderSubtle }]}>
+          <View style={[styles.header, { borderBottomColor: semantics.dividerSubtle }]}>
             <View style={styles.headerTitleGroup}>
-              <Text style={[styles.title, { color: theme.colors.textPrimary }]}>整理记录</Text>
-              <Text style={[styles.subtitle, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.title, fontSemiBold, { color: theme.colors.textPrimary }]}>
+                整理记录
+              </Text>
+              <Text style={[styles.subtitle, fontRegular, { color: theme.colors.textMuted }]}>
                 已手动复习过的词条不会被误撤回
               </Text>
             </View>
-            <MoraPressable onPress={onClose} feedback="tap" noRipple style={styles.closeBtn}>
-              <Text style={[styles.closeText, { color: theme.colors.textSecondary }]}>关闭</Text>
+            <MoraPressable
+              onPress={onClose}
+              feedback="tap"
+              noRipple
+              accessibilityLabel="关闭"
+              style={styles.closeBtn}
+            >
+              <MoraIcon name="x" size={18} color={theme.colors.textSecondary} />
             </MoraPressable>
           </View>
 
           <ScrollView contentContainerStyle={styles.listContent}>
             {auditLogs.length === 0 ? (
               <View style={styles.emptyBox}>
-                <Text style={[styles.emptyTitle, { color: theme.colors.textSecondary }]}>
+                <Text
+                  style={[styles.emptyTitle, fontSemiBold, { color: theme.colors.textSecondary }]}
+                >
                   暂无整理记录
                 </Text>
-                <Text style={[styles.emptySub, { color: theme.colors.textMuted }]}>
+                <Text style={[styles.emptySub, fontRegular, { color: theme.colors.textMuted }]}>
                   当学习助手帮你调整计划、补充笔记或生成巩固短文后，会在这里留档并支持随时撤回。
                 </Text>
               </View>
@@ -121,24 +147,36 @@ export function AuditHistoryDrawer({
                     style={[
                       styles.itemCard,
                       {
-                        backgroundColor: theme.colors.bgCardElevated,
+                        backgroundColor: theme.colors.bgCard,
                         borderRadius: theme.radius.button,
                       },
                     ]}
                   >
                     <View style={styles.itemMetaRow}>
-                      <Text style={[styles.itemMeta, { color: theme.colors.textMuted }]}>
+                      <Text
+                        style={[styles.itemMeta, fontRegular, { color: theme.colors.textMuted }]}
+                      >
                         {formatShortTimestamp(entry.createdAt)} · 涉及 {entry.affectedCount} 项
                       </Text>
-                      <Text style={[styles.itemStatus, { color: statusColor }]}>{statusText}</Text>
+                      <Text style={[styles.itemStatus, fontMedium, { color: statusColor }]}>
+                        {statusText}
+                      </Text>
                     </View>
 
-                    <Text style={[styles.itemSummary, { color: theme.colors.textPrimary }]}>
+                    <Text
+                      style={[styles.itemSummary, fontMedium, { color: theme.colors.textPrimary }]}
+                    >
                       {entry.summary}
                     </Text>
 
                     {entry.reason.length > 0 && entry.reason !== entry.summary && (
-                      <Text style={[styles.itemReason, { color: theme.colors.textSecondary }]}>
+                      <Text
+                        style={[
+                          styles.itemReason,
+                          fontRegular,
+                          { color: theme.colors.textSecondary },
+                        ]}
+                      >
                         说明：{entry.reason}
                       </Text>
                     )}
@@ -151,15 +189,19 @@ export function AuditHistoryDrawer({
                         style={[
                           styles.revertBtn,
                           {
-                            backgroundColor: theme.colors.bgCard,
+                            backgroundColor: semantics.trackSubtle,
                             borderRadius: theme.radius.pill,
                             opacity: isFull || busy ? 0.5 : 1,
                           },
                         ]}
                       >
+                        {!isFull && !busy && (
+                          <MoraIcon name="rotate-ccw" size={13} color={theme.colors.statusAgain} />
+                        )}
                         <Text
                           style={[
                             styles.revertBtnText,
+                            fontMedium,
                             {
                               color: isFull ? theme.colors.textMuted : theme.colors.statusAgain,
                             },
@@ -201,7 +243,6 @@ const styles = StyleSheet.create({
   },
   sheet: {
     overflow: 'hidden',
-    elevation: 10,
   },
   header: {
     flexDirection: 'row',
@@ -218,18 +259,16 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 17,
-    fontWeight: '600',
   },
   subtitle: {
     fontSize: 12,
   },
   closeBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-  },
-  closeText: {
-    fontSize: 14,
-    fontWeight: '500',
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   listContent: {
     padding: 16,
@@ -243,7 +282,6 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     fontSize: 15,
-    fontWeight: '600',
   },
   emptySub: {
     fontSize: 13,
@@ -266,12 +304,10 @@ const styles = StyleSheet.create({
   },
   itemStatus: {
     fontSize: 12,
-    fontWeight: '500',
   },
   itemSummary: {
     fontSize: 14,
     lineHeight: 21,
-    fontWeight: '500',
   },
   itemReason: {
     fontSize: 12,
@@ -283,11 +319,13 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   revertBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
   revertBtnText: {
     fontSize: 13,
-    fontWeight: '500',
   },
 });

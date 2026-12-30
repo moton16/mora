@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { MoraIcon } from '../components/MoraIcon.tsx';
 import {
   type ChoiceVisualState,
   choiceTextColor,
@@ -25,7 +26,8 @@ import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
 
 function articleTypeLabel(t: MobileArticleItem['articleType']): string {
   if (t === 'dialogue') return '情境对话';
@@ -51,11 +53,32 @@ function formatDateTime(ms: number): string {
  */
 export default function ArticleReaderScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string }>();
   const study = useMobileStudyStore();
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+  const serifSemiBold = fonts.serifSemiBold
+    ? { fontFamily: fonts.serifSemiBold }
+    : { fontWeight: '600' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
+  const sheetSurface = getCardSurfaceStyle(theme, semantics, {
+    radius: theme.radius.card,
+    elevated: true,
+  });
 
   const article: MobileArticleItem = useMemo(() => {
     const requestedId = typeof params.id === 'string' ? params.id : null;
@@ -111,6 +134,7 @@ export default function ArticleReaderScreen() {
             onPress={interactive ? () => void handleTapWord(seg.wordId, seg.text) : undefined}
             style={[
               interactive ? styles.inlineWord : styles.inlineBold,
+              fontSemiBold,
               {
                 color: interactive ? theme.colors.accentPrimary : theme.colors.textPrimary,
                 backgroundColor: active ? theme.colors.bgCardElevated : 'transparent',
@@ -123,7 +147,7 @@ export default function ArticleReaderScreen() {
       }
       if (seg.kind === 'bold') {
         return (
-          <Text key={seg.id} style={styles.inlineBold}>
+          <Text key={seg.id} style={[styles.inlineBold, fontSemiBold]}>
             {seg.text}
           </Text>
         );
@@ -152,17 +176,13 @@ export default function ArticleReaderScreen() {
     const correctCount = items.filter((q) => quizAnswers[q.id] === q.answerIndex).length;
 
     return (
-      <View
-        key={blockId}
-        style={[
-          styles.quizCard,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
+      <View key={blockId} style={[styles.quizCard, cardSurface]}>
         <View style={styles.quizHeadRow}>
-          <Text style={[styles.quizTitle, { color: theme.colors.textPrimary }]}>巩固小测</Text>
+          <Text style={[styles.quizTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+            巩固小测
+          </Text>
           <View style={styles.quizHeadRight}>
-            <Text style={[styles.quizScore, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.quizScore, fontRegular, { color: theme.colors.textMuted }]}>
               {answeredCount > 0 ? `答对 ${correctCount} / ${items.length}` : `${items.length} 题`}
             </Text>
             {answeredCount > 0 && (
@@ -176,8 +196,12 @@ export default function ArticleReaderScreen() {
                     return next;
                   })
                 }
+                style={styles.inlineIconRow}
               >
-                <Text style={[styles.quizResetText, { color: theme.colors.accentPrimary }]}>
+                <MoraIcon name="rotate-ccw" size={14} color={theme.colors.accentPrimary} />
+                <Text
+                  style={[styles.quizResetText, fontMedium, { color: theme.colors.accentPrimary }]}
+                >
                   重做
                 </Text>
               </MoraPressable>
@@ -189,12 +213,11 @@ export default function ArticleReaderScreen() {
           const picked = quizAnswers[q.id];
           const answered = picked !== undefined;
           return (
-            <View
-              key={q.id}
-              style={[styles.quizItem, { borderTopColor: theme.colors.borderSubtle }]}
-            >
-              <Text style={[styles.quizStem, { color: theme.colors.textPrimary }]}>
-                <Text style={{ color: theme.colors.textMuted }}>Q{q.index + 1}. </Text>
+            <View key={q.id} style={[styles.quizItem, { borderTopColor: semantics.dividerSubtle }]}>
+              <Text style={[styles.quizStem, fontMedium, { color: theme.colors.textPrimary }]}>
+                <Text style={[fontRegular, { color: theme.colors.textMuted }]}>
+                  Q{q.index + 1}.{' '}
+                </Text>
                 {renderInlineSegments(q.stemSegments)}
               </Text>
 
@@ -220,7 +243,7 @@ export default function ArticleReaderScreen() {
                     <MoraChoiceFeedbackBox
                       key={`${q.id}-opt-${opt.index}`}
                       state={visualState}
-                      baseBg={theme.colors.bgCanvas}
+                      baseBg={semantics.trackSubtle}
                       radius={theme.radius.button}
                       style={{ overflow: 'hidden' }}
                     >
@@ -233,12 +256,19 @@ export default function ArticleReaderScreen() {
                         }}
                         style={styles.quizOptBtn}
                       >
-                        <Text style={[styles.quizOptLetter, { color: theme.colors.textMuted }]}>
+                        <Text
+                          style={[
+                            styles.quizOptLetter,
+                            fontSemiBold,
+                            { color: theme.colors.textMuted },
+                          ]}
+                        >
                           {opt.label}
                         </Text>
                         <Text
                           style={[
                             styles.quizOptText,
+                            fontRegular,
                             { color: choiceTextColor(visualState, theme.colors) },
                           ]}
                         >
@@ -265,6 +295,7 @@ export default function ArticleReaderScreen() {
                   <Text
                     style={[
                       styles.quizExplainBadge,
+                      fontSemiBold,
                       {
                         color:
                           picked === q.answerIndex
@@ -278,7 +309,13 @@ export default function ArticleReaderScreen() {
                       : `正确答案：${q.options[q.answerIndex]?.label ?? 'A'}`}
                   </Text>
                   {q.explanationSegments.length > 0 && (
-                    <Text style={[styles.quizExplainText, { color: theme.colors.textSecondary }]}>
+                    <Text
+                      style={[
+                        styles.quizExplainText,
+                        fontRegular,
+                        { color: theme.colors.textSecondary },
+                      ]}
+                    >
                       {renderInlineSegments(q.explanationSegments)}
                     </Text>
                   )}
@@ -299,6 +336,7 @@ export default function ArticleReaderScreen() {
             key={block.id}
             style={[
               block.level === 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3,
+              fontSemiBold,
               { color: theme.colors.textPrimary },
             ]}
           >
@@ -307,7 +345,10 @@ export default function ArticleReaderScreen() {
         );
       case 'paragraph':
         return (
-          <Text key={block.id} style={[styles.paragraph, { color: theme.colors.textPrimary }]}>
+          <Text
+            key={block.id}
+            style={[styles.paragraph, fontRegular, { color: theme.colors.textPrimary }]}
+          >
             {renderInlineSegments(block.segments)}
           </Text>
         );
@@ -371,11 +412,11 @@ export default function ArticleReaderScreen() {
       <View style={styles.lookupBody}>
         <View style={styles.lookupHeadRow}>
           <View style={styles.lookupWordGroup}>
-            <Text style={[styles.lookupWord, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.lookupWord, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {word.word}
             </Text>
             {phonetic.length > 0 && (
-              <Text style={[styles.lookupPhonetic, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.lookupPhonetic, fontRegular, { color: theme.colors.textMuted }]}>
                 {phonetic}
               </Text>
             )}
@@ -387,10 +428,14 @@ export default function ArticleReaderScreen() {
               onPress={() => void study.speakWord(word)}
               style={[
                 styles.lookupPillBtn,
+                styles.inlineIconRow,
                 { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.pill },
               ]}
             >
-              <Text style={[styles.lookupPillText, { color: theme.colors.accentPrimary }]}>
+              <MoraIcon name="volume-2" size={14} color={theme.colors.accentPrimary} />
+              <Text
+                style={[styles.lookupPillText, fontMedium, { color: theme.colors.accentPrimary }]}
+              >
                 朗读
               </Text>
             </MoraPressable>
@@ -405,6 +450,7 @@ export default function ArticleReaderScreen() {
               <Text
                 style={[
                   styles.lookupPillText,
+                  fontMedium,
                   { color: isMastered ? theme.colors.statusGood : theme.colors.textSecondary },
                 ]}
               >
@@ -418,9 +464,9 @@ export default function ArticleReaderScreen() {
           {word.defs.map((d) => (
             <Text
               key={`${d.pos}-${d.zh}`}
-              style={[styles.lookupDefLine, { color: theme.colors.textPrimary }]}
+              style={[styles.lookupDefLine, fontMedium, { color: theme.colors.textPrimary }]}
             >
-              <Text style={{ color: theme.colors.textMuted }}>{d.pos} </Text>
+              <Text style={[fontRegular, { color: theme.colors.textMuted }]}>{d.pos} </Text>
               {d.zh}
             </Text>
           ))}
@@ -433,10 +479,12 @@ export default function ArticleReaderScreen() {
               { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.button },
             ]}
           >
-            <Text style={[styles.lookupSubEyebrow, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.lookupSubEyebrow, fontMedium, { color: theme.colors.textMuted }]}>
               词根演变
             </Text>
-            <Text style={[styles.lookupSubText, { color: theme.colors.textSecondary }]}>
+            <Text
+              style={[styles.lookupSubText, fontRegular, { color: theme.colors.textSecondary }]}
+            >
               {word.etymology.chain}
             </Text>
           </View>
@@ -450,13 +498,15 @@ export default function ArticleReaderScreen() {
               { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.button },
             ]}
           >
-            <Text style={[styles.lookupSubEyebrow, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.lookupSubEyebrow, fontMedium, { color: theme.colors.textMuted }]}>
               例句（点按朗读）
             </Text>
-            <Text style={[styles.lookupSubText, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.lookupSubText, fontRegular, { color: theme.colors.textPrimary }]}>
               {word.exampleEn}
             </Text>
-            <Text style={[styles.lookupSubText, { color: theme.colors.textSecondary }]}>
+            <Text
+              style={[styles.lookupSubText, fontRegular, { color: theme.colors.textSecondary }]}
+            >
               {word.exampleZh}
             </Text>
           </Pressable>
@@ -474,10 +524,19 @@ export default function ArticleReaderScreen() {
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
       <View style={styles.topBar}>
-        <MoraPressable feedback="tap" noRipple onPress={() => router.back()} style={styles.topBtn}>
-          <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
+        <MoraPressable
+          feedback="tap"
+          noRipple
+          accessibilityLabel="返回"
+          onPress={() => router.back()}
+          style={styles.topIconBtn}
+        >
+          <MoraIcon name="arrow-left" size={20} color={theme.colors.textSecondary} />
         </MoraPressable>
-        <Text numberOfLines={1} style={[styles.topTitle, { color: theme.colors.textSecondary }]}>
+        <Text
+          numberOfLines={1}
+          style={[styles.topTitle, fontMedium, { color: theme.colors.textSecondary }]}
+        >
           {articleTypeLabel(article.articleType)}
         </Text>
         <MoraPressable
@@ -486,7 +545,7 @@ export default function ArticleReaderScreen() {
           onPress={study.toggleAccentMode}
           style={styles.topBtn}
         >
-          <Text style={[styles.topBtnText, { color: theme.colors.accentPrimary }]}>
+          <Text style={[styles.topBtnText, fontMedium, { color: theme.colors.accentPrimary }]}>
             {study.accentMode === 'us' ? '美音' : '英音'}
           </Text>
         </MoraPressable>
@@ -498,24 +557,19 @@ export default function ArticleReaderScreen() {
           contentContainerStyle={styles.readerContent}
         >
           <View style={styles.articleHeader}>
-            <Text style={[styles.articleMeta, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.articleMeta, fontRegular, { color: theme.colors.textMuted }]}>
               {formatDateTime(article.createdAt)} · 串联 {targetIds.length} 个目标词
               {article.isSample ? ' · 内置示例' : ''}
             </Text>
-            <Text style={[styles.articleTitle, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.articleTitle, serifSemiBold, { color: theme.colors.textPrimary }]}>
               {article.title}
             </Text>
-            <Text style={[styles.articleHint, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.articleHint, fontRegular, { color: theme.colors.textMuted }]}>
               点按文中高亮词条即可查阅释义与发音
             </Text>
           </View>
 
-          <View
-            style={[
-              styles.articleBodyCard,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
+          <View style={[styles.articleBodyCard, cardSurface]}>
             {parsed.blocks.filter((b) => b.kind !== 'quiz').map((b) => renderBlock(b))}
           </View>
 
@@ -524,14 +578,11 @@ export default function ArticleReaderScreen() {
 
         {/* Tablet Landscape Right Sidebar (38%) */}
         {isTabletSplit && (
-          <View
-            style={[
-              styles.rightSidebar38,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
-            <View style={[styles.sidebarHead, { borderBottomColor: theme.colors.borderSubtle }]}>
-              <Text style={[styles.sidebarTitle, { color: theme.colors.textPrimary }]}>
+          <View style={[styles.rightSidebar38, cardSurface]}>
+            <View style={[styles.sidebarHead, { borderBottomColor: semantics.dividerSubtle }]}>
+              <Text
+                style={[styles.sidebarTitle, fontSemiBold, { color: theme.colors.textPrimary }]}
+              >
                 {lookupWord ? '词条详情' : '本篇目标词'}
               </Text>
               {lookupWord && (
@@ -541,7 +592,9 @@ export default function ArticleReaderScreen() {
                     setSelectedWordId(null);
                   }}
                 >
-                  <Text style={[styles.sidebarAction, { color: theme.colors.textMuted }]}>
+                  <Text
+                    style={[styles.sidebarAction, fontMedium, { color: theme.colors.textMuted }]}
+                  >
                     查看词表
                   </Text>
                 </Pressable>
@@ -552,7 +605,7 @@ export default function ArticleReaderScreen() {
               {lookupWord ? (
                 renderLookupDetailBody(lookupWord)
               ) : lookupMissingLabel ? (
-                <Text style={[styles.emptyHint, { color: theme.colors.textMuted }]}>
+                <Text style={[styles.emptyHint, fontRegular, { color: theme.colors.textMuted }]}>
                   未在离线词库中找到「{lookupMissingLabel}」的详细释义
                 </Text>
               ) : (
@@ -567,17 +620,27 @@ export default function ArticleReaderScreen() {
                           styles.targetRow,
                           idx > 0 && {
                             borderTopWidth: StyleSheet.hairlineWidth,
-                            borderTopColor: theme.colors.borderSubtle,
+                            borderTopColor: semantics.dividerSubtle,
                             paddingTop: 12,
                           },
                         ]}
                       >
-                        <Text style={[styles.targetWord, { color: theme.colors.textPrimary }]}>
+                        <Text
+                          style={[
+                            styles.targetWord,
+                            fontSemiBold,
+                            { color: theme.colors.textPrimary },
+                          ]}
+                        >
                           {w?.word ?? wid}
                         </Text>
                         <Text
                           numberOfLines={1}
-                          style={[styles.targetDef, { color: theme.colors.textSecondary }]}
+                          style={[
+                            styles.targetDef,
+                            fontRegular,
+                            { color: theme.colors.textSecondary },
+                          ]}
                         >
                           {w?.defs[0]?.zh ?? '点按查询'}
                         </Text>
@@ -615,27 +678,25 @@ export default function ArticleReaderScreen() {
             <View
               style={[
                 styles.bottomSheet,
+                sheetSurface,
                 {
-                  backgroundColor: theme.colors.bgCard,
-                  borderTopLeftRadius: theme.radius.card,
-                  borderTopRightRadius: theme.radius.card,
+                  borderBottomLeftRadius: 0,
+                  borderBottomRightRadius: 0,
                 },
               ]}
             >
               <View style={styles.sheetHandleRow}>
-                <View
-                  style={[styles.sheetHandle, { backgroundColor: theme.colors.borderSubtle }]}
-                />
+                <View style={[styles.sheetHandle, { backgroundColor: semantics.trackSubtle }]} />
                 <Pressable
+                  accessibilityLabel="关闭"
                   onPress={() => {
                     setLookupWord(null);
                     setLookupMissingLabel(null);
                     setSelectedWordId(null);
                   }}
+                  style={styles.closeIconBtn}
                 >
-                  <Text style={[styles.sidebarAction, { color: theme.colors.textMuted }]}>
-                    关闭
-                  </Text>
+                  <MoraIcon name="x" size={18} color={theme.colors.textSecondary} />
                 </Pressable>
               </View>
 
@@ -643,7 +704,7 @@ export default function ArticleReaderScreen() {
                 {lookupWord ? (
                   renderLookupDetailBody(lookupWord)
                 ) : (
-                  <Text style={[styles.emptyHint, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.emptyHint, fontRegular, { color: theme.colors.textMuted }]}>
                     未在离线词库中找到「{lookupMissingLabel}」的详细释义
                   </Text>
                 )}
@@ -660,22 +721,39 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   topBar: {
     height: 48,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  topIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topBtn: {
-    paddingHorizontal: 8,
-    paddingVertical: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   topBtnText: {
     fontSize: 14,
-    fontWeight: '500',
   },
   topTitle: {
     fontSize: 14,
-    fontWeight: '500',
+  },
+  inlineIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  closeIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   mainWrap: {
     flex: 1,
@@ -708,30 +786,25 @@ const styles = StyleSheet.create({
   articleTitle: {
     fontSize: 22,
     lineHeight: 30,
-    fontWeight: '600',
   },
   articleHint: {
     fontSize: 12,
   },
   articleBodyCard: {
     padding: 20,
-    gap: 14,
+    gap: 16,
   },
-  h1: { fontSize: 20, fontWeight: '600', lineHeight: 28 },
-  h2: { fontSize: 17, fontWeight: '600', lineHeight: 25 },
-  h3: { fontSize: 15, fontWeight: '600', lineHeight: 22 },
+  h1: { fontSize: 20, lineHeight: 28 },
+  h2: { fontSize: 17, lineHeight: 25 },
+  h3: { fontSize: 15, lineHeight: 22 },
   paragraph: {
     fontSize: 16,
     lineHeight: 27,
-    fontWeight: '400',
   },
   inlineWord: {
-    fontWeight: '600',
     textDecorationLine: 'underline',
   },
-  inlineBold: {
-    fontWeight: '600',
-  },
+  inlineBold: {},
   inlineCode: {
     fontSize: 14,
   },
@@ -779,7 +852,6 @@ const styles = StyleSheet.create({
   },
   quizTitle: {
     fontSize: 16,
-    fontWeight: '600',
   },
   quizHeadRight: {
     flexDirection: 'row',
@@ -792,7 +864,6 @@ const styles = StyleSheet.create({
   },
   quizResetText: {
     fontSize: 13,
-    fontWeight: '500',
   },
   quizItem: {
     paddingTop: 16,
@@ -802,7 +873,6 @@ const styles = StyleSheet.create({
   quizStem: {
     fontSize: 15,
     lineHeight: 23,
-    fontWeight: '500',
   },
   quizOptionList: {
     gap: 8,
@@ -816,7 +886,6 @@ const styles = StyleSheet.create({
   },
   quizOptLetter: {
     fontSize: 13,
-    fontWeight: '600',
     width: 18,
   },
   quizOptText: {
@@ -835,7 +904,6 @@ const styles = StyleSheet.create({
   },
   quizExplainBadge: {
     fontSize: 12,
-    fontWeight: '600',
   },
   quizExplainText: {
     fontSize: 13,
@@ -851,11 +919,9 @@ const styles = StyleSheet.create({
   },
   sidebarTitle: {
     fontSize: 15,
-    fontWeight: '600',
   },
   sidebarAction: {
     fontSize: 13,
-    fontWeight: '500',
   },
   sidebarContent: {
     padding: 16,
@@ -871,7 +937,6 @@ const styles = StyleSheet.create({
   },
   targetWord: {
     fontSize: 15,
-    fontWeight: '600',
   },
   targetDef: {
     flex: 1,
@@ -893,7 +958,6 @@ const styles = StyleSheet.create({
   },
   lookupWord: {
     fontSize: 24,
-    fontWeight: '600',
   },
   lookupPhonetic: {
     fontSize: 13,
@@ -908,7 +972,6 @@ const styles = StyleSheet.create({
   },
   lookupPillText: {
     fontSize: 13,
-    fontWeight: '500',
   },
   lookupDefs: {
     gap: 6,
@@ -916,7 +979,6 @@ const styles = StyleSheet.create({
   lookupDefLine: {
     fontSize: 15,
     lineHeight: 23,
-    fontWeight: '500',
   },
   lookupSubCard: {
     padding: 12,
@@ -924,7 +986,6 @@ const styles = StyleSheet.create({
   },
   lookupSubEyebrow: {
     fontSize: 12,
-    fontWeight: '500',
   },
   lookupSubText: {
     fontSize: 14,

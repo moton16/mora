@@ -1,5 +1,4 @@
 import {
-  CATALOG_SOURCE_PRESETS,
   type CatalogAudioPack,
   type CatalogDictionaryPack,
   type CatalogSourceConfig,
@@ -19,7 +18,9 @@ import {
   loadExternalTtsConfig,
   saveExternalTtsConfig,
 } from '../../audio/ttsConfig.ts';
+import { MoraIcon } from '../../components/MoraIcon.tsx';
 import { MoraPressable } from '../../components/MoraPressable.tsx';
+import { MoraSegmentedControl } from '../../components/MoraSegmentedControl.tsx';
 import { MoraSwitch } from '../../components/MoraSwitch.tsx';
 import { type MemoryPace, useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
 import {
@@ -37,33 +38,48 @@ import {
   formatMobileSyncStatus,
   type MobileSyncMode,
 } from '../../sync/mobileSyncService.ts';
-import { useMobileThemeStore, useMoraTheme } from '../../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../../theme/surfaceStyles.ts';
+import {
+  useMobileThemeStore,
+  useMoraFonts,
+  useMoraTheme,
+  useMoraThemeSemantics,
+} from '../../theme/ThemeProvider.tsx';
 import { MOBILE_WALLPAPER_PRESETS } from '../../theme/wallpaperPresets.ts';
 
-const PACES: { id: MemoryPace; label: string }[] = [
-  { id: 'relaxed', label: '轻松' },
-  { id: 'balanced', label: '均衡' },
-  { id: 'solid', label: '扎实' },
+const PACE_OPTIONS: readonly { value: MemoryPace; label: string }[] = [
+  { value: 'relaxed', label: '轻松' },
+  { value: 'balanced', label: '均衡' },
+  { value: 'solid', label: '扎实' },
 ];
 
-const SYNC_MODES: { id: MobileSyncMode; label: string }[] = [
-  { id: 'auto', label: '自动' },
-  { id: 'manual', label: '仅手动' },
+const ACCENT_OPTIONS: readonly { value: 'us' | 'uk'; label: string }[] = [
+  { value: 'us', label: '美音' },
+  { value: 'uk', label: '英音' },
 ];
 
-const TTS_PROVIDERS: { id: ExternalTtsProvider; label: string }[] = [
-  { id: 'none', label: '关闭' },
-  { id: 'lan_kokoro', label: '局域网' },
-  { id: 'azure', label: '微软语音' },
+const SYNC_MODE_OPTIONS: readonly { value: MobileSyncMode; label: string }[] = [
+  { value: 'auto', label: '自动' },
+  { value: 'manual', label: '仅手动' },
 ];
 
-const CATALOG_SOURCES: { id: CatalogSourcePresetId; label: string }[] = [
-  ...CATALOG_SOURCE_PRESETS.map((p) => ({ id: p.id as CatalogSourcePresetId, label: p.label })),
-  { id: 'custom', label: '自定义' },
+const TTS_PROVIDER_OPTIONS: readonly { value: ExternalTtsProvider; label: string }[] = [
+  { value: 'none', label: '关闭' },
+  { value: 'lan_kokoro', label: '局域网' },
+  { value: 'azure', label: '微软语音' },
+];
+
+const CATALOG_SOURCE_OPTIONS: readonly { value: CatalogSourcePresetId; label: string }[] = [
+  { value: 'github_direct', label: '直连' },
+  { value: 'mirror_ghfast', label: '镜像 1' },
+  { value: 'mirror_ghproxy', label: '镜像 2' },
+  { value: 'custom', label: '自定义' },
 ];
 
 export default function SettingsScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const themes = useMobileThemeStore((s) => s.themes);
   const activeThemeId = useMobileThemeStore((s) => s.activeThemeId);
   const wallpaperId = useMobileThemeStore((s) => s.wallpaperId);
@@ -73,6 +89,18 @@ export default function SettingsScreen() {
   const setCustomWallpaper = useMobileThemeStore((s) => s.setCustomWallpaper);
   const clearCustomWallpaper = useMobileThemeStore((s) => s.clearCustomWallpaper);
   const importCustomTheme = useMobileThemeStore((s) => s.importCustomTheme);
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
 
   const study = useMobileStudyStore();
   const [showCustomImport, setShowCustomImport] = useState(false);
@@ -329,38 +357,87 @@ export default function SettingsScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.bgCanvas }}
       contentContainerStyle={styles.container}
     >
-      <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>外观与设置</Text>
+      <Text style={[styles.pageTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+        外观与设置
+      </Text>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
-        <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>主题风格</Text>
-        <View style={styles.chipRow}>
+      <View style={[styles.card, cardSurface]}>
+        <Text style={[styles.sectionTitle, fontMedium, { color: theme.colors.textMuted }]}>
+          主题风格
+        </Text>
+        <View style={styles.swatchRow}>
           {themes.map((t) => {
             const active = t.id === activeThemeId;
+            const isGlassSwatch = t.mode === 'wallpaper-glass';
+            const isDarkSwatch = t.mode === 'dark' || t.id === 'glass-dusk';
+            const baseBg =
+              t.id === 'glass-dusk'
+                ? '#27374D'
+                : t.id === 'glass-warm'
+                  ? '#ECE5D8'
+                  : t.colors.bgCanvas;
+            const accentBlobColor =
+              t.id === 'glass-dusk' ? '#151C27' : t.id === 'glass-warm' ? '#9DB0A6' : null;
+            const contourColor = isDarkSwatch ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.12)';
+
             return (
               <MoraPressable
                 key={t.id}
                 feedback="select"
-                scaleTo={0.96}
+                scaleTo={0.94}
+                noRipple
+                accessibilityLabel={t.name}
                 onPress={() => setThemeById(t.id)}
-                style={[
-                  styles.chip,
-                  {
-                    backgroundColor: active
-                      ? theme.colors.accentPrimary
-                      : theme.colors.bgCardElevated,
-                    borderRadius: theme.radius.pill,
-                  },
-                ]}
+                style={styles.swatchItem}
               >
+                <View
+                  style={[
+                    styles.swatchRing,
+                    {
+                      borderColor: active ? theme.colors.accentPrimary : 'transparent',
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.swatchCircle,
+                      {
+                        backgroundColor: baseBg,
+                        borderColor: contourColor,
+                      },
+                    ]}
+                  >
+                    {isGlassSwatch && accentBlobColor && (
+                      <View
+                        style={[styles.swatchGlassBlob, { backgroundColor: accentBlobColor }]}
+                      />
+                    )}
+                  </View>
+                  {active && (
+                    <View
+                      style={[
+                        styles.swatchCheckBadge,
+                        {
+                          backgroundColor: theme.colors.accentPrimary,
+                          borderColor: semantics.isGlassSurface
+                            ? semantics.isDarkSurface
+                              ? 'rgba(20, 25, 34, 0.85)'
+                              : 'rgba(255, 255, 255, 0.65)'
+                            : theme.colors.bgCard,
+                        },
+                      ]}
+                    >
+                      <MoraIcon name="check" size={11} color={semantics.onAccent} />
+                    </View>
+                  )}
+                </View>
                 <Text
                   style={[
-                    styles.chipText,
-                    { color: active ? '#FFFFFF' : theme.colors.textPrimary },
+                    styles.swatchName,
+                    active ? fontSemiBold : fontMedium,
+                    {
+                      color: active ? theme.colors.textPrimary : theme.colors.textSecondary,
+                    },
                   ]}
                 >
                   {t.name}
@@ -375,31 +452,59 @@ export default function SettingsScreen() {
             style={[
               styles.importArea,
               styles.prefRowBorder,
-              { borderTopColor: theme.colors.borderSubtle },
+              { borderTopColor: semantics.dividerSubtle },
             ]}
           >
-            <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>背景壁纸</Text>
-            <View style={styles.chipRow}>
+            <Text style={[styles.sectionTitle, fontMedium, { color: theme.colors.textMuted }]}>
+              背景光影
+            </Text>
+            <View style={styles.wpOrbRow}>
               {MOBILE_WALLPAPER_PRESETS.map((wp) => {
                 const active = !customWallpaperUri && wallpaperId === wp.id;
+                const isDarkPreset = wp.sample.avgLuma < 0.25;
                 return (
                   <Pressable
                     key={wp.id}
+                    accessibilityLabel={wp.name}
                     onPress={() => setWallpaperId(wp.id)}
-                    style={[
-                      styles.chip,
-                      {
-                        backgroundColor: active
-                          ? theme.colors.accentPrimary
-                          : theme.colors.bgCardElevated,
-                        borderRadius: theme.radius.pill,
-                      },
-                    ]}
+                    style={styles.wpOrbItem}
                   >
+                    <View
+                      style={[
+                        styles.wpOrbRing,
+                        {
+                          borderColor: active ? theme.colors.accentPrimary : 'transparent',
+                        },
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.wpOrbCircle,
+                          {
+                            backgroundColor: wp.baseColors[0],
+                            borderColor: isDarkPreset
+                              ? 'rgba(255, 255, 255, 0.16)'
+                              : 'rgba(0, 0, 0, 0.12)',
+                          },
+                        ]}
+                      >
+                        <View
+                          style={[styles.wpOrbDeepBlob, { backgroundColor: wp.baseColors[2] }]}
+                        />
+                        {wp.blobs[0] && (
+                          <View
+                            style={[styles.wpOrbLightBlob, { backgroundColor: wp.blobs[0].color }]}
+                          />
+                        )}
+                      </View>
+                    </View>
                     <Text
                       style={[
-                        styles.chipText,
-                        { color: active ? '#FFFFFF' : theme.colors.textPrimary },
+                        styles.wpOrbName,
+                        active ? fontSemiBold : fontRegular,
+                        {
+                          color: active ? theme.colors.textPrimary : theme.colors.textMuted,
+                        },
                       ]}
                     >
                       {wp.name}
@@ -413,13 +518,17 @@ export default function SettingsScreen() {
                 onPress={() => void handlePickWallpaper()}
                 style={[
                   styles.secondaryBtn,
+                  styles.btnWithIcon,
                   {
                     backgroundColor: theme.colors.bgCardElevated,
                     borderRadius: theme.radius.button,
                   },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}>
+                <MoraIcon name="image" size={15} color={theme.colors.textPrimary} />
+                <Text
+                  style={[styles.secondaryBtnText, fontMedium, { color: theme.colors.textPrimary }]}
+                >
                   从相册选图
                 </Text>
               </Pressable>
@@ -434,7 +543,13 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.secondaryBtnText, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[
+                      styles.secondaryBtnText,
+                      fontMedium,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
                     恢复预设
                   </Text>
                 </Pressable>
@@ -444,74 +559,49 @@ export default function SettingsScreen() {
         )}
       </View>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
-        <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>学习偏好</Text>
+      <View style={[styles.card, cardSurface]}>
+        <Text style={[styles.sectionTitle, fontMedium, { color: theme.colors.textMuted }]}>
+          学习偏好
+        </Text>
 
         <View style={styles.prefRow}>
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>复习节奏</Text>
-          <View style={styles.segRow}>
-            {PACES.map((p) => {
-              const active = study.memoryPace === p.id;
-              return (
-                <MoraPressable
-                  key={p.id}
-                  feedback="select"
-                  scaleTo={0.95}
-                  onPress={() => study.setMemoryPace(p.id)}
-                  style={[
-                    styles.segBtn,
-                    {
-                      backgroundColor: active
-                        ? theme.colors.accentPrimary
-                        : theme.colors.bgCardElevated,
-                      borderRadius: theme.radius.pill,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.segText,
-                      { color: active ? '#FFFFFF' : theme.colors.textSecondary },
-                    ]}
-                  >
-                    {p.label}
-                  </Text>
-                </MoraPressable>
-              );
-            })}
-          </View>
-        </View>
-
-        <MoraPressable
-          feedback="toggle"
-          noRipple
-          scaleTo={0.99}
-          onPress={study.toggleAccentMode}
-          style={[
-            styles.prefRow,
-            styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
-          ]}
-        >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>默认发音</Text>
-          <Text style={[styles.prefVal, { color: theme.colors.textSecondary }]}>
-            {study.accentMode === 'us' ? '美音' : '英音'}
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            复习节奏
           </Text>
-        </MoraPressable>
+          <MoraSegmentedControl
+            options={PACE_OPTIONS}
+            value={study.memoryPace}
+            onChange={study.setMemoryPace}
+          />
+        </View>
 
         <View
           style={[
             styles.prefRow,
             styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
+            { borderTopColor: semantics.dividerSubtle },
           ]}
         >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            默认发音
+          </Text>
+          <MoraSegmentedControl
+            options={ACCENT_OPTIONS}
+            value={study.accentMode}
+            onChange={(next) => {
+              if (next !== study.accentMode) study.toggleAccentMode();
+            }}
+          />
+        </View>
+
+        <View
+          style={[
+            styles.prefRow,
+            styles.prefRowBorder,
+            { borderTopColor: semantics.dividerSubtle },
+          ]}
+        >
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
             揭晓时拆分音节
           </Text>
           <MoraSwitch
@@ -522,16 +612,15 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
-        <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>交互与声音</Text>
+      <View style={[styles.card, cardSurface]}>
+        <Text style={[styles.sectionTitle, fontMedium, { color: theme.colors.textMuted }]}>
+          交互与声音
+        </Text>
 
         <View style={styles.prefRow}>
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>自动朗读单词</Text>
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            自动朗读单词
+          </Text>
           <MoraSwitch
             value={study.autoPlayAudio}
             onValueChange={study.setAutoPlayAudio}
@@ -543,10 +632,12 @@ export default function SettingsScreen() {
           style={[
             styles.prefRow,
             styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
+            { borderTopColor: semantics.dividerSubtle },
           ]}
         >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>按键音效</Text>
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            按键音效
+          </Text>
           <MoraSwitch
             value={study.soundEffectsEnabled}
             onValueChange={study.setSoundEffectsEnabled}
@@ -558,10 +649,12 @@ export default function SettingsScreen() {
           style={[
             styles.prefRow,
             styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
+            { borderTopColor: semantics.dividerSubtle },
           ]}
         >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>触觉反馈</Text>
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            触觉反馈
+          </Text>
           <MoraSwitch
             value={study.hapticsEnabled}
             onValueChange={study.setHapticsEnabled}
@@ -573,10 +666,12 @@ export default function SettingsScreen() {
           style={[
             styles.prefRow,
             styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
+            { borderTopColor: semantics.dividerSubtle },
           ]}
         >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>减弱动效</Text>
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            减弱动效
+          </Text>
           <MoraSwitch
             value={study.reducedMotion}
             onValueChange={study.setReducedMotion}
@@ -586,22 +681,26 @@ export default function SettingsScreen() {
       </View>
 
       {/* Cloud Sync Card */}
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
+      <View style={[styles.card, cardSurface]}>
         <Pressable onPress={() => setShowSyncPanel((v) => !v)} style={styles.prefRow}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>云同步</Text>
-            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+              云同步
+            </Text>
+            <Text style={[styles.syncHint, fontRegular, { color: theme.colors.textMuted }]}>
               {syncSummary.headline} · {syncSummary.detail}
             </Text>
           </View>
-          <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-            {showSyncPanel ? '收起' : '配置'}
-          </Text>
+          <View style={styles.rowRight}>
+            <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
+              {showSyncPanel ? '收起' : '配置'}
+            </Text>
+            <MoraIcon
+              name={showSyncPanel ? 'chevron-down' : 'chevron-right'}
+              size={15}
+              color={theme.colors.textMuted}
+            />
+          </View>
         </Pressable>
 
         {showSyncPanel && (
@@ -610,10 +709,10 @@ export default function SettingsScreen() {
               style={[
                 styles.prefRow,
                 styles.prefRowBorder,
-                { borderTopColor: theme.colors.borderSubtle },
+                { borderTopColor: semantics.dividerSubtle },
               ]}
             >
-              <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+              <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
                 启用云同步
               </Text>
               <MoraSwitch
@@ -624,36 +723,14 @@ export default function SettingsScreen() {
             </View>
 
             <View style={styles.prefRow}>
-              <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>同步方式</Text>
-              <View style={styles.segRow}>
-                {SYNC_MODES.map((m) => {
-                  const active = syncMode === m.id;
-                  return (
-                    <Pressable
-                      key={m.id}
-                      onPress={() => setSyncMode(m.id)}
-                      style={[
-                        styles.segBtn,
-                        {
-                          backgroundColor: active
-                            ? theme.colors.accentPrimary
-                            : theme.colors.bgCardElevated,
-                          borderRadius: theme.radius.pill,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.segText,
-                          { color: active ? '#FFFFFF' : theme.colors.textSecondary },
-                        ]}
-                      >
-                        {m.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+                同步方式
+              </Text>
+              <MoraSegmentedControl
+                options={SYNC_MODE_OPTIONS}
+                value={syncMode}
+                onChange={setSyncMode}
+              />
             </View>
 
             <TextInput
@@ -665,10 +742,11 @@ export default function SettingsScreen() {
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.singleInput,
+                fontRegular,
                 {
                   color: theme.colors.textPrimary,
                   backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
+                  borderColor: semantics.dividerSubtle,
                   borderRadius: theme.radius.button,
                 },
               ]}
@@ -683,10 +761,11 @@ export default function SettingsScreen() {
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.singleInput,
+                fontRegular,
                 {
                   color: theme.colors.textPrimary,
                   backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
+                  borderColor: semantics.dividerSubtle,
                   borderRadius: theme.radius.button,
                 },
               ]}
@@ -706,10 +785,11 @@ export default function SettingsScreen() {
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.singleInput,
+                fontRegular,
                 {
                   color: theme.colors.textPrimary,
                   backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
+                  borderColor: semantics.dividerSubtle,
                   borderRadius: theme.radius.button,
                 },
               ]}
@@ -727,7 +807,9 @@ export default function SettingsScreen() {
                   },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}>
+                <Text
+                  style={[styles.secondaryBtnText, fontMedium, { color: theme.colors.textPrimary }]}
+                >
                   {testingConn ? '测试中…' : '测试连接'}
                 </Text>
               </Pressable>
@@ -744,7 +826,9 @@ export default function SettingsScreen() {
                   },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}>
+                <Text
+                  style={[styles.secondaryBtnText, fontMedium, { color: theme.colors.textPrimary }]}
+                >
                   {study.syncBusy ? '同步中…' : '立即同步'}
                 </Text>
               </Pressable>
@@ -757,7 +841,9 @@ export default function SettingsScreen() {
                 { backgroundColor: theme.colors.accentPrimary, borderRadius: theme.radius.button },
               ]}
             >
-              <Text style={styles.applyBtnText}>保存同步设置</Text>
+              <Text style={[styles.applyBtnText, fontSemiBold, { color: semantics.onAccent }]}>
+                保存同步设置
+              </Text>
             </Pressable>
 
             {study.syncConfig.hasStoredPassword && (
@@ -768,14 +854,14 @@ export default function SettingsScreen() {
                 }}
                 style={{ alignItems: 'center', paddingVertical: 4 }}
               >
-                <Text style={[styles.importMsg, { color: theme.colors.textMuted }]}>
+                <Text style={[styles.importMsg, fontRegular, { color: theme.colors.textMuted }]}>
                   移除已保存的应用密码
                 </Text>
               </Pressable>
             )}
 
             {syncMsg && (
-              <Text style={[styles.importMsg, { color: theme.colors.textSecondary }]}>
+              <Text style={[styles.importMsg, fontRegular, { color: theme.colors.textSecondary }]}>
                 {syncMsg}
               </Text>
             )}
@@ -783,18 +869,13 @@ export default function SettingsScreen() {
         )}
       </View>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
+      <View style={[styles.card, cardSurface]}>
         <Pressable onPress={() => setShowCatalogPanel((v) => !v)} style={styles.prefRow}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
               词书与离线语音
             </Text>
-            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.syncHint, fontRegular, { color: theme.colors.textMuted }]}>
               {study.wordsSource === 'words.db'
                 ? `已装载 ${study.wordsTotalInDb.toLocaleString()} 词`
                 : '尚未下载词书'}
@@ -804,9 +885,16 @@ export default function SettingsScreen() {
                 : '未下离线语音'}
             </Text>
           </View>
-          <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-            {showCatalogPanel ? '收起' : '管理'}
-          </Text>
+          <View style={styles.rowRight}>
+            <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
+              {showCatalogPanel ? '收起' : '管理'}
+            </Text>
+            <MoraIcon
+              name={showCatalogPanel ? 'chevron-down' : 'chevron-right'}
+              size={15}
+              color={theme.colors.textMuted}
+            />
+          </View>
         </Pressable>
 
         {showCatalogPanel && (
@@ -815,49 +903,27 @@ export default function SettingsScreen() {
               style={[
                 styles.prefRow,
                 styles.prefRowBorder,
-                { borderTopColor: theme.colors.borderSubtle },
+                { borderTopColor: semantics.dividerSubtle },
               ]}
             >
-              <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>下载线路</Text>
+              <Text style={[styles.sectionTitle, fontMedium, { color: theme.colors.textMuted }]}>
+                下载线路
+              </Text>
               <Pressable
                 onPress={() => void handleRefreshCatalog()}
                 disabled={catalogRefreshing || downloadBusyId !== null}
               >
-                <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
+                <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
                   {catalogRefreshing ? '刷新中…' : '刷新清单'}
                 </Text>
               </Pressable>
             </View>
 
-            <View style={styles.chipRow}>
-              {CATALOG_SOURCES.map((src) => {
-                const active = catalogSource.sourceId === src.id;
-                return (
-                  <Pressable
-                    key={src.id}
-                    onPress={() => updateCatalogSource({ ...catalogSource, sourceId: src.id })}
-                    style={[
-                      styles.segBtn,
-                      {
-                        backgroundColor: active
-                          ? theme.colors.accentPrimary
-                          : theme.colors.bgCardElevated,
-                        borderRadius: theme.radius.pill,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.segText,
-                        { color: active ? '#FFFFFF' : theme.colors.textSecondary },
-                      ]}
-                    >
-                      {src.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <MoraSegmentedControl
+              options={CATALOG_SOURCE_OPTIONS}
+              value={catalogSource.sourceId}
+              onChange={(next) => updateCatalogSource({ ...catalogSource, sourceId: next })}
+            />
 
             {catalogSource.sourceId === 'custom' && (
               <TextInput
@@ -869,10 +935,11 @@ export default function SettingsScreen() {
                 placeholderTextColor={theme.colors.textMuted}
                 style={[
                   styles.singleInput,
+                  fontRegular,
                   {
                     color: theme.colors.textPrimary,
                     backgroundColor: theme.colors.bgCardElevated,
-                    borderColor: theme.colors.borderSubtle,
+                    borderColor: semantics.dividerSubtle,
                     borderRadius: theme.radius.button,
                   },
                 ]}
@@ -890,17 +957,17 @@ export default function SettingsScreen() {
                 ]}
               >
                 <View style={styles.prefRow}>
-                  <Text style={[styles.syncHint, { color: theme.colors.textPrimary }]}>
+                  <Text style={[styles.syncHint, fontMedium, { color: theme.colors.textPrimary }]}>
                     正在下载 {downloadProgress.label}
                   </Text>
-                  <Text style={[styles.syncHint, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[styles.syncHint, fontRegular, { color: theme.colors.textSecondary }]}
+                  >
                     {formatResourceSize(downloadProgress.bytesWritten)} /{' '}
                     {formatResourceSize(downloadProgress.totalBytes)} · {downloadProgress.percent}%
                   </Text>
                 </View>
-                <View
-                  style={[styles.downloadTrack, { backgroundColor: theme.colors.borderSubtle }]}
-                >
+                <View style={[styles.downloadTrack, { backgroundColor: semantics.trackSubtle }]}>
                   <View
                     style={[
                       styles.downloadFill,
@@ -915,7 +982,7 @@ export default function SettingsScreen() {
             )}
 
             {catalogMsg && (
-              <Text style={[styles.importMsg, { color: theme.colors.textSecondary }]}>
+              <Text style={[styles.importMsg, fontRegular, { color: theme.colors.textSecondary }]}>
                 {catalogMsg}
               </Text>
             )}
@@ -933,27 +1000,41 @@ export default function SettingsScreen() {
               return (
                 <View
                   key={book.id}
-                  style={[styles.catalogBookItem, { borderTopColor: theme.colors.borderSubtle }]}
+                  style={[styles.catalogBookItem, { borderTopColor: semantics.dividerSubtle }]}
                 >
                   <View style={styles.catalogBookHead}>
                     <View style={{ flex: 1, gap: 4 }}>
                       <View style={styles.catalogTitleRow}>
-                        <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>
+                        <Text
+                          style={[
+                            styles.prefLabel,
+                            fontMedium,
+                            { color: theme.colors.textPrimary },
+                          ]}
+                        >
                           {book.name}
                         </Text>
                         {isActive && (
                           <Text
-                            style={[styles.catalogBadge, { color: theme.colors.accentPrimary }]}
+                            style={[
+                              styles.catalogBadge,
+                              fontSemiBold,
+                              { color: theme.colors.accentPrimary },
+                            ]}
                           >
                             在学中
                           </Text>
                         )}
                       </View>
-                      <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+                      <Text
+                        style={[styles.syncHint, fontRegular, { color: theme.colors.textMuted }]}
+                      >
                         {book.description}
                       </Text>
                     </View>
-                    <Text style={[styles.syncHint, { color: theme.colors.textSecondary }]}>
+                    <Text
+                      style={[styles.syncHint, fontRegular, { color: theme.colors.textSecondary }]}
+                    >
                       {book.wordCount.toLocaleString()} 词
                     </Text>
                   </View>
@@ -968,6 +1049,7 @@ export default function SettingsScreen() {
                           disabled={isBusy}
                           style={[
                             styles.secondaryBtn,
+                            styles.btnWithIcon,
                             {
                               backgroundColor: theme.colors.accentPrimary,
                               borderRadius: theme.radius.button,
@@ -975,7 +1057,14 @@ export default function SettingsScreen() {
                             },
                           ]}
                         >
-                          <Text style={styles.applyBtnText}>
+                          <MoraIcon name="download" size={14} color={semantics.onAccent} />
+                          <Text
+                            style={[
+                              styles.applyBtnText,
+                              fontSemiBold,
+                              { color: semantics.onAccent },
+                            ]}
+                          >
                             下载词书（{formatResourceSize(resolved.dictionaryPack.sizeBytes)}）
                           </Text>
                         </Pressable>
@@ -993,7 +1082,11 @@ export default function SettingsScreen() {
                             ]}
                           >
                             <Text
-                              style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}
+                              style={[
+                                styles.secondaryBtnText,
+                                fontMedium,
+                                { color: theme.colors.textPrimary },
+                              ]}
                             >
                               含配套语音
                             </Text>
@@ -1012,7 +1105,11 @@ export default function SettingsScreen() {
                         ]}
                       >
                         <Text
-                          style={[styles.secondaryBtnText, { color: theme.colors.textPrimary }]}
+                          style={[
+                            styles.secondaryBtnText,
+                            fontMedium,
+                            { color: theme.colors.textPrimary },
+                          ]}
                         >
                           设为在学
                         </Text>
@@ -1031,20 +1128,38 @@ export default function SettingsScreen() {
                       ]}
                     >
                       <Text
-                        style={[styles.syncHint, { flex: 1, color: theme.colors.textSecondary }]}
+                        style={[
+                          styles.syncHint,
+                          fontRegular,
+                          { flex: 1, color: theme.colors.textSecondary },
+                        ]}
                       >
                         配套离线语音 · {formatResourceSize(audioPack.sizeBytes)}（含美/英音与例句）
                       </Text>
                       {audioInstalled ? (
                         <View style={styles.catalogAudioActions}>
-                          <Text style={[styles.catalogBadge, { color: theme.colors.statusGood }]}>
+                          <Text
+                            style={[
+                              styles.catalogBadge,
+                              fontSemiBold,
+                              { color: theme.colors.statusGood },
+                            ]}
+                          >
                             已配套
                           </Text>
                           <Pressable
                             onPress={() => void handleRemoveAudioPack(audioPack.packId)}
                             disabled={isBusy}
+                            style={styles.inlineIconBtn}
                           >
-                            <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+                            <MoraIcon name="trash-2" size={13} color={theme.colors.textMuted} />
+                            <Text
+                              style={[
+                                styles.syncHint,
+                                fontRegular,
+                                { color: theme.colors.textMuted },
+                              ]}
+                            >
                               移除
                             </Text>
                           </Pressable>
@@ -1057,6 +1172,7 @@ export default function SettingsScreen() {
                           <Text
                             style={[
                               styles.prefVal,
+                              fontMedium,
                               {
                                 color: theme.colors.accentPrimary,
                                 opacity: isBusy ? 0.5 : 1,
@@ -1079,13 +1195,15 @@ export default function SettingsScreen() {
               style={[
                 styles.prefRow,
                 styles.prefRowBorder,
-                { borderTopColor: theme.colors.borderSubtle },
+                { borderTopColor: semantics.dividerSubtle },
               ]}
             >
-              <Text style={[styles.syncHint, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.syncHint, fontRegular, { color: theme.colors.textMuted }]}>
                 无网环境？从本机文件导入（.mpack / words.db）
               </Text>
-              <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>选择文件</Text>
+              <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
+                选择文件
+              </Text>
             </Pressable>
           </View>
         )}
@@ -1095,46 +1213,31 @@ export default function SettingsScreen() {
           style={[
             styles.prefRow,
             styles.prefRowBorder,
-            { borderTopColor: theme.colors.borderSubtle },
+            { borderTopColor: semantics.dividerSubtle },
           ]}
         >
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>扩展补充发音</Text>
-          <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-            {showTtsPanel ? '收起' : ttsProvider === 'none' ? '未开启' : '已配置'}
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            扩展补充发音
           </Text>
+          <View style={styles.rowRight}>
+            <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
+              {showTtsPanel ? '收起' : ttsProvider === 'none' ? '未开启' : '已配置'}
+            </Text>
+            <MoraIcon
+              name={showTtsPanel ? 'chevron-down' : 'chevron-right'}
+              size={15}
+              color={theme.colors.textMuted}
+            />
+          </View>
         </Pressable>
 
         {showTtsPanel && (
           <View style={styles.importArea}>
-            <View style={styles.segRow}>
-              {TTS_PROVIDERS.map((p) => {
-                const active = ttsProvider === p.id;
-                return (
-                  <Pressable
-                    key={p.id}
-                    onPress={() => setTtsProvider(p.id)}
-                    style={[
-                      styles.segBtn,
-                      {
-                        backgroundColor: active
-                          ? theme.colors.accentPrimary
-                          : theme.colors.bgCardElevated,
-                        borderRadius: theme.radius.pill,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.segText,
-                        { color: active ? '#FFFFFF' : theme.colors.textSecondary },
-                      ]}
-                    >
-                      {p.label}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </View>
+            <MoraSegmentedControl
+              options={TTS_PROVIDER_OPTIONS}
+              value={ttsProvider}
+              onChange={setTtsProvider}
+            />
 
             {ttsProvider === 'lan_kokoro' && (
               <TextInput
@@ -1146,10 +1249,11 @@ export default function SettingsScreen() {
                 placeholderTextColor={theme.colors.textMuted}
                 style={[
                   styles.singleInput,
+                  fontRegular,
                   {
                     color: theme.colors.textPrimary,
                     backgroundColor: theme.colors.bgCardElevated,
-                    borderColor: theme.colors.borderSubtle,
+                    borderColor: semantics.dividerSubtle,
                     borderRadius: theme.radius.button,
                   },
                 ]}
@@ -1167,10 +1271,11 @@ export default function SettingsScreen() {
                   placeholderTextColor={theme.colors.textMuted}
                   style={[
                     styles.singleInput,
+                    fontRegular,
                     {
                       color: theme.colors.textPrimary,
                       backgroundColor: theme.colors.bgCardElevated,
-                      borderColor: theme.colors.borderSubtle,
+                      borderColor: semantics.dividerSubtle,
                       borderRadius: theme.radius.button,
                     },
                   ]}
@@ -1185,10 +1290,11 @@ export default function SettingsScreen() {
                   placeholderTextColor={theme.colors.textMuted}
                   style={[
                     styles.singleInput,
+                    fontRegular,
                     {
                       color: theme.colors.textPrimary,
                       backgroundColor: theme.colors.bgCardElevated,
-                      borderColor: theme.colors.borderSubtle,
+                      borderColor: semantics.dividerSubtle,
                       borderRadius: theme.radius.button,
                     },
                   ]}
@@ -1207,7 +1313,9 @@ export default function SettingsScreen() {
                   },
                 ]}
               >
-                <Text style={styles.applyBtnText}>保存语音设置</Text>
+                <Text style={[styles.applyBtnText, fontSemiBold, { color: semantics.onAccent }]}>
+                  保存语音设置
+                </Text>
               </Pressable>
               {ttsHasKey && (
                 <Pressable
@@ -1225,14 +1333,20 @@ export default function SettingsScreen() {
                     },
                   ]}
                 >
-                  <Text style={[styles.secondaryBtnText, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[
+                      styles.secondaryBtnText,
+                      fontMedium,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
                     清除密钥
                   </Text>
                 </Pressable>
               )}
             </View>
             {ttsMsg && (
-              <Text style={[styles.importMsg, { color: theme.colors.textSecondary }]}>
+              <Text style={[styles.importMsg, fontRegular, { color: theme.colors.textSecondary }]}>
                 {ttsMsg}
               </Text>
             )}
@@ -1240,17 +1354,21 @@ export default function SettingsScreen() {
         )}
       </View>
 
-      <View
-        style={[
-          styles.card,
-          { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-        ]}
-      >
+      <View style={[styles.card, cardSurface]}>
         <Pressable onPress={() => setShowCustomImport((v) => !v)} style={styles.prefRow}>
-          <Text style={[styles.prefLabel, { color: theme.colors.textPrimary }]}>自定义主题包</Text>
-          <Text style={[styles.prefVal, { color: theme.colors.accentPrimary }]}>
-            {showCustomImport ? '收起' : '展开'}
+          <Text style={[styles.prefLabel, fontMedium, { color: theme.colors.textPrimary }]}>
+            自定义主题包
           </Text>
+          <View style={styles.rowRight}>
+            <Text style={[styles.prefVal, fontMedium, { color: theme.colors.accentPrimary }]}>
+              {showCustomImport ? '收起' : '展开'}
+            </Text>
+            <MoraIcon
+              name={showCustomImport ? 'chevron-down' : 'chevron-right'}
+              size={15}
+              color={theme.colors.textMuted}
+            />
+          </View>
         </Pressable>
 
         {showCustomImport && (
@@ -1264,10 +1382,11 @@ export default function SettingsScreen() {
               placeholderTextColor={theme.colors.textMuted}
               style={[
                 styles.jsonInput,
+                fontRegular,
                 {
                   color: theme.colors.textPrimary,
                   backgroundColor: theme.colors.bgCardElevated,
-                  borderColor: theme.colors.borderSubtle,
+                  borderColor: semantics.dividerSubtle,
                   borderRadius: theme.radius.button,
                 },
               ]}
@@ -1279,10 +1398,12 @@ export default function SettingsScreen() {
                 { backgroundColor: theme.colors.accentPrimary, borderRadius: theme.radius.button },
               ]}
             >
-              <Text style={styles.applyBtnText}>校验并应用主题</Text>
+              <Text style={[styles.applyBtnText, fontSemiBold, { color: semantics.onAccent }]}>
+                校验并应用主题
+              </Text>
             </Pressable>
             {importMsg && (
-              <Text style={[styles.importMsg, { color: theme.colors.textSecondary }]}>
+              <Text style={[styles.importMsg, fontRegular, { color: theme.colors.textSecondary }]}>
                 {importMsg}
               </Text>
             )}
@@ -1300,7 +1421,6 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     fontSize: 22,
-    fontWeight: '600',
   },
   card: {
     padding: 16,
@@ -1308,20 +1428,103 @@ const styles = StyleSheet.create({
   },
   sectionTitle: {
     fontSize: 12,
-    fontWeight: '500',
   },
-  chipRow: {
+  swatchRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'flex-start',
+    justifyContent: 'space-around',
+    paddingVertical: 4,
+    gap: 12,
+  },
+  swatchItem: {
+    alignItems: 'center',
     gap: 8,
   },
-  chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
+  swatchRing: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    borderWidth: 2,
+    padding: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  chipText: {
+  swatchCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  swatchGlassBlob: {
+    position: 'absolute',
+    right: -10,
+    bottom: -10,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    opacity: 0.9,
+  },
+  swatchCheckBadge: {
+    position: 'absolute',
+    right: -2,
+    bottom: -2,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  swatchName: {
     fontSize: 13,
-    fontWeight: '500',
+  },
+  wpOrbRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 16,
+    paddingVertical: 4,
+  },
+  wpOrbItem: {
+    alignItems: 'center',
+    gap: 4,
+  },
+  wpOrbRing: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    borderWidth: 2,
+    padding: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  wpOrbCircle: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  wpOrbDeepBlob: {
+    position: 'absolute',
+    right: -8,
+    bottom: -8,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    opacity: 0.9,
+  },
+  wpOrbLightBlob: {
+    position: 'absolute',
+    left: -6,
+    top: -6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    opacity: 0.72,
+  },
+  wpOrbName: {
+    fontSize: 11,
   },
   prefRow: {
     flexDirection: 'row',
@@ -1330,13 +1533,17 @@ const styles = StyleSheet.create({
     minHeight: 36,
     gap: 12,
   },
+  rowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
   prefRowBorder: {
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   prefLabel: {
     fontSize: 15,
-    fontWeight: '500',
   },
   prefVal: {
     fontSize: 14,
@@ -1345,55 +1552,51 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
-  segRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  segBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
-  segText: {
-    fontSize: 13,
-    fontWeight: '500',
-  },
   importArea: {
-    gap: 10,
+    gap: 12,
   },
   singleInput: {
     paddingHorizontal: 12,
     paddingVertical: 10,
     fontSize: 14,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
   },
   jsonInput: {
     minHeight: 110,
     padding: 12,
     fontSize: 12,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     textAlignVertical: 'top',
   },
   actionBtnRow: {
     flexDirection: 'row',
-    gap: 10,
+    gap: 12,
+  },
+  btnWithIcon: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  inlineIconBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   secondaryBtn: {
     flex: 1,
     paddingVertical: 10,
+    paddingHorizontal: 12,
     alignItems: 'center',
   },
   secondaryBtnText: {
     fontSize: 14,
-    fontWeight: '500',
   },
   applyBtn: {
     paddingVertical: 12,
     alignItems: 'center',
   },
   applyBtnText: {
-    color: '#FFFFFF',
     fontSize: 14,
-    fontWeight: '600',
   },
   importMsg: {
     fontSize: 13,
@@ -1415,7 +1618,7 @@ const styles = StyleSheet.create({
   catalogBookItem: {
     paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 10,
+    gap: 12,
   },
   catalogBookHead: {
     flexDirection: 'row',
@@ -1430,7 +1633,6 @@ const styles = StyleSheet.create({
   },
   catalogBadge: {
     fontSize: 12,
-    fontWeight: '600',
   },
   catalogAudioBox: {
     flexDirection: 'row',
@@ -1438,7 +1640,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 10,
-    gap: 10,
+    gap: 12,
   },
   catalogAudioActions: {
     flexDirection: 'row',

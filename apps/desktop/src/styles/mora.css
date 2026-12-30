@@ -2571,7 +2571,7 @@ input:focus-visible {
   height: 18px;
   border-radius: 50%;
   background: var(--mora-accent);
-  color: #ffffff;
+  color: var(--mora-on-accent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2829,7 +2829,7 @@ input:focus-visible {
 
 .mora-preview-bar-btn.is-active {
   background: var(--mora-accent);
-  color: #ffffff;
+  color: var(--mora-on-accent);
 }
 
 .mora-preview-bar-sep {
@@ -2889,7 +2889,7 @@ input:focus-visible {
 
 .mora-preview-pill.is-active {
   background: var(--mora-accent);
-  color: #ffffff;
+  color: var(--mora-on-accent);
   font-weight: 500;
 }
 

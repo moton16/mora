@@ -12,6 +12,7 @@ import Animated, {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { FloatingScratchpadOverlay } from '../components/FloatingScratchpadOverlay.tsx';
 import { type MobileAuxTabId, MobileWordAuxCard } from '../components/MobileWordAuxCard.tsx';
+import { MoraIcon } from '../components/MoraIcon.tsx';
 import {
   type ChoiceVisualState,
   choiceTextColor,
@@ -27,10 +28,13 @@ import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
 import { useMobileStudyStore } from '../store/useMobileStudyStore.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
 
 export default function LearnScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const layout = useBreakpoint();
   const router = useRouter();
@@ -39,6 +43,20 @@ export default function LearnScreen() {
   const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
   const [pendingChoiceId, setPendingChoiceId] = useState<string | null>(null);
   const [speakPulse, setSpeakPulse] = useState(0);
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
+  const btnSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.button });
+  const pillSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.pill });
 
   const choiceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const autoSpokeKeyRef = useRef<string | null>(null);
@@ -158,10 +176,10 @@ export default function LearnScreen() {
           }
           style={styles.centerBox}
         >
-          <Text style={[styles.summaryTitle, { color: theme.colors.textPrimary }]}>
+          <Text style={[styles.summaryTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
             本组新学已完成
           </Text>
-          <Text style={[styles.summarySub, { color: theme.colors.textSecondary }]}>
+          <Text style={[styles.summarySub, fontRegular, { color: theme.colors.textSecondary }]}>
             学会 {session.graduatedCount} 个，标熟 {session.masteredCount} 个
           </Text>
         </Animated.View>
@@ -169,12 +187,9 @@ export default function LearnScreen() {
           <MoraPressable
             feedback="tap"
             onPress={() => router.back()}
-            style={[
-              styles.bottomBtn,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-            ]}
+            style={[styles.bottomBtn, btnSurface]}
           >
-            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
               返回首页
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusHard }]} />
@@ -185,12 +200,9 @@ export default function LearnScreen() {
               autoSpokeKeyRef.current = null;
               study.startLearn();
             }}
-            style={[
-              styles.bottomBtn,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-            ]}
+            style={[styles.bottomBtn, btnSurface]}
           >
-            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
               再学一组
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
@@ -240,15 +252,16 @@ export default function LearnScreen() {
           <MoraPressable
             feedback="tap"
             noRipple
+            accessibilityLabel="返回"
             onPress={() => {
               study.stopSpeech();
               router.back();
             }}
-            style={styles.topBtn}
+            style={styles.topIconBtn}
           >
-            <Text style={[styles.topBtnText, { color: theme.colors.textPrimary }]}>返回</Text>
+            <MoraIcon name="arrow-left" size={20} color={theme.colors.textSecondary} />
           </MoraPressable>
-          <Text style={[styles.progressText, { color: theme.colors.textMuted }]}>
+          <Text style={[styles.progressText, fontRegular, { color: theme.colors.textMuted }]}>
             {Math.min(completedCount + 1, session.totalCount)} / {session.totalCount}
           </Text>
         </View>
@@ -256,6 +269,7 @@ export default function LearnScreen() {
           <MoraPressable
             feedback="correct"
             noRipple
+            accessibilityLabel="标熟"
             onPress={() => {
               clearPendingChoiceTimer();
               setPendingChoiceId(null);
@@ -263,24 +277,22 @@ export default function LearnScreen() {
             }}
             style={styles.topBtn}
           >
-            <Text style={[styles.topBtnText, { color: theme.colors.textSecondary }]}>熟</Text>
+            <Text style={[styles.topBtnText, fontMedium, { color: theme.colors.textSecondary }]}>
+              熟
+            </Text>
           </MoraPressable>
           <MoraPressable
             feedback="tap"
             noRipple
+            accessibilityLabel="草稿"
             onPress={() => setScratchOpen((v) => !v)}
-            style={styles.topBtn}
+            style={styles.topIconBtn}
           >
-            <Text
-              style={[
-                styles.topBtnText,
-                {
-                  color: scratchOpen ? theme.colors.accentPrimary : theme.colors.textSecondary,
-                },
-              ]}
-            >
-              草稿
-            </Text>
+            <MoraIcon
+              name="pen-line"
+              size={18}
+              color={scratchOpen ? theme.colors.accentPrimary : theme.colors.textSecondary}
+            />
           </MoraPressable>
         </View>
       </View>
@@ -301,7 +313,7 @@ export default function LearnScreen() {
         >
           <MoraStageDots filled={stageDotsFilled} />
 
-          <Text style={[styles.headword, { color: theme.colors.textPrimary }]}>
+          <Text style={[styles.headword, fontSemiBold, { color: theme.colors.textPrimary }]}>
             {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
           </Text>
 
@@ -313,17 +325,17 @@ export default function LearnScreen() {
                 study.toggleAccentMode();
               }}
               scaleTo={0.96}
-              style={[
-                styles.phoneticPill,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
-              ]}
+              style={[styles.phoneticPill, pillSurface]}
             >
-              <Text style={[styles.accentTag, { color: theme.colors.accentPrimary }]}>
+              <Text style={[styles.accentTag, fontSemiBold, { color: theme.colors.accentPrimary }]}>
                 {study.accentMode === 'us' ? '美' : '英'}
               </Text>
-              <Text style={[styles.phoneticText, { color: theme.colors.textSecondary }]}>
+              <Text
+                style={[styles.phoneticText, fontRegular, { color: theme.colors.textSecondary }]}
+              >
                 {phonetic || '朗读'}
               </Text>
+              <MoraIcon name="volume-2" size={15} color={theme.colors.textSecondary} />
             </MoraPressable>
           </MoraSpeakPulse>
 
@@ -351,12 +363,15 @@ export default function LearnScreen() {
                       scaleTo={0.985}
                       style={styles.choiceBtn}
                     >
-                      <Text style={[styles.choicePos, { color: theme.colors.textMuted }]}>
+                      <Text
+                        style={[styles.choicePos, fontRegular, { color: theme.colors.textMuted }]}
+                      >
                         {orig?.pos ?? current.primaryPos}
                       </Text>
                       <Text
                         style={[
                           styles.choiceZh,
+                          fontMedium,
                           { color: choiceTextColor(visualState, theme.colors) },
                         ]}
                       >
@@ -375,18 +390,15 @@ export default function LearnScreen() {
                 feedback="tap"
                 scaleTo={0.988}
                 onPress={() => void study.speakExample(current)}
-                style={[
-                  styles.exampleCard,
-                  { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-                ]}
+                style={[styles.exampleCard, cardSurface]}
               >
-                <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
+                <Text style={[styles.exampleEn, fontRegular, { color: theme.colors.textPrimary }]}>
                   {current.exampleEn}
                 </Text>
                 {session.currentZhHintVisible && (
                   <Animated.Text
                     entering={motion.reduced ? undefined : FadeIn.duration(140)}
-                    style={[styles.exampleZh, { color: theme.colors.textSecondary }]}
+                    style={[styles.exampleZh, fontRegular, { color: theme.colors.textSecondary }]}
                   >
                     {current.exampleZh}
                   </Animated.Text>
@@ -396,12 +408,11 @@ export default function LearnScreen() {
                 <MoraPressable
                   feedback="soft"
                   onPress={() => void study.dispatchLearn({ type: 'SHOW_ZH_HINT' })}
-                  style={[
-                    styles.hintBtn,
-                    { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.pill },
-                  ]}
+                  style={[styles.hintBtn, pillSurface]}
                 >
-                  <Text style={[styles.hintBtnText, { color: theme.colors.textSecondary }]}>
+                  <Text
+                    style={[styles.hintBtnText, fontMedium, { color: theme.colors.textSecondary }]}
+                  >
                     提示一下
                   </Text>
                 </MoraPressable>
@@ -410,7 +421,7 @@ export default function LearnScreen() {
           )}
 
           {!revealed && stage === 3 && (
-            <Text style={[styles.bareHint, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.bareHint, fontRegular, { color: theme.colors.textMuted }]}>
               最后一遍，直接回想词义
             </Text>
           )}
@@ -432,20 +443,15 @@ export default function LearnScreen() {
                 {current.defs.map((d) => (
                   <Text
                     key={`${d.pos}-${d.zh}`}
-                    style={[styles.defLine, { color: theme.colors.textPrimary }]}
+                    style={[styles.defLine, fontMedium, { color: theme.colors.textPrimary }]}
                   >
-                    <Text style={{ color: theme.colors.textMuted }}>{d.pos} </Text>
+                    <Text style={[fontRegular, { color: theme.colors.textMuted }]}>{d.pos} </Text>
                     {d.zh}
                   </Text>
                 ))}
               </View>
 
-              <View
-                style={[
-                  styles.exampleCard,
-                  { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-                ]}
-              >
+              <View style={[styles.exampleCard, cardSurface]}>
                 {(current.examples && current.examples.length > 0
                   ? current.examples
                   : [{ id: current.exampleId, en: current.exampleEn, zh: current.exampleZh }]
@@ -458,14 +464,18 @@ export default function LearnScreen() {
                     onPress={() => void study.speakExample(current, ex)}
                     style={
                       idx > 0
-                        ? [styles.exampleDivider, { borderTopColor: theme.colors.borderSubtle }]
+                        ? [styles.exampleDivider, { borderTopColor: semantics.dividerSubtle }]
                         : styles.exampleEntry
                     }
                   >
-                    <Text style={[styles.exampleEn, { color: theme.colors.textPrimary }]}>
+                    <Text
+                      style={[styles.exampleEn, fontRegular, { color: theme.colors.textPrimary }]}
+                    >
                       {ex.en}
                     </Text>
-                    <Text style={[styles.exampleZh, { color: theme.colors.textSecondary }]}>
+                    <Text
+                      style={[styles.exampleZh, fontRegular, { color: theme.colors.textSecondary }]}
+                    >
                       {ex.zh}
                     </Text>
                   </MoraPressable>
@@ -492,17 +502,17 @@ export default function LearnScreen() {
         {!revealed && stage === 1 && (
           <MoraPressable
             feedback="soft"
+            noRipple
             onPress={() => {
               clearPendingChoiceTimer();
               setPendingChoiceId(null);
               void study.dispatchLearn({ type: 'PEEK_ANSWER' });
             }}
-            style={[
-              styles.bottomBtn,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-            ]}
+            style={styles.bareBottomBtn}
           >
-            <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>看答案</Text>
+            <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textSecondary }]}>
+              看答案
+            </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
           </MoraPressable>
         )}
@@ -512,12 +522,9 @@ export default function LearnScreen() {
             <MoraPressable
               feedback="wrong"
               onPress={() => void study.dispatchLearn({ type: 'MARK_UNKNOWN' })}
-              style={[
-                styles.bottomBtn,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-              ]}
+              style={[styles.bottomBtn, btnSurface]}
             >
-              <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
                 不认识
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
@@ -525,12 +532,11 @@ export default function LearnScreen() {
             <MoraPressable
               feedback="correct"
               onPress={() => void study.dispatchLearn({ type: 'MARK_KNOWN' })}
-              style={[
-                styles.bottomBtn,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-              ]}
+              style={[styles.bottomBtn, btnSurface]}
             >
-              <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>认识</Text>
+              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
+                认识
+              </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
             </MoraPressable>
           </>
@@ -541,12 +547,9 @@ export default function LearnScreen() {
             <MoraPressable
               feedback="tap"
               onPress={() => void study.dispatchLearn({ type: 'NEXT' })}
-              style={[
-                styles.bottomBtn,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-              ]}
+              style={[styles.bottomBtn, btnSurface]}
             >
-              <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
                 下一词
               </Text>
               <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
@@ -555,12 +558,11 @@ export default function LearnScreen() {
               <MoraPressable
                 feedback="wrong"
                 onPress={() => void study.dispatchLearn({ type: 'OOPS_FORGOT' })}
-                style={[
-                  styles.bottomBtn,
-                  { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-                ]}
+                style={[styles.bottomBtn, btnSurface]}
               >
-                <Text style={[styles.bottomBtnText, { color: theme.colors.textPrimary }]}>
+                <Text
+                  style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}
+                >
                   记错了
                 </Text>
                 <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
@@ -586,15 +588,22 @@ const styles = StyleSheet.create({
   root: { flex: 1 },
   topBar: {
     height: 48,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  topLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  topRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  topBtn: { paddingHorizontal: 8, paddingVertical: 6 },
-  topBtnText: { fontSize: 14, fontWeight: '500' },
+  topLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  topBtn: { paddingHorizontal: 12, paddingVertical: 8 },
+  topIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topBtnText: { fontSize: 14 },
   progressText: { fontSize: 13, fontVariant: ['tabular-nums'] },
   canvas: {
     paddingHorizontal: 20,
@@ -611,28 +620,28 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
   },
-  headword: { fontSize: 38, fontWeight: '600', letterSpacing: -0.5 },
+  headword: { fontSize: 38, letterSpacing: -0.5 },
   phoneticPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 14,
+    paddingHorizontal: 16,
     paddingVertical: 8,
     overflow: 'hidden',
   },
-  accentTag: { fontSize: 12, fontWeight: '600' },
+  accentTag: { fontSize: 12 },
   phoneticText: { fontSize: 14 },
-  choiceList: { width: '100%', gap: 10, marginTop: 8 },
+  choiceList: { width: '100%', gap: 12, marginTop: 8 },
   choiceBoxWrap: { overflow: 'hidden' },
   choiceBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
     paddingHorizontal: 16,
-    paddingVertical: 15,
+    paddingVertical: 16,
   },
   choicePos: { fontSize: 13, width: 32 },
-  choiceZh: { flex: 1, fontSize: 15, fontWeight: '500' },
+  choiceZh: { flex: 1, fontSize: 15 },
   stageBox: { width: '100%', alignItems: 'center', gap: 12 },
   exampleCard: { width: '100%', padding: 16, gap: 12, overflow: 'hidden' },
   exampleEntry: { gap: 4 },
@@ -640,28 +649,35 @@ const styles = StyleSheet.create({
   exampleEn: { fontSize: 15, lineHeight: 23 },
   exampleZh: { fontSize: 14, lineHeight: 21 },
   hintBtn: { paddingHorizontal: 16, paddingVertical: 10, overflow: 'hidden' },
-  hintBtnText: { fontSize: 13, fontWeight: '500' },
+  hintBtnText: { fontSize: 13 },
   bareHint: { fontSize: 14, marginTop: 12 },
   revealStack: { width: '100%', gap: 12 },
-  defBlock: { width: '100%', gap: 6, paddingHorizontal: 4 },
-  defLine: { fontSize: 16, lineHeight: 24, fontWeight: '500' },
+  defBlock: { width: '100%', gap: 8, paddingHorizontal: 4 },
+  defLine: { fontSize: 16, lineHeight: 24 },
   bottomBar: {
     flexDirection: 'row',
     gap: 12,
     paddingHorizontal: 20,
-    paddingVertical: 14,
+    paddingVertical: 12,
+  },
+  bareBottomBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 12,
+    gap: 8,
   },
   bottomBtn: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    gap: 6,
+    paddingVertical: 12,
+    gap: 8,
     overflow: 'hidden',
   },
-  bottomBtnText: { fontSize: 15, fontWeight: '500' },
+  bottomBtnText: { fontSize: 15 },
   accentDash: { width: 18, height: 3, borderRadius: 2 },
   centerBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
-  summaryTitle: { fontSize: 22, fontWeight: '600' },
-  summarySub: { fontSize: 14 },
+  summaryTitle: { fontSize: 22 },
+  summarySub: { fontSize: 14, fontVariant: ['tabular-nums'] },
 });

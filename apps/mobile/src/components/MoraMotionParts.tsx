@@ -12,7 +12,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { makeSoftTint } from '../feedback/mobileFeedback.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
-import { useMoraTheme } from '../theme/ThemeProvider.tsx';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
 
 /**
  * 3-dot Learn stage indicator with subtle pop when a dot lights up.
@@ -29,6 +29,7 @@ export function MoraStageDots({ filled }: { filled: number }) {
 
 function StageDot({ active }: { active: boolean }) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
   const motion = useMoraMotion();
   const scale = useSharedValue(1);
   const prevActive = useRef(active);
@@ -52,7 +53,7 @@ function StageDot({ active }: { active: boolean }) {
       style={[
         styles.stageDot,
         {
-          backgroundColor: active ? theme.colors.statusGood : theme.colors.borderSubtle,
+          backgroundColor: active ? theme.colors.statusGood : semantics.trackSubtle,
         },
         animStyle,
       ]}
@@ -68,6 +69,7 @@ export type OutcomeTone = 'good' | 'hard' | 'again';
  */
 export function MoraOutcomeBadge({ tone, label }: { tone: OutcomeTone; label: string }) {
   const theme = useMoraTheme();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const toneColor =
     tone === 'good'
@@ -90,7 +92,15 @@ export function MoraOutcomeBadge({ tone, label }: { tone: OutcomeTone; label: st
       ]}
     >
       <View style={[styles.outcomeDot, { backgroundColor: toneColor }]} />
-      <Text style={[styles.outcomeText, { color: toneColor }]}>{label}</Text>
+      <Text
+        style={[
+          styles.outcomeText,
+          { color: toneColor, fontFamily: fonts.sansMedium },
+          fonts.sansMedium ? undefined : styles.mediumFallback,
+        ]}
+      >
+        {label}
+      </Text>
     </Animated.View>
   );
 }
@@ -106,6 +116,8 @@ export function MoraToast({
   bottomOffset?: number;
 }) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const motion = useMoraMotion();
 
   if (!message) return null;
@@ -127,7 +139,15 @@ export function MoraToast({
         },
       ]}
     >
-      <Text style={[styles.toastText, { color: theme.colors.bgCard }]}>{message}</Text>
+      <Text
+        style={[
+          styles.toastText,
+          { color: semantics.toastText, fontFamily: fonts.sansMedium },
+          fonts.sansMedium ? undefined : styles.mediumFallback,
+        ]}
+      >
+        {message}
+      </Text>
     </Animated.View>
   );
 }
@@ -143,6 +163,7 @@ export function MoraAnimatedProgressBar({
   widthStyle?: ViewStyle;
 }) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
   const motion = useMoraMotion();
   const clamped = Math.max(0, Math.min(100, percent));
   const progress = useSharedValue(clamped);
@@ -159,9 +180,7 @@ export function MoraAnimatedProgressBar({
   }));
 
   return (
-    <View
-      style={[styles.progressTrack, widthStyle, { backgroundColor: theme.colors.borderSubtle }]}
-    >
+    <View style={[styles.progressTrack, widthStyle, { backgroundColor: semantics.trackSubtle }]}>
       <Animated.View
         style={[styles.progressFill, { backgroundColor: theme.colors.accentPrimary }, fillStyle]}
       />
@@ -180,6 +199,7 @@ export function MoraAnimatedCadenceBar({
   isToday: boolean;
 }) {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
   const motion = useMoraMotion();
   const clamped = Math.max(20, Math.min(100, heightPct));
   const h = useSharedValue(clamped);
@@ -200,7 +220,7 @@ export function MoraAnimatedCadenceBar({
       style={[
         styles.cadenceBar,
         {
-          backgroundColor: isToday ? theme.colors.accentPrimary : theme.colors.borderSubtle,
+          backgroundColor: isToday ? theme.colors.accentPrimary : semantics.trackSubtle,
         },
         barStyle,
       ]}
@@ -357,7 +377,6 @@ const styles = StyleSheet.create({
   },
   outcomeText: {
     fontSize: 13,
-    fontWeight: '500',
   },
   toast: {
     position: 'absolute',
@@ -367,7 +386,8 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     elevation: 6,
   },
-  toastText: { fontSize: 13, fontWeight: '500' },
+  toastText: { fontSize: 13 },
+  mediumFallback: { fontWeight: '500' },
   progressTrack: {
     width: 180,
     height: 4,

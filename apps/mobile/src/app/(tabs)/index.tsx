@@ -2,15 +2,17 @@ import { buildStudyCalendar } from '@mora/core/fsrs';
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { MoraIcon } from '../../components/MoraIcon.tsx';
 import {
   MoraAnimatedCadenceBar,
   MoraAnimatedProgressBar,
 } from '../../components/MoraMotionParts.tsx';
 import { MoraPressable } from '../../components/MoraPressable.tsx';
-import { SAMPLE_MOBILE_ARTICLE, WEEKLY_CADENCE } from '../../data/starterWords.ts';
+import { SAMPLE_MOBILE_ARTICLE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { selectMobileHomePlan, useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
-import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../../theme/ThemeProvider.tsx';
 
 /**
  * Design System v2 Home Screen:
@@ -20,9 +22,27 @@ import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
  */
 export default function HomeScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+  const serifMedium = fonts.serifMedium
+    ? { fontFamily: fonts.serifMedium }
+    : { fontWeight: '500' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
+  const stripSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.button });
 
   const plan = selectMobileHomePlan(study);
   const completed = study.completedToday;
@@ -45,16 +65,12 @@ export default function HomeScreen() {
     [study.reviewLogs],
   );
 
-  const cadence =
-    study.reviewLogs.length > 0
-      ? calendar.last7Days.map((pt) => ({
-          day: pt.dayLabel,
-          count: pt.isToday ? Math.max(pt.count, completed) : pt.count,
-          isToday: pt.isToday,
-        }))
-      : WEEKLY_CADENCE.map((pt) =>
-          pt.isToday ? { ...pt, count: Math.max(pt.count, completed) } : pt,
-        );
+  const cadence = calendar.last7Days.map((pt) => ({
+    dateIso: pt.dateIso,
+    day: pt.dayLabel,
+    count: pt.isToday ? Math.max(pt.count, completed) : pt.count,
+    isToday: pt.isToday,
+  }));
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
 
   const latestArticle = study.articles[0] ?? SAMPLE_MOBILE_ARTICLE;
@@ -88,10 +104,13 @@ export default function HomeScreen() {
           onPress={() => router.replace('/settings')}
           style={styles.headerRow}
         >
-          <Text style={[styles.bookName, { color: theme.colors.textPrimary }]}>
-            {activeBookName}
-          </Text>
-          <Text style={[styles.metaText, { color: theme.colors.textMuted }]}>
+          <View style={styles.bookTitleRow}>
+            <MoraIcon name="book-open" size={15} color={theme.colors.textSecondary} />
+            <Text style={[styles.bookName, fontSemiBold, { color: theme.colors.textPrimary }]}>
+              {activeBookName}
+            </Text>
+          </View>
+          <Text style={[styles.metaText, fontRegular, { color: theme.colors.textMuted }]}>
             {activeBookCountText}
           </Text>
         </MoraPressable>
@@ -99,19 +118,23 @@ export default function HomeScreen() {
         <View style={{ flex: 1.25 }} />
 
         <View style={styles.centerProgress}>
-          <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>今日已完成</Text>
+          <Text style={[styles.eyebrow, fontMedium, { color: theme.colors.textMuted }]}>
+            今日已完成
+          </Text>
           <View style={styles.counterRow}>
-            <Text style={[styles.counterDone, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.counterDone, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {completed}
             </Text>
-            <Text style={[styles.counterSep, { color: theme.colors.textMuted }]}>/</Text>
-            <Text style={[styles.counterTotal, { color: theme.colors.textSecondary }]}>
+            <Text style={[styles.counterSep, fontRegular, { color: theme.colors.textMuted }]}>
+              /
+            </Text>
+            <Text style={[styles.counterTotal, fontMedium, { color: theme.colors.textSecondary }]}>
               {dailyTotal}
             </Text>
           </View>
 
           <MoraAnimatedProgressBar percent={progressPct} widthStyle={styles.progressTrack} />
-          <Text style={[styles.statusLine, { color: theme.colors.textSecondary }]}>
+          <Text style={[styles.statusLine, fontRegular, { color: theme.colors.textSecondary }]}>
             {statusLine}
           </Text>
 
@@ -123,7 +146,7 @@ export default function HomeScreen() {
             style={styles.cadenceRow}
           >
             {cadence.map((pt) => (
-              <View key={pt.day} style={styles.cadenceCol}>
+              <View key={pt.dateIso} style={styles.cadenceCol}>
                 <View style={styles.cadenceTrack}>
                   <MoraAnimatedCadenceBar
                     heightPct={Math.max(24, Math.round((pt.count / maxDayCount) * 100))}
@@ -133,6 +156,7 @@ export default function HomeScreen() {
                 <Text
                   style={[
                     styles.cadenceDay,
+                    pt.isToday ? fontMedium : fontRegular,
                     {
                       color: pt.isToday ? theme.colors.accentPrimary : theme.colors.textMuted,
                     },
@@ -149,29 +173,28 @@ export default function HomeScreen() {
 
         <View style={styles.compactBottomBlock}>
           <View style={styles.actionRow}>
-            <View
-              style={[
-                styles.actionCard,
-                {
-                  backgroundColor: theme.colors.bgCard,
-                  borderRadius: theme.radius.card,
-                },
-              ]}
-            >
+            <View style={[styles.actionCard, cardSurface]}>
               <MoraPressable
                 feedback="select"
                 scaleTo={0.98}
                 onPress={openLearn}
                 style={styles.actionCardInner}
               >
-                <Text style={[styles.actionTitle, { color: theme.colors.textSecondary }]}>
-                  新学
-                </Text>
+                <View style={styles.actionHeadRow}>
+                  <Text
+                    style={[styles.actionTitle, fontMedium, { color: theme.colors.textSecondary }]}
+                  >
+                    新学
+                  </Text>
+                  <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+                </View>
                 <View style={styles.actionFoot}>
-                  <Text style={[styles.actionNum, { color: theme.colors.textPrimary }]}>
+                  <Text
+                    style={[styles.actionNum, fontSemiBold, { color: theme.colors.textPrimary }]}
+                  >
                     {newCount}
                   </Text>
-                  <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                     {newCount > 0
                       ? `约 ${Math.max(2, Math.round(newCount * 0.3))} 分钟`
                       : '今日暂缓'}
@@ -182,38 +205,43 @@ export default function HomeScreen() {
                 <MoraPressable
                   feedback="tap"
                   onPress={() => study.addExtraNew(5)}
-                  style={[styles.softOverrideBtn, { borderTopColor: theme.colors.borderSubtle }]}
+                  style={[styles.softOverrideBtn, { borderTopColor: semantics.dividerSubtle }]}
                 >
-                  <Text style={[styles.softOverrideText, { color: theme.colors.accentPrimary }]}>
+                  <Text
+                    style={[
+                      styles.softOverrideText,
+                      fontMedium,
+                      { color: theme.colors.accentPrimary },
+                    ]}
+                  >
                     + 仍想学 5 个
                   </Text>
                 </MoraPressable>
               )}
             </View>
 
-            <View
-              style={[
-                styles.actionCard,
-                {
-                  backgroundColor: theme.colors.bgCard,
-                  borderRadius: theme.radius.card,
-                },
-              ]}
-            >
+            <View style={[styles.actionCard, cardSurface]}>
               <MoraPressable
                 feedback="select"
                 scaleTo={0.98}
                 onPress={openReview}
                 style={styles.actionCardInner}
               >
-                <Text style={[styles.actionTitle, { color: theme.colors.accentPrimary }]}>
-                  复习
-                </Text>
+                <View style={styles.actionHeadRow}>
+                  <Text
+                    style={[styles.actionTitle, fontMedium, { color: theme.colors.textSecondary }]}
+                  >
+                    复习
+                  </Text>
+                  <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+                </View>
                 <View style={styles.actionFoot}>
-                  <Text style={[styles.actionNum, { color: theme.colors.textPrimary }]}>
+                  <Text
+                    style={[styles.actionNum, fontSemiBold, { color: theme.colors.accentPrimary }]}
+                  >
                     {reviewCount}
                   </Text>
-                  <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                     {backlogCount > 0 ? `含 ${backlogCount} 个积压词` : `约 ${etaMinutes} 分钟`}
                   </Text>
                 </View>
@@ -225,20 +253,15 @@ export default function HomeScreen() {
             feedback="tap"
             scaleTo={0.988}
             onPress={() => router.push({ pathname: '/article', params: { id: latestArticle.id } })}
-            style={[
-              styles.articleStrip,
-              {
-                backgroundColor: theme.colors.bgCard,
-                borderRadius: theme.radius.button,
-              },
-            ]}
+            style={[styles.articleStrip, stripSurface]}
           >
             <Text
               numberOfLines={1}
-              style={[styles.articleStripText, { color: theme.colors.textSecondary }]}
+              style={[styles.articleStripText, fontMedium, { color: theme.colors.textSecondary }]}
             >
-              巩固短文 · {latestArticle.title}
+              巩固短文 · <Text style={serifMedium}>{latestArticle.title}</Text>
             </Text>
+            <MoraIcon name="chevron-right" size={15} color={theme.colors.textMuted} />
           </MoraPressable>
         </View>
       </View>
@@ -252,10 +275,13 @@ export default function HomeScreen() {
     >
       <View style={[styles.wideContainer, { maxWidth: layout.tier === 'expanded' ? 960 : 640 }]}>
         <View style={styles.headerRow}>
-          <Text style={[styles.bookName, { color: theme.colors.textPrimary }]}>
-            {activeBookName}
-          </Text>
-          <Text style={[styles.metaText, { color: theme.colors.textMuted }]}>
+          <View style={styles.bookTitleRow}>
+            <MoraIcon name="book-open" size={15} color={theme.colors.textSecondary} />
+            <Text style={[styles.bookName, fontSemiBold, { color: theme.colors.textPrimary }]}>
+              {activeBookName}
+            </Text>
+          </View>
+          <Text style={[styles.metaText, fontRegular, { color: theme.colors.textMuted }]}>
             已装载 {study.wordsTotalInDb} 词 · 离线语音包 {study.installedPacks.length} 个
           </Text>
         </View>
@@ -265,26 +291,26 @@ export default function HomeScreen() {
             feedback="tap"
             scaleTo={0.988}
             onPress={() => router.push('/stats')}
-            style={[
-              styles.bentoCard,
-              layout.tier === 'expanded' && { flex: 1.32 },
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
+            style={[styles.bentoCard, layout.tier === 'expanded' && { flex: 1.32 }, cardSurface]}
           >
-            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.eyebrow, fontMedium, { color: theme.colors.textMuted }]}>
               今日进度 · 查看统计
             </Text>
             <View style={styles.counterRow}>
-              <Text style={[styles.counterDone, { color: theme.colors.textPrimary }]}>
+              <Text style={[styles.counterDone, fontSemiBold, { color: theme.colors.textPrimary }]}>
                 {completed}
               </Text>
-              <Text style={[styles.counterSep, { color: theme.colors.textMuted }]}>/</Text>
-              <Text style={[styles.counterTotal, { color: theme.colors.textSecondary }]}>
+              <Text style={[styles.counterSep, fontRegular, { color: theme.colors.textMuted }]}>
+                /
+              </Text>
+              <Text
+                style={[styles.counterTotal, fontMedium, { color: theme.colors.textSecondary }]}
+              >
                 {dailyTotal}
               </Text>
             </View>
             <MoraAnimatedProgressBar percent={progressPct} widthStyle={styles.progressTrackWide} />
-            <Text style={[styles.statusLine, { color: theme.colors.textSecondary }]}>
+            <Text style={[styles.statusLine, fontRegular, { color: theme.colors.textSecondary }]}>
               {statusLine}
             </Text>
           </MoraPressable>
@@ -293,19 +319,15 @@ export default function HomeScreen() {
             feedback="tap"
             scaleTo={0.988}
             onPress={() => router.replace('/settings')}
-            style={[
-              styles.bentoCard,
-              layout.tier === 'expanded' && { flex: 0.92 },
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
+            style={[styles.bentoCard, layout.tier === 'expanded' && { flex: 0.92 }, cardSurface]}
           >
-            <Text style={[styles.eyebrow, { color: theme.colors.textMuted }]}>
+            <Text style={[styles.eyebrow, fontMedium, { color: theme.colors.textMuted }]}>
               在学词书 · 切换与下载
             </Text>
-            <Text style={[styles.bookCardTitle, { color: theme.colors.textPrimary }]}>
+            <Text style={[styles.bookCardTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
               {activeBookName}
             </Text>
-            <Text style={[styles.actionSub, { color: theme.colors.textSecondary }]}>
+            <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textSecondary }]}>
               {study.wordsSource === 'words.db'
                 ? `${activeBookCountText} · ${study.installedPacks.length > 0 ? '离线语音已配套' : '可在设置下载配套语音'}`
                 : '点此下载离线词书与配套语音'}
@@ -315,26 +337,28 @@ export default function HomeScreen() {
 
         <View style={layout.tier === 'expanded' ? styles.bentoRow : styles.stackCol}>
           <View style={[styles.actionRow, layout.tier === 'expanded' && { flex: 1.32 }]}>
-            <View
-              style={[
-                styles.actionCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
+            <View style={[styles.actionCard, cardSurface]}>
               <MoraPressable
                 feedback="select"
                 scaleTo={0.98}
                 onPress={openLearn}
                 style={styles.actionCardInner}
               >
-                <Text style={[styles.actionTitle, { color: theme.colors.textSecondary }]}>
-                  新学
-                </Text>
+                <View style={styles.actionHeadRow}>
+                  <Text
+                    style={[styles.actionTitle, fontMedium, { color: theme.colors.textSecondary }]}
+                  >
+                    新学
+                  </Text>
+                  <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+                </View>
                 <View style={styles.actionFoot}>
-                  <Text style={[styles.actionNum, { color: theme.colors.textPrimary }]}>
+                  <Text
+                    style={[styles.actionNum, fontSemiBold, { color: theme.colors.textPrimary }]}
+                  >
                     {newCount}
                   </Text>
-                  <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                     {newCount > 0
                       ? `约 ${Math.max(2, Math.round(newCount * 0.3))} 分钟`
                       : '今日暂缓'}
@@ -343,26 +367,28 @@ export default function HomeScreen() {
               </MoraPressable>
             </View>
 
-            <View
-              style={[
-                styles.actionCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
-            >
+            <View style={[styles.actionCard, cardSurface]}>
               <MoraPressable
                 feedback="select"
                 scaleTo={0.98}
                 onPress={openReview}
                 style={styles.actionCardInner}
               >
-                <Text style={[styles.actionTitle, { color: theme.colors.accentPrimary }]}>
-                  复习
-                </Text>
+                <View style={styles.actionHeadRow}>
+                  <Text
+                    style={[styles.actionTitle, fontMedium, { color: theme.colors.textSecondary }]}
+                  >
+                    复习
+                  </Text>
+                  <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+                </View>
                 <View style={styles.actionFoot}>
-                  <Text style={[styles.actionNum, { color: theme.colors.textPrimary }]}>
+                  <Text
+                    style={[styles.actionNum, fontSemiBold, { color: theme.colors.accentPrimary }]}
+                  >
                     {reviewCount}
                   </Text>
-                  <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+                  <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                     {backlogCount > 0 ? `含 ${backlogCount} 个积压词` : `约 ${etaMinutes} 分钟`}
                   </Text>
                 </View>
@@ -375,13 +401,17 @@ export default function HomeScreen() {
               feedback="tap"
               scaleTo={0.98}
               onPress={() => router.replace('/content')}
-              style={[
-                styles.quickTile,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
+              style={[styles.quickTile, cardSurface]}
             >
-              <Text style={[styles.quickTitle, { color: theme.colors.textPrimary }]}>随身听</Text>
-              <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+              <View style={styles.actionHeadRow}>
+                <Text
+                  style={[styles.quickTitle, fontSemiBold, { color: theme.colors.textPrimary }]}
+                >
+                  随身听
+                </Text>
+                <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+              </View>
+              <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                 离线循环听记
               </Text>
             </MoraPressable>
@@ -389,13 +419,17 @@ export default function HomeScreen() {
               feedback="tap"
               scaleTo={0.98}
               onPress={() => router.push('/dictation')}
-              style={[
-                styles.quickTile,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
+              style={[styles.quickTile, cardSurface]}
             >
-              <Text style={[styles.quickTitle, { color: theme.colors.textPrimary }]}>听写</Text>
-              <Text style={[styles.actionSub, { color: theme.colors.textMuted }]}>
+              <View style={styles.actionHeadRow}>
+                <Text
+                  style={[styles.quickTitle, fontSemiBold, { color: theme.colors.textPrimary }]}
+                >
+                  听写
+                </Text>
+                <MoraIcon name="arrow-up-right" size={15} color={theme.colors.textMuted} />
+              </View>
+              <Text style={[styles.actionSub, fontRegular, { color: theme.colors.textMuted }]}>
                 听音默写核查
               </Text>
             </MoraPressable>
@@ -418,10 +452,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     minHeight: 36,
+    gap: 12,
+  },
+  bookTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
   },
   bookName: {
     fontSize: 16,
-    fontWeight: '600',
   },
   metaText: {
     fontSize: 13,
@@ -433,7 +473,6 @@ const styles = StyleSheet.create({
   },
   eyebrow: {
     fontSize: 13,
-    fontWeight: '500',
   },
   counterRow: {
     flexDirection: 'row',
@@ -442,16 +481,13 @@ const styles = StyleSheet.create({
   },
   counterDone: {
     fontSize: 44,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   counterSep: {
     fontSize: 20,
-    fontWeight: '400',
   },
   counterTotal: {
     fontSize: 22,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   progressTrack: {
@@ -506,16 +542,20 @@ const styles = StyleSheet.create({
     padding: 16,
     justifyContent: 'space-between',
   },
+  actionHeadRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   actionTitle: {
     fontSize: 15,
-    fontWeight: '600',
   },
   actionFoot: {
     gap: 4,
   },
   actionNum: {
     fontSize: 32,
-    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   actionSub: {
@@ -529,15 +569,18 @@ const styles = StyleSheet.create({
   },
   softOverrideText: {
     fontSize: 13,
-    fontWeight: '500',
   },
   articleStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
     paddingHorizontal: 16,
     paddingVertical: 14,
   },
   articleStripText: {
+    flex: 1,
     fontSize: 13,
-    fontWeight: '500',
   },
   wideScrollContent: {
     padding: 24,
@@ -560,7 +603,6 @@ const styles = StyleSheet.create({
   },
   bookCardTitle: {
     fontSize: 20,
-    fontWeight: '600',
     marginTop: 4,
   },
   quickTile: {
@@ -571,6 +613,5 @@ const styles = StyleSheet.create({
   },
   quickTitle: {
     fontSize: 16,
-    fontWeight: '600',
   },
 });

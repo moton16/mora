@@ -4,12 +4,14 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MoraAudio } from '../../../modules/mora-native/src/index.ts';
 import { resolveMpackUriFromWordsDb } from '../../audio/audioResolver.ts';
 import { AuditHistoryDrawer } from '../../components/AuditHistoryDrawer.tsx';
+import { MoraIcon } from '../../components/MoraIcon.tsx';
 import { MoraToast } from '../../components/MoraMotionParts.tsx';
 import { MoraPressable } from '../../components/MoraPressable.tsx';
 import { type MobileArticleItem, SAMPLE_MOBILE_ARTICLE } from '../../data/starterWords.ts';
 import { useBreakpoint } from '../../layout/useBreakpoint.ts';
 import { useMobileStudyStore } from '../../store/useMobileStudyStore.ts';
-import { useMoraTheme } from '../../theme/ThemeProvider.tsx';
+import { getCardSurfaceStyle } from '../../theme/surfaceStyles.ts';
+import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../../theme/ThemeProvider.tsx';
 
 function articleTypeLabel(t: MobileArticleItem['articleType']): string {
   if (t === 'dialogue') return '情境对话';
@@ -27,12 +29,31 @@ function formatShortDate(ms: number): string {
 
 export default function ContentScreen() {
   const theme = useMoraTheme();
+  const semantics = useMoraThemeSemantics();
+  const fonts = useMoraFonts();
   const layout = useBreakpoint();
   const router = useRouter();
   const study = useMobileStudyStore();
   const [walkmanPlaying, setWalkmanPlaying] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+
+  const fontRegular = fonts.sansRegular
+    ? { fontFamily: fonts.sansRegular }
+    : { fontWeight: '400' as const };
+  const fontMedium = fonts.sansMedium
+    ? { fontFamily: fonts.sansMedium }
+    : { fontWeight: '500' as const };
+  const fontSemiBold = fonts.sansSemiBold
+    ? { fontFamily: fonts.sansSemiBold }
+    : { fontWeight: '600' as const };
+  const serifMedium = fonts.serifMedium
+    ? { fontFamily: fonts.serifMedium }
+    : { fontWeight: '500' as const };
+
+  const cardSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.card });
+  const pillSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.pill });
+  const noticeSurface = getCardSurfaceStyle(theme, semantics, { radius: theme.radius.button });
 
   useEffect(() => {
     if (!study.toast) return;
@@ -105,19 +126,18 @@ export default function ContentScreen() {
       >
         <View style={[styles.inner, layout.tier === 'expanded' && { maxWidth: 840 }]}>
           <View style={styles.headerRow}>
-            <Text style={[styles.pageTitle, { color: theme.colors.textPrimary }]}>我的内容</Text>
+            <Text style={[styles.pageTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+              我的内容
+            </Text>
             <MoraPressable
               feedback="tap"
               onPress={() => setHistoryOpen(true)}
-              style={[
-                styles.historyBtn,
-                {
-                  backgroundColor: theme.colors.bgCard,
-                  borderRadius: theme.radius.pill,
-                },
-              ]}
+              style={[styles.historyBtn, pillSurface]}
             >
-              <Text style={[styles.historyBtnText, { color: theme.colors.textSecondary }]}>
+              <MoraIcon name="history" size={15} color={theme.colors.textSecondary} />
+              <Text
+                style={[styles.historyBtnText, fontMedium, { color: theme.colors.textSecondary }]}
+              >
                 整理记录
                 {activeAuditCount > 0 ? ` (${activeAuditCount})` : ''}
               </Text>
@@ -129,43 +149,48 @@ export default function ContentScreen() {
               feedback="select"
               scaleTo={0.98}
               onPress={() => void toggleWalkman()}
-              style={[
-                styles.toolCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
+              style={[styles.toolCard, cardSurface]}
             >
-              <Text style={[styles.toolTitle, { color: theme.colors.textPrimary }]}>
-                {walkmanPlaying ? '停止随身听' : '随身听'}
-              </Text>
-              <Text style={[styles.toolSub, { color: theme.colors.textMuted }]}>
-                回顾 {study.words.length} 词
-              </Text>
+              <View style={[styles.toolIconBox, { backgroundColor: theme.colors.bgCardElevated }]}>
+                <MoraIcon
+                  name="headphones"
+                  size={18}
+                  color={walkmanPlaying ? theme.colors.accentPrimary : theme.colors.textPrimary}
+                />
+              </View>
+              <View style={styles.toolTextWrap}>
+                <Text style={[styles.toolTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+                  {walkmanPlaying ? '停止随身听' : '随身听'}
+                </Text>
+                <Text style={[styles.toolSub, fontRegular, { color: theme.colors.textMuted }]}>
+                  回顾 {study.words.length} 词
+                </Text>
+              </View>
             </MoraPressable>
 
             <MoraPressable
               feedback="select"
               scaleTo={0.98}
               onPress={() => router.push('/dictation')}
-              style={[
-                styles.toolCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-              ]}
+              style={[styles.toolCard, cardSurface]}
             >
-              <Text style={[styles.toolTitle, { color: theme.colors.textPrimary }]}>听写</Text>
-              <Text style={[styles.toolSub, { color: theme.colors.textMuted }]}>
-                听音默写，对照核查
-              </Text>
+              <View style={[styles.toolIconBox, { backgroundColor: theme.colors.bgCardElevated }]}>
+                <MoraIcon name="pen-line" size={18} color={theme.colors.textPrimary} />
+              </View>
+              <View style={styles.toolTextWrap}>
+                <Text style={[styles.toolTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
+                  听写
+                </Text>
+                <Text style={[styles.toolSub, fontRegular, { color: theme.colors.textMuted }]}>
+                  听音默写，对照核查
+                </Text>
+              </View>
             </MoraPressable>
           </View>
 
           {statusMsg && (
-            <View
-              style={[
-                styles.noticeCard,
-                { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.button },
-              ]}
-            >
-              <Text style={[styles.noticeText, { color: theme.colors.textSecondary }]}>
+            <View style={[styles.noticeCard, noticeSurface]}>
+              <Text style={[styles.noticeText, fontRegular, { color: theme.colors.textSecondary }]}>
                 {statusMsg}
               </Text>
             </View>
@@ -175,31 +200,28 @@ export default function ContentScreen() {
             feedback="tap"
             scaleTo={0.988}
             onPress={() => router.push('/stats')}
-            style={[
-              styles.sectionCard,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
+            style={[styles.sectionCard, cardSurface]}
           >
-            <Text style={[styles.sectionEyebrow, { color: theme.colors.textMuted }]}>学习统计</Text>
-            <Text style={[styles.articleTitle, { color: theme.colors.textPrimary }]}>
+            <View style={styles.sectionHeadRow}>
+              <Text style={[styles.sectionEyebrow, fontMedium, { color: theme.colors.textMuted }]}>
+                学习统计
+              </Text>
+              <MoraIcon name="chevron-right" size={15} color={theme.colors.textMuted} />
+            </View>
+            <Text style={[styles.statsTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
               学习日历与未来 14 天负荷预测
             </Text>
-            <Text style={[styles.toolSub, { color: theme.colors.textSecondary }]}>
+            <Text style={[styles.toolSub, fontRegular, { color: theme.colors.textSecondary }]}>
               查看近 12 周打卡记录与每日预计复习量
             </Text>
           </MoraPressable>
 
-          <View
-            style={[
-              styles.sectionCard,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
+          <View style={[styles.sectionCard, cardSurface]}>
             <View style={styles.sectionHeadRow}>
-              <Text style={[styles.sectionEyebrow, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.sectionEyebrow, fontMedium, { color: theme.colors.textMuted }]}>
                 巩固短文
               </Text>
-              <Text style={[styles.sectionCount, { color: theme.colors.textMuted }]}>
+              <Text style={[styles.sectionCount, fontRegular, { color: theme.colors.textMuted }]}>
                 {study.articles.length > 0 ? `${study.articles.length} 篇` : '内置示例'}
               </Text>
             </View>
@@ -215,7 +237,7 @@ export default function ContentScreen() {
                   styles.articleRow,
                   idx > 0 && {
                     borderTopWidth: StyleSheet.hairlineWidth,
-                    borderTopColor: theme.colors.borderSubtle,
+                    borderTopColor: semantics.dividerSubtle,
                     paddingTop: 12,
                   },
                 ]}
@@ -227,27 +249,32 @@ export default function ContentScreen() {
                         style={[styles.unreadDot, { backgroundColor: theme.colors.accentPrimary }]}
                       />
                     )}
-                    <Text style={[styles.articleMeta, { color: theme.colors.textMuted }]}>
+                    <Text
+                      style={[styles.articleMeta, fontRegular, { color: theme.colors.textMuted }]}
+                    >
                       {articleTypeLabel(art.articleType)} · {formatShortDate(art.createdAt)} ·{' '}
                       {art.targetWordIds.length} 词
                     </Text>
                   </View>
-                  <Text style={[styles.openHint, { color: theme.colors.accentPrimary }]}>阅读</Text>
+                  <Text
+                    style={[styles.openHint, fontMedium, { color: theme.colors.accentPrimary }]}
+                  >
+                    阅读
+                  </Text>
                 </View>
-                <Text style={[styles.articleTitle, { color: theme.colors.textPrimary }]}>
+                <Text
+                  style={[styles.articleTitle, serifMedium, { color: theme.colors.textPrimary }]}
+                >
                   {art.title}
                 </Text>
               </MoraPressable>
             ))}
           </View>
 
-          <View
-            style={[
-              styles.sectionCard,
-              { backgroundColor: theme.colors.bgCard, borderRadius: theme.radius.card },
-            ]}
-          >
-            <Text style={[styles.sectionEyebrow, { color: theme.colors.textMuted }]}>在学词表</Text>
+          <View style={[styles.sectionCard, cardSurface]}>
+            <Text style={[styles.sectionEyebrow, fontMedium, { color: theme.colors.textMuted }]}>
+              在学词表
+            </Text>
             {study.words.slice(0, 8).map((w) => (
               <MoraPressable
                 key={w.id}
@@ -255,12 +282,14 @@ export default function ContentScreen() {
                 scaleTo={0.99}
                 noRipple
                 onPress={() => void study.speakWord(w)}
-                style={[styles.wordRow, { borderTopColor: theme.colors.borderSubtle }]}
+                style={[styles.wordRow, { borderTopColor: semantics.dividerSubtle }]}
               >
-                <Text style={[styles.wordText, { color: theme.colors.textPrimary }]}>{w.word}</Text>
+                <Text style={[styles.wordText, fontSemiBold, { color: theme.colors.textPrimary }]}>
+                  {w.word}
+                </Text>
                 <Text
                   numberOfLines={1}
-                  style={[styles.wordDef, { color: theme.colors.textSecondary }]}
+                  style={[styles.wordDef, fontRegular, { color: theme.colors.textSecondary }]}
                 >
                   {w.defs[0]?.zh}
                 </Text>
@@ -304,15 +333,16 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     fontSize: 22,
-    fontWeight: '600',
   },
   historyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     paddingHorizontal: 14,
     paddingVertical: 8,
   },
   historyBtnText: {
     fontSize: 13,
-    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   toolRow: {
@@ -322,11 +352,20 @@ const styles = StyleSheet.create({
   toolCard: {
     flex: 1,
     padding: 16,
-    gap: 6,
+    gap: 12,
+  },
+  toolIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  toolTextWrap: {
+    gap: 4,
   },
   toolTitle: {
     fontSize: 16,
-    fontWeight: '600',
   },
   toolSub: {
     fontSize: 12,
@@ -349,14 +388,17 @@ const styles = StyleSheet.create({
   },
   sectionEyebrow: {
     fontSize: 12,
-    fontWeight: '500',
   },
   sectionCount: {
     fontSize: 12,
     fontVariant: ['tabular-nums'],
   },
+  statsTitle: {
+    fontSize: 16,
+    lineHeight: 22,
+  },
   articleRow: {
-    gap: 6,
+    gap: 8,
   },
   articleRowTop: {
     flexDirection: 'row',
@@ -367,7 +409,7 @@ const styles = StyleSheet.create({
   articleMetaLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 8,
     flex: 1,
   },
   unreadDot: {
@@ -381,11 +423,9 @@ const styles = StyleSheet.create({
   },
   openHint: {
     fontSize: 12,
-    fontWeight: '500',
   },
   articleTitle: {
     fontSize: 16,
-    fontWeight: '600',
     lineHeight: 22,
   },
   wordRow: {
@@ -393,12 +433,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
-    paddingTop: 10,
+    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   wordText: {
     fontSize: 15,
-    fontWeight: '600',
   },
   wordDef: {
     flex: 1,

@@ -1,5 +1,5 @@
 import type { GlassScrimSolution, MoraThemeTokensV1, WallpaperLumaSample } from '@mora/core/theme';
-import { parseColorToRgba } from '@mora/core/theme';
+import { deriveThemeSemantics, parseColorToRgba } from '@mora/core/theme';
 
 export interface WallpaperPreset {
   id: string;
@@ -69,8 +69,8 @@ export function applyThemeToCssVars(
   const borderSubtle =
     isGlass && glassSolution ? glassSolution.borderSubtleRgba : theme.colors.borderSubtle;
 
-  const isDarkSurface =
-    theme.mode === 'dark' || (isGlass && glassSolution?.polarity === 'dark-scrim');
+  const semantics = deriveThemeSemantics(theme, glassSolution);
+  const isDarkSurface = semantics.isDarkSurface;
   const tintAlpha = isDarkSurface ? 0.16 : 0.09;
 
   root.setProperty('--mora-bg-canvas', theme.colors.bgCanvas);
@@ -81,6 +81,7 @@ export function applyThemeToCssVars(
   root.setProperty('--mora-text-secondary', textSecondary);
   root.setProperty('--mora-text-muted', textMuted);
   root.setProperty('--mora-accent', theme.colors.accentPrimary);
+  root.setProperty('--mora-on-accent', semantics.onAccent);
   root.setProperty('--mora-accent-soft', tintFromColor(theme.colors.accentPrimary, tintAlpha));
   root.setProperty('--mora-good', theme.colors.statusGood);
   root.setProperty('--mora-good-soft', tintFromColor(theme.colors.statusGood, tintAlpha));
