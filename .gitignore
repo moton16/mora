@@ -9,6 +9,7 @@ coverage/
 
 # Expo / Android / Tauri / Rust
 .expo/
+local_releases/
 apps/mobile/android/
 apps/mobile/ios/
 apps/desktop/src-tauri/target/

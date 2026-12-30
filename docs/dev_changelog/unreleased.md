@@ -21,3 +21,7 @@
   - 零 C 盘写入与 NVMe 分层：Android SDK（`android-35/36`、`build-tools 34/35/36`、`ndk/27.1.12297006`、`cmake/3.22.1`，共 2.99 GB）、`ANDROID_USER_HOME`、`GRADLE_USER_HOME`（3.40 GB）与临时目录均落地 `D:\dependency\`（NVMe SSD，规避 `F:` 机械盘小文件随机读写瓶颈）；APK 成品落盘 `F:\mora-cache\artifacts\`。
   - 实测：`v0.1.0-alpha.1` (`versionCode=2`, `arm64-v8a`) Release APK（60.3 MB）签名指纹与凭证完全一致；首次依赖冷拉完成后本地编译 `3m 34s`，全热缓存验证 `31s`（端到端 `32s`），`C:` 剩余 `26.71 GB` 零增长，`D:` 剩余 `256.15 GB`，`E:` 剩余 `59.75 GB`（仅增约 4 GB）。
   - 同步更新 `docs/DEVELOPER.md` 仓库地图、缓存布局与 §6 本地构建命令。
+- **C25 — moton16,2026-12-29,antigravity — 本地 Android Release 成品默认输出改至项目目录 `local_releases/`**
+  - 将 `scripts/build-android-local.ps1` 默认 `-ArtifactDir` 改为 `<repo>/local_releases`（保留参数覆盖能力）。
+  - `.gitignore` 新增 `local_releases/`，防止本地 APK 误提交。
+  - 同步更新 `docs/DEVELOPER.md` 数据布局与 §6 命令说明。

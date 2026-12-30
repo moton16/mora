@@ -48,7 +48,7 @@ param(
 
   [string]$TempDir = 'D:\dependency\temp',
 
-  [string]$ArtifactDir = 'F:\mora-cache\artifacts',
+  [string]$ArtifactDir = '',
 
   [string]$CredentialsFile = 'F:\mora-cache\signing\mora-release-credentials.txt'
 )
@@ -56,6 +56,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $stopwatch = [System.Diagnostics.Stopwatch]::StartNew()
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+if (-not $ArtifactDir) {
+  $ArtifactDir = Join-Path $repoRoot 'local_releases'
+}
 $mobileDir = Join-Path $repoRoot 'apps\mobile'
 $androidDir = Join-Path $mobileDir 'android'
 $appDir = Join-Path $androidDir 'app'
@@ -336,7 +339,7 @@ try {
   }
 }
 
-# 5) Copy artifact to F:\mora-cache\artifacts
+# 5) Copy artifact to output dir (default: <repo>/local_releases)
 $archSlug = ($Architectures -replace '[^a-zA-Z0-9_-]', '-')
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $destName = "mora-v$appVersion-b$versionCode-$Variant-$archSlug-$stamp.apk"

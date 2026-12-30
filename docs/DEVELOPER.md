@@ -110,7 +110,8 @@ E:\coding\mora\
 ## 5. 数据布局与安全边界
 
 - **本地数据与缓存根目录**：
-  - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`、`artifacts`、`signing`）。
+  - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`、`signing`）。
+  - 本地发版成品：`local_releases/`（已加入 `.gitignore`，放本地 Release APK/安装包，方便就近取用）。
   - Android 本地构建热缓存（NVMe SSD）：`D:\dependency\`（`android-sdk` 含 `android-35/36`、`build-tools 34/35/36`、`ndk/27.1.12297006`、`cmake/3.22.1`，以及 `android-user`、`gradle`、`temp`；避免 `F:` 机械盘拖慢 Gradle 随机小文件读写，同时保持零 C 盘写入）。
   - 运行数据：`D:\MoraData\`（`words.db`、`audio/packs/*.mpack`、`enrich-queue/`、`tts-cache/`、`logs/`、`state/`；后续落 `user.db`）。
 - **外部主题包边界**：导入任意第三方 JSON 主题前必须经过 `parseThemeJson()` 的 Zod 白名单校验（严禁注入任意 CSS 字符串或脚本），颜色仅允许标准 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`，并执行 WCAG 对比度合规检测给出可读性提醒。
@@ -147,7 +148,7 @@ cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml
 # 启动移动端 Metro（配合 GitHub Actions 云端产出的 Dev Client APK 真机热重载）
 pnpm dev:mobile
 
-# 本地增量构建 Android Release APK（arm64-v8a，自动加载签名并用 apksigner 核验指纹，产物落 F:\mora-cache\artifacts\）
+# 本地增量构建 Android Release APK（arm64-v8a，自动加载签名并用 apksigner 核验指纹，成品落 local_releases\）
 pwsh -NoProfile -File .\scripts\build-android-local.ps1
 # 升级原生依赖后全量重建并真机安装：
 # pwsh -NoProfile -File .\scripts\build-android-local.ps1 -Clean -Install
