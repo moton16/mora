@@ -132,3 +132,8 @@
   - 重新栅格化并替换 Windows Tauri 全套图标（`apps/desktop/src-tauri/icons/*`）、网页 Favicon（`apps/desktop/public/*`）与 Android 1024px 图标（`apps/mobile/assets/icon.png`、`adaptive-background.png`、`adaptive-foreground.png`）；同步更新 `apps/mobile/app.json` 的 `android.adaptiveIcon.backgroundColor` 为 `#FAF9F6`（`adaptive-monochrome.png` 与双端侧栏单色 `BrandMark` 保持不变）。
 - **验证**：
   - 实图抽检全部更新 PNG 及纯白/暗色双底 README 组合标；全量通过 Biome（177 文件 0 错误）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` Vite 构建、Expo 配置校验及 Rust `cargo test --lib`（7/7 通过）。
+
+### C22 — moton16,2026-12-29,antigravity — 补齐 design-system.md 与 DEVELOPER.md 的 B2-L2 品牌与跨端图标规范
+
+- **设计系统规范（`docs/reference/design-system.md`）**：在原则三与 §3 跨端实现对齐表中补全 `B2 · 静谧词拍` 的 `24×24` 光学几何参数、`L2 · 极净亮白` 应用图标色值与阴影坐标系规则、Android `108dp/66dp` 安全区要求，以及双端侧栏 `BrandMark` 单色统一约定。
+- **开发者指南（`docs/DEVELOPER.md`）**：同步更新仓库地图中 `assets/brand/` 说明与 §4 桌面端/移动端模块职责表及图标坑位（`assets/brand/` 单一真源、移动端满幅 `icon.png` 与自适应安全区）。

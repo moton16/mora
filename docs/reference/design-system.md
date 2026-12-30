@@ -43,7 +43,9 @@
    - 毛玻璃主题（暖雾 / 暮色）使用纯净高斯模糊（`blur(20px) saturate(135%)`）配极细 `1px` 高光边，**禁止使用波点阵/网格纹理冒充磨砂质感**。
 2. **统一细线图标与品牌印记**：
    - 全站图标统一 `lucide` 细线风格（`strokeWidth: 1.65~1.7`），标准尺寸阶梯 `14 / 16 / 18 / 20px`；
-   - 品牌标为高对比单色几何节拍印记（`BrandMark`，跟随 `currentColor` 自适应明暗）。
+   - **跨端品牌符号绝对统一（B2 · 静谧词拍）**：应用图标、双端侧栏 `BrandMark`、网页 Favicon 与 Android 单色主题图标统一使用同一套 `24 × 24` 光学网格几何（左右双立柱 `x=4.3 / 16.1, y=4.5, w=3.6, h=15, rx=1.8` + 中段悬拍 `x=10.2, y=4.5, w=3.6, h=9.4, rx=1.8` + 基线休止点 `cx=12, cy=17.65, r=1.85`），矢量母版与 README 明暗横版文字组合标统一收敛于 `assets/brand/`；
+   - **应用图标色彩与工艺规范（L2 · 极净亮白）**：桌面/网页圆角图标采用极净亮白微光底（`#FFFFFF → #FAF9F6 → #F0EFEA`）配极细轮廓边（防止在浅色任务栏与纯白页面融边），三竖拍为青松绿垂直渐变（`#2E6556 → #245144`），基线休止点为浅松绿（`#73AC9A`），滤镜阴影须在容器用户坐标系（`filterUnits="userSpaceOnUse"`）下微弱落影；Android 自适应前景/单色层严格居于 `108dp` 画布的 `66dp` 安全圆内（实际视觉占比约 `57%`，与桌面端等权）；
+   - **软件内侧栏 `BrandMark`**：始终保持高对比单色渲染（跟随 `currentColor` 自适应四套官方主题，休止圆点 `opacity: 0.52`），禁止在侧栏内套用彩色方块底。
 3. **极简微图表**：
    - 进度统一采用 `3~4px` 极细圆角进度条 + 大号数字，禁止厚重粗圆环仪表盘；
    - 近 7 日节拍采用无坐标轴、无网格线的细圆角竖柱（宽 `6~8px`，仅「今」点亮 `accentPrimary`）。
@@ -113,6 +115,7 @@
 
 | 设计原语 | `apps/desktop`（React + CSS） | `apps/mobile`（Expo SDK 57 RN + Skia） |
 |---|---|---|
+| 品牌印记与图标 | `BrandMark.tsx`（`24×24` 单色 SVG `currentColor`）；桌面图标 `src-tauri/icons/` 与网页 `public/favicon.*` 由 `assets/brand/` 派生 | `src/components/BrandMark.tsx`（纯原生 `View` 1:1 复刻 `24×24` 网格）；`assets/icon.png` + `adaptive-{foreground,background,monochrome}.png` 接入 `app.json` |
 | 主题 Token 消费 | `:root` `--mora-*` CSS Custom Properties | `ThemeProvider` 注入 `MoraThemeTokensV1` → `StyleSheet` |
 | 字体打包 | `@fontsource-variable/inter` + `@fontsource-variable/newsreader` | `expo-font` 随包加载 `Inter` + `Newsreader` + 系统 CJK（Android `Noto Sans CJK`） |
 | 毛玻璃表面 | `backdrop-filter: blur(20px) saturate(135%)` | 离屏预烘焙模糊壁纸（`360px, sigma=18`）+ `solveGlassScrim` 蒙版层 |
