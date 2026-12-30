@@ -53,7 +53,7 @@ impl DbCommandError {
 }
 
 pub struct DbManager {
-    paths: MoraPaths,
+    paths: Mutex<MoraPaths>,
     user_conn: Mutex<Connection>,
     words_conn: Mutex<Option<Connection>>,
 }
@@ -62,64 +62,185 @@ impl DbManager {
     pub fn open(paths: MoraPaths) -> Result<Self, DbCommandError> {
         let user_conn = open_user_connection(&paths.user_db_path)?;
         let words_conn = if paths.words_db_path.exists() {
-            match open_words_connection(&paths.words_db_path) {
-                Ok(c) => Some(c),
-                Err(_) => None,
-            }
+            open_words_connection(&paths.words_db_path).ok()
         } else {
             None
         };
 
         Ok(Self {
-            paths,
+            paths: Mutex::new(paths),
             user_conn: Mutex::new(user_conn),
             words_conn: Mutex::new(words_conn),
         })
     }
 
+    pub fn current_paths(&self) -> MoraPaths {
+        self.paths
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_else(|_| MoraPaths::fallback_unsaved())
+    }
+
+    /// Switches live connections to a new `MoraPaths` atomically (opens new handles before replacing old ones).
+    pub fn switch_paths(&self, new_paths: MoraPaths) -> Result<(), DbCommandError> {
+        let new_user = open_user_connection(&new_paths.user_db_path)?;
+        let new_words = if new_paths.words_db_path.exists() {
+            open_words_connection(&new_paths.words_db_path).ok()
+        } else {
+            None
+        };
+
+        let mut p_guard = self
+            .paths
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+        let mut u_guard = self
+            .user_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+        let mut w_guard = self
+            .words_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+
+        *p_guard = new_paths;
+        *u_guard = new_user;
+        *w_guard = new_words;
+        Ok(())
+    }
+
+    /// Executes an exclusive closure holding the live `user.db` connection mutex.
+    pub fn with_user_conn<T, F>(&self, f: F) -> Result<T, DbCommandError>
+    where
+        F: FnOnce(&mut Connection, &MoraPaths) -> Result<T, DbCommandError>,
+    {
+        let paths = self.current_paths();
+        let mut guard = self
+            .user_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+        f(&mut guard, &paths)
+    }
+
+    /// Replaces the live `user.db` file from a verified source file while holding the mutex,
+    /// backing up the current DB first and rolling back if replacement/reopen fails.
+    pub fn replace_user_db_with_backup(
+        &self,
+        src_path: &Path,
+        backup_path: &Path,
+    ) -> Result<i64, DbCommandError> {
+        let paths = self.current_paths();
+        let mut guard = self
+            .user_conn
+            .lock()
+            .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
+
+        // Checkpoint & create consistent safety backup of current user.db
+        let _ = guard.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        if backup_path.exists() {
+            let _ = std::fs::remove_file(backup_path);
+        }
+        guard
+            .execute("VACUUM INTO ?1;", rusqlite::params![backup_path.to_string_lossy().to_string()])
+            .map_err(|e| DbCommandError::new("SQL_ERROR", format!("自动备份当前库失败：{e}")))?;
+
+        // Stage copy of verified source DB next to user.db
+        let staged = paths.user_db_path.with_file_name(".user.db.restore.tmp");
+        let _ = std::fs::remove_file(&staged);
+        std::fs::copy(src_path, &staged)
+            .map_err(|e| DbCommandError::new("SQL_ERROR", format!("复制待还原数据库失败：{e}")))?;
+
+        // Release Windows handle on user.db using a temporary in-memory handle
+        let dummy = Connection::open_in_memory().map_err(map_sql_error)?;
+        let _old = std::mem::replace(&mut *guard, dummy);
+        drop(_old);
+
+        let wal_path = paths.user_db_path.with_file_name("user.db-wal");
+        let shm_path = paths.user_db_path.with_file_name("user.db-shm");
+        let _ = std::fs::remove_file(&wal_path);
+        let _ = std::fs::remove_file(&shm_path);
+
+        let swap_res = (|| -> Result<Connection, DbCommandError> {
+            if paths.user_db_path.exists() {
+                std::fs::remove_file(&paths.user_db_path).map_err(|e| {
+                    DbCommandError::new("SQL_ERROR", format!("移除旧 user.db 失败：{e}"))
+                })?;
+            }
+            std::fs::rename(&staged, &paths.user_db_path).map_err(|e| {
+                DbCommandError::new("SQL_ERROR", format!("替换 user.db 失败：{e}"))
+            })?;
+            open_user_connection(&paths.user_db_path)
+        })();
+
+        match swap_res {
+            Ok(new_conn) => {
+                *guard = new_conn;
+                let ver: i64 = guard
+                    .query_row("PRAGMA data_version;", [], |row| row.get(0))
+                    .unwrap_or(1);
+                Ok(ver)
+            }
+            Err(err) => {
+                let _ = std::fs::remove_file(&staged);
+                let _ = std::fs::remove_file(&wal_path);
+                let _ = std::fs::remove_file(&shm_path);
+                if backup_path.exists() {
+                    let _ = std::fs::copy(backup_path, &paths.user_db_path);
+                }
+                if let Ok(restored_old) = open_user_connection(&paths.user_db_path) {
+                    *guard = restored_old;
+                }
+                Err(err)
+            }
+        }
+    }
+
     pub fn info(&self) -> DbInfoOutput {
+        let paths = self.current_paths();
         let words_available = self
             .words_conn
             .lock()
             .map(|guard| guard.is_some())
             .unwrap_or(false);
         DbInfoOutput {
-            data_dir: self.paths.data_dir.to_string_lossy().to_string(),
-            user_db_path: self.paths.user_db_path.to_string_lossy().to_string(),
-            words_db_path: self.paths.words_db_path.to_string_lossy().to_string(),
+            data_dir: paths.data_dir.to_string_lossy().to_string(),
+            user_db_path: paths.user_db_path.to_string_lossy().to_string(),
+            words_db_path: paths.words_db_path.to_string_lossy().to_string(),
             words_available,
-            audio_packs_dir: self.paths.audio_packs_dir.to_string_lossy().to_string(),
+            audio_packs_dir: paths.audio_packs_dir.to_string_lossy().to_string(),
         }
     }
 
     pub fn reload_words_db(&self) -> Result<(), DbCommandError> {
+        let words_db_path = self.current_paths().words_db_path;
         let mut guard = self
             .words_conn
             .lock()
             .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
         *guard = None;
-        if self.paths.words_db_path.exists() {
-            *guard = Some(open_words_connection(&self.paths.words_db_path)?);
+        if words_db_path.exists() {
+            *guard = Some(open_words_connection(&words_db_path)?);
         }
         Ok(())
     }
 
     pub fn replace_words_db_from(&self, staged_path: &Path) -> Result<(), DbCommandError> {
+        let words_db_path = self.current_paths().words_db_path;
         let mut guard = self
             .words_conn
             .lock()
             .map_err(|e| DbCommandError::new("DB_LOCKED", format!("Mutex poisoned: {e}")))?;
         // Release Windows file handle on existing words.db before atomic replace
         *guard = None;
-        if self.paths.words_db_path.exists() {
-            std::fs::remove_file(&self.paths.words_db_path).map_err(|e| {
+        if words_db_path.exists() {
+            std::fs::remove_file(&words_db_path).map_err(|e| {
                 DbCommandError::new("SQL_ERROR", format!("Failed to remove old words.db: {e}"))
             })?;
         }
-        std::fs::rename(staged_path, &self.paths.words_db_path).map_err(|e| {
+        std::fs::rename(staged_path, &words_db_path).map_err(|e| {
             DbCommandError::new("SQL_ERROR", format!("Failed to replace words.db: {e}"))
         })?;
-        *guard = Some(open_words_connection(&self.paths.words_db_path)?);
+        *guard = Some(open_words_connection(&words_db_path)?);
         Ok(())
     }
 
@@ -139,6 +260,7 @@ impl DbManager {
                 run_query(&conn, sql, &sql_params)
             }
             "words" => {
+                let words_db_path = self.current_paths().words_db_path;
                 let guard = self
                     .words_conn
                     .lock()
@@ -146,10 +268,7 @@ impl DbManager {
                 let conn = guard.as_ref().ok_or_else(|| {
                     DbCommandError::new(
                         "SQL_ERROR",
-                        format!(
-                            "words.db not found at {}",
-                            self.paths.words_db_path.display()
-                        ),
+                        format!("words.db not found at {}", words_db_path.display()),
                     )
                 })?;
                 run_query(conn, sql, &sql_params)

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use flate2::read::DeflateDecoder;
@@ -298,8 +299,161 @@ fn generate_event_id(ts_ms: i64, counter: u32) -> String {
     )
 }
 
+fn is_valid_device_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    if bytes.len() < 3 || bytes.len() > 32 {
+        return false;
+    }
+    (bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit())
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+}
+
+fn sanitize_device_id(raw: &str) -> String {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if is_valid_device_id(&trimmed) {
+        return trimmed;
+    }
+    let cleaned: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '-')
+        .take(32)
+        .collect();
+    if is_valid_device_id(&cleaned) {
+        cleaned
+    } else {
+        "win-desktop".to_string()
+    }
+}
+
+/// Strictly matches `@mora/core` `HLC_REGEX`: `^(\d{13}):([0-9a-f]{4}):([a-z0-9][a-z0-9-]{2,31})$`.
 fn make_hlc(ts_ms: i64, counter: u32, device_id: &str) -> String {
-    format!("{:013}-{:04}-{}", ts_ms.max(0), counter.min(9999), device_id)
+    let safe_dev = sanitize_device_id(device_id);
+    format!(
+        "{:013}:{:04x}:{}",
+        ts_ms.clamp(0, 9_999_999_999_999),
+        counter.min(0xffff),
+        safe_dev
+    )
+}
+
+fn parse_hlc_ts_counter(raw: &str) -> Option<(i64, u32)> {
+    let mut parts = raw.split(':');
+    let ts_str = parts.next()?;
+    let cnt_str = parts.next()?;
+    let dev_str = parts.next()?;
+    if parts.next().is_some() || ts_str.len() != 13 || cnt_str.len() != 4 {
+        return None;
+    }
+    if !ts_str.bytes().all(|b| b.is_ascii_digit())
+        || !cnt_str
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        || !is_valid_device_id(dev_str)
+    {
+        return None;
+    }
+    let ts = ts_str.parse::<i64>().ok()?;
+    let counter = u32::from_str_radix(cnt_str, 16).ok()?;
+    Some((ts, counter))
+}
+
+struct HlcGen {
+    prev_ts: Option<i64>,
+    counter: u32,
+    device_id: String,
+}
+
+impl HlcGen {
+    fn from_existing_max(max_hlc: Option<&str>, device_id: &str) -> Self {
+        let parsed = max_hlc.and_then(parse_hlc_ts_counter);
+        Self {
+            prev_ts: parsed.map(|(ts, _)| ts),
+            counter: parsed.map(|(_, c)| c).unwrap_or(0),
+            device_id: sanitize_device_id(device_id),
+        }
+    }
+
+    fn next(&mut self, wall_ms: i64) -> (String, i64, u32) {
+        let wall = wall_ms.clamp(0, 9_999_999_999_999);
+        let (ts, counter) = match self.prev_ts {
+            None => (wall, 0),
+            Some(prev_ts) => {
+                let pt = prev_ts.max(wall);
+                if pt == prev_ts {
+                    let next_c = self.counter + 1;
+                    if next_c > 0xffff {
+                        (pt + 1, 0)
+                    } else {
+                        (pt, next_c)
+                    }
+                } else {
+                    (pt, 0)
+                }
+            }
+        };
+        self.prev_ts = Some(ts);
+        self.counter = counter;
+        (make_hlc(ts, counter, &self.device_id), ts, counter)
+    }
+}
+
+fn table_has_column(conn: &Connection, table: &str, col: &str) -> bool {
+    let sql = format!("PRAGMA table_info(\"{table}\");");
+    let Ok(mut stmt) = conn.prepare(&sql) else {
+        return false;
+    };
+    let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(1)) else {
+        return false;
+    };
+    let ok = rows.flatten().any(|name| name == col);
+    ok
+}
+
+fn merge_domain_notes_into_defs_json(pos_defs_json: &str, domain_notes_json: &str) -> String {
+    let existing: Vec<JsonValue> = serde_json::from_str(pos_defs_json).unwrap_or_default();
+    let has_non_empty = existing.iter().any(|d| {
+        d.get("zh")
+            .or_else(|| d.get("meaning_zh"))
+            .and_then(|v| v.as_str())
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false)
+    });
+    if has_non_empty || domain_notes_json.trim().is_empty() {
+        return pos_defs_json.to_string();
+    }
+    let notes: Vec<JsonValue> = match serde_json::from_str(domain_notes_json) {
+        Ok(v) => v,
+        Err(_) => return pos_defs_json.to_string(),
+    };
+    let mut fallback = Vec::new();
+    for item in notes {
+        if let Some(s) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+            fallback.push(serde_json::json!({ "pos": "", "zh": s }));
+        } else if let Some(obj) = item.as_object() {
+            let tag = obj
+                .get("domain")
+                .or_else(|| obj.get("tag"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let text = obj
+                .get("zh")
+                .or_else(|| obj.get("text"))
+                .or_else(|| obj.get("meaning_zh"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .trim();
+            if !text.is_empty() {
+                fallback.push(serde_json::json!({ "pos": tag, "zh": text }));
+            }
+        }
+    }
+    if fallback.is_empty() {
+        pos_defs_json.to_string()
+    } else {
+        serde_json::to_string(&fallback).unwrap_or_else(|_| pos_defs_json.to_string())
+    }
 }
 
 fn write_atomic_str(path: &Path, content: &str) -> Result<(), String> {
@@ -433,11 +587,28 @@ pub fn download_offline_asset_with_progress<F>(
     db: &DbManager,
     audio: &MpackRegistry,
     input: &DownloadAssetInput,
+    on_progress: F,
+) -> Result<ImportAssetOutput, String>
+where
+    F: FnMut(DownloadProgressPayload),
+{
+    download_offline_asset_cancellable(paths, db, audio, input, None, on_progress)
+}
+
+pub fn download_offline_asset_cancellable<F>(
+    paths: &MoraPaths,
+    db: &DbManager,
+    audio: &MpackRegistry,
+    input: &DownloadAssetInput,
+    cancel_flag: Option<&AtomicBool>,
     mut on_progress: F,
 ) -> Result<ImportAssetOutput, String>
 where
     F: FnMut(DownloadProgressPayload),
 {
+    if paths.needs_data_dir_setup {
+        return Err("尚未选择数据目录，请先在设置中指定非系统盘目录后再下载离线资源".to_string());
+    }
     let url = validate_http_url(&input.url)?;
     let is_words = input.kind == "words_db";
     let is_mpack = input.kind == "mpack";
@@ -498,11 +669,23 @@ where
 
     let stream_res: Result<(), String> = (|| {
         loop {
+            if cancel_flag
+                .map(|flag| flag.load(Ordering::Relaxed))
+                .unwrap_or(false)
+            {
+                return Err("DOWNLOAD_CANCELLED: 已取消下载".to_string());
+            }
             let n = reader
                 .read(&mut buf)
                 .map_err(|e| format!("下载中断，请检查网络或切换镜像线路：{e}"))?;
             if n == 0 {
                 break;
+            }
+            if cancel_flag
+                .map(|flag| flag.load(Ordering::Relaxed))
+                .unwrap_or(false)
+            {
+                return Err("DOWNLOAD_CANCELLED: 已取消下载".to_string());
             }
             out_file
                 .write_all(&buf[..n])
@@ -915,6 +1098,11 @@ pub fn export_obsidian_vault_native(
         }
     }
 
+    let words_has_domain_notes = words_conn
+        .as_ref()
+        .map(|wc| table_has_column(wc, "words", "domain_notes_json"))
+        .unwrap_or(false);
+
     let now = now_ms();
     let now_iso = format_iso_utc(now);
     let mut written = 0u32;
@@ -947,31 +1135,37 @@ pub fn export_obsidian_vault_native(
             let Some(ref wc) = words_conn else {
                 continue;
             };
+            let word_sql = if words_has_domain_notes {
+                "SELECT word, COALESCE(phonetic_us,''), COALESCE(phonetic_uk,''),
+                        COALESCE(syllable_display,''), COALESCE(pos_defs_json,'[]'),
+                        COALESCE(domain_notes_json,'')
+                 FROM words WHERE id = ?1;"
+            } else {
+                "SELECT word, COALESCE(phonetic_us,''), COALESCE(phonetic_uk,''),
+                        COALESCE(syllable_display,''), COALESCE(pos_defs_json,'[]'),
+                        ''
+                 FROM words WHERE id = ?1;"
+            };
             let ok = wc
-                .query_row(
-                    "SELECT word, COALESCE(phonetic_us,''), COALESCE(phonetic_uk,''),
-                            COALESCE(syllable_display,''), COALESCE(pos_defs_json,'[]')
-                     FROM words WHERE id = ?1;",
-                    [bid],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, String>(2)?,
-                            r.get::<_, String>(3)?,
-                            r.get::<_, String>(4)?,
-                        ))
-                    },
-                )
+                .query_row(word_sql, [bid], |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
+                    ))
+                })
                 .ok();
-            let Some((w, pu, pk, syl, defs)) = ok else {
+            let Some((w, pu, pk, syl, defs, domain_notes)) = ok else {
                 continue;
             };
             word = w;
             ph_us = if pu.is_empty() { String::new() } else { format!("/{pu}/") };
             ph_uk = if pk.is_empty() { String::new() } else { format!("/{pk}/") };
             syllable = syl;
-            pos_defs_json = defs;
+            pos_defs_json = merge_domain_notes_into_defs_json(&defs, &domain_notes);
 
             if let Ok(mut estmt) = wc.prepare(
                 "SELECT en_text, COALESCE(zh_text,'') FROM word_examples
@@ -1621,6 +1815,11 @@ pub fn export_anki_native(
         due_at: Option<i64>,
     }
 
+    let words_has_domain_notes = words_conn
+        .as_ref()
+        .map(|wc| table_has_column(wc, "words", "domain_notes_json"))
+        .unwrap_or(false);
+
     let mut cards: Vec<ExportCard> = Vec::with_capacity(rows_out.len());
     for (word_id, state, stability, difficulty, reps, lapses, due_at) in rows_out {
         let mut word = word_id.clone();
@@ -1631,11 +1830,24 @@ pub fn export_anki_native(
 
         if let Some(bid) = word_id.strip_prefix("b:").and_then(|s| s.parse::<i64>().ok()) {
             if let Some(ref wc) = words_conn {
-                if let Ok((w, pu, defs_json)) = wc.query_row(
-                    "SELECT word, COALESCE(phonetic_us,''), COALESCE(pos_defs_json,'[]') FROM words WHERE id = ?1;",
+                let word_sql = if words_has_domain_notes {
+                    "SELECT word, COALESCE(phonetic_us,''), COALESCE(pos_defs_json,'[]'), COALESCE(domain_notes_json,'') FROM words WHERE id = ?1;"
+                } else {
+                    "SELECT word, COALESCE(phonetic_us,''), COALESCE(pos_defs_json,'[]'), '' FROM words WHERE id = ?1;"
+                };
+                if let Ok((w, pu, defs_raw, domain_notes)) = wc.query_row(
+                    word_sql,
                     [bid],
-                    |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)),
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    },
                 ) {
+                    let defs_json = merge_domain_notes_into_defs_json(&defs_raw, &domain_notes);
                     word = w;
                     ph_us = if pu.is_empty() { String::new() } else { format!("/{pu}/") };
                     if let Ok(arr) = serde_json::from_str::<Vec<JsonValue>>(&defs_json) {
@@ -2099,7 +2311,7 @@ pub fn import_anki_native(
         .execute_batch("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = WAL;")
         .map_err(|e| format!("配置数据库失败：{e}"))?;
 
-    let device_id: String = user_conn
+    let raw_device_id: String = user_conn
         .query_row(
             "SELECT value_json FROM user_settings WHERE key = 'desktop_device_id' AND deleted_at IS NULL;",
             [],
@@ -2108,6 +2320,12 @@ pub fn import_anki_native(
         .ok()
         .and_then(|s| serde_json::from_str::<String>(&s).ok())
         .unwrap_or_else(|| "win-desktop".to_string());
+    let device_id = sanitize_device_id(&raw_device_id);
+    let import_source = if ext == "csv" || ext == "tsv" || ext == "txt" {
+        "csv"
+    } else {
+        "anki"
+    };
 
     let mut seq: i64 = user_conn
         .query_row(
@@ -2116,6 +2334,12 @@ pub fn import_anki_native(
             |r| r.get(0),
         )
         .unwrap_or(0);
+
+    let max_hlc: Option<String> = user_conn
+        .query_row("SELECT MAX(hlc) FROM sync_events;", [], |r| r.get(0))
+        .ok()
+        .flatten();
+    let mut hlc_gen = HlcGen::from_existing_max(max_hlc.as_deref(), &device_id);
 
     let book_id = input
         .book_id
@@ -2135,15 +2359,13 @@ pub fn import_anki_native(
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| format!("开启事务失败：{e}"))?;
 
-    let mut hlc_counter = 1u32;
     let mut affected_event_ids: Vec<String> = Vec::new();
     let mut affected_entity_ids: Vec<String> = Vec::new();
 
     // Ensure wordbook
     seq += 1;
-    let wb_ev_id = generate_event_id(now, hlc_counter);
-    let wb_hlc = make_hlc(now, hlc_counter, &device_id);
-    hlc_counter += 1;
+    let (wb_hlc, wb_ts, wb_cnt) = hlc_gen.next(now);
+    let wb_ev_id = generate_event_id(wb_ts, wb_cnt);
     affected_event_ids.push(wb_ev_id.clone());
     let wb_payload = serde_json::json!({
         "id": book_id,
@@ -2157,8 +2379,8 @@ pub fn import_anki_native(
     });
     tx.execute(
         "INSERT OR IGNORE INTO sync_events (event_id, v, device_id, seq, type, entity_type, entity_id, hlc, hlc_ts, hlc_counter, event_time, origin, op_id, payload_json, applied_at, received_at)
-         VALUES (?1, 1, ?2, ?3, 'wordbook.upserted', 'wordbook', ?4, ?5, ?6, ?7, ?6, 'user', ?8, ?9, ?6, ?6);",
-        params![wb_ev_id, device_id, seq, book_id, wb_hlc, now, hlc_counter - 1, op_id, wb_payload.to_string()],
+         VALUES (?1, 1, ?2, ?3, 'wordbook.upserted', 'wordbook', ?4, ?5, ?6, ?7, ?8, 'user', ?9, ?10, ?8, ?8);",
+        params![wb_ev_id, device_id, seq, book_id, wb_hlc, wb_ts, wb_cnt, now, op_id, wb_payload.to_string()],
     )
     .map_err(|e| format!("记录词书事件失败：{e}"))?;
     tx.execute(
@@ -2201,9 +2423,8 @@ pub fn import_anki_native(
             created_custom += 1;
             let pos_defs = serde_json::json!([{ "pos": "n.", "zh": row.meaning_zh, "is_key": true }]).to_string();
             seq += 1;
-            let ev_id = generate_event_id(now, hlc_counter);
-            let hlc = make_hlc(now, hlc_counter, &device_id);
-            hlc_counter += 1;
+            let (hlc, hlc_ts, hlc_cnt) = hlc_gen.next(now);
+            let ev_id = generate_event_id(hlc_ts, hlc_cnt);
             affected_event_ids.push(ev_id.clone());
             affected_entity_ids.push(word_id.clone());
             let payload = serde_json::json!({
@@ -2222,8 +2443,8 @@ pub fn import_anki_native(
             });
             tx.execute(
                 "INSERT OR IGNORE INTO sync_events (event_id, v, device_id, seq, type, entity_type, entity_id, hlc, hlc_ts, hlc_counter, event_time, origin, op_id, payload_json, applied_at, received_at)
-                 VALUES (?1, 1, ?2, ?3, 'custom_word.upserted', 'custom_word', ?4, ?5, ?6, ?7, ?6, 'user', ?8, ?9, ?6, ?6);",
-                params![ev_id, device_id, seq, word_id, hlc, now, hlc_counter - 1, op_id, payload.to_string()],
+                 VALUES (?1, 1, ?2, ?3, 'custom_word.upserted', 'custom_word', ?4, ?5, ?6, ?7, ?8, 'user', ?9, ?10, ?8, ?8);",
+                params![ev_id, device_id, seq, word_id, hlc, hlc_ts, hlc_cnt, now, op_id, payload.to_string()],
             )
             .map_err(|e| format!("记录自定义词事件失败：{e}"))?;
             tx.execute(
@@ -2236,9 +2457,8 @@ pub fn import_anki_native(
 
         // Add to wordbook_items
         seq += 1;
-        let item_ev_id = generate_event_id(now, hlc_counter);
-        let item_hlc = make_hlc(now, hlc_counter, &device_id);
-        hlc_counter += 1;
+        let (item_hlc, item_ts, item_cnt) = hlc_gen.next(now);
+        let item_ev_id = generate_event_id(item_ts, item_cnt);
         affected_event_ids.push(item_ev_id.clone());
         let item_entity = format!("{book_id}::{word_id}");
         let item_payload = serde_json::json!({
@@ -2251,8 +2471,8 @@ pub fn import_anki_native(
         });
         tx.execute(
             "INSERT OR IGNORE INTO sync_events (event_id, v, device_id, seq, type, entity_type, entity_id, hlc, hlc_ts, hlc_counter, event_time, origin, op_id, payload_json, applied_at, received_at)
-             VALUES (?1, 1, ?2, ?3, 'wordbook.item_added', 'wordbook', ?4, ?5, ?6, ?7, ?6, 'user', ?8, ?9, ?6, ?6);",
-            params![item_ev_id, device_id, seq, item_entity, item_hlc, now, hlc_counter - 1, op_id, item_payload.to_string()],
+             VALUES (?1, 1, ?2, ?3, 'wordbook.item_added', 'wordbook', ?4, ?5, ?6, ?7, ?8, 'user', ?9, ?10, ?8, ?8);",
+            params![item_ev_id, device_id, seq, item_entity, item_hlc, item_ts, item_cnt, now, op_id, item_payload.to_string()],
         )
         .map_err(|e| format!("记录词书条目事件失败：{e}"))?;
         tx.execute(
@@ -2264,9 +2484,8 @@ pub fn import_anki_native(
 
         if preserve && (row.state > 0 || row.stability > 0.0 || row.reps > 0) {
             seq += 1;
-            let card_ev_id = generate_event_id(now, hlc_counter);
-            let card_hlc = make_hlc(now, hlc_counter, &device_id);
-            hlc_counter += 1;
+            let (card_hlc, card_ts, card_cnt) = hlc_gen.next(now);
+            let card_ev_id = generate_event_id(card_ts, card_cnt);
             affected_event_ids.push(card_ev_id.clone());
             affected_entity_ids.push(word_id.clone());
             let card_payload = serde_json::json!({
@@ -2277,12 +2496,12 @@ pub fn import_anki_native(
                 "lapses": row.lapses,
                 "due_at": row.due_at,
                 "last_review_at": if row.reps > 0 { Some(now) } else { None },
-                "source": "anki_import"
+                "source": import_source
             });
             tx.execute(
                 "INSERT OR IGNORE INTO sync_events (event_id, v, device_id, seq, type, entity_type, entity_id, hlc, hlc_ts, hlc_counter, event_time, origin, op_id, payload_json, applied_at, received_at)
-                 VALUES (?1, 1, ?2, ?3, 'card.imported', 'card', ?4, ?5, ?6, ?7, ?6, 'user', ?8, ?9, ?6, ?6);",
-                params![card_ev_id, device_id, seq, word_id, card_hlc, now, hlc_counter - 1, op_id, card_payload.to_string()],
+                 VALUES (?1, 1, ?2, ?3, 'card.imported', 'card', ?4, ?5, ?6, ?7, ?8, 'user', ?9, ?10, ?8, ?8);",
+                params![card_ev_id, device_id, seq, word_id, card_hlc, card_ts, card_cnt, now, op_id, card_payload.to_string()],
             )
             .map_err(|e| format!("记录导入进度事件失败：{e}"))?;
             tx.execute(
@@ -2506,6 +2725,28 @@ mod tests {
         assert_eq!(imp.imported_count, 1);
         assert_eq!(imp.matched_builtin, 1);
 
+        // Verify imported sync_events use strict HLC format and source="anki"
+        let uconn2 = Connection::open(&paths2.user_db_path).unwrap();
+        let mut hlc_stmt = uconn2.prepare("SELECT hlc, type, payload_json FROM sync_events ORDER BY seq ASC;").unwrap();
+        let evs: Vec<(String, String, String)> = hlc_stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert!(!evs.is_empty());
+        let mut prev_hlc = String::new();
+        for (hlc, ev_type, payload) in &evs {
+            assert!(parse_hlc_ts_counter(hlc).is_some(), "invalid HLC written: {hlc}");
+            assert!(hlc > &prev_hlc, "HLC must strictly increase: {hlc} vs {prev_hlc}");
+            prev_hlc = hlc.clone();
+            if ev_type == "card.imported" {
+                let v: JsonValue = serde_json::from_str(payload).unwrap();
+                assert_eq!(v.get("source").and_then(|x| x.as_str()), Some("anki"));
+            }
+        }
+        drop(hlc_stmt);
+        drop(uconn2);
+
         // Import synthetic .mpack via import_offline_asset
         let mut hdr = [0u8; MPACK_HEADER_SIZE];
         hdr[0..4].copy_from_slice(MPACK_MAGIC);
@@ -2547,5 +2788,37 @@ mod tests {
         assert!(!paths2.audio_packs_dir.join("pack1.mpack").is_file());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn make_hlc_matches_core_regex_and_increments_monotonically() {
+        let h1 = make_hlc(1_798_464_050_000, 0x000a, "win-a1b2c3d4");
+        assert_eq!(h1, "1798464050000:000a:win-a1b2c3d4");
+        assert!(parse_hlc_ts_counter(&h1).is_some());
+
+        // Lowercase hex and overflow rollover past 0xffff
+        let mut gen = HlcGen::from_existing_max(Some("1798464050000:fffe:win-a1b2c3d4"), "win-a1b2c3d4");
+        let (a, ts_a, c_a) = gen.next(1_798_464_050_000);
+        let (b, ts_b, c_b) = gen.next(1_798_464_050_000);
+        assert_eq!((ts_a, c_a), (1_798_464_050_000, 0xffff));
+        assert_eq!(a, "1798464050000:ffff:win-a1b2c3d4");
+        assert_eq!((ts_b, c_b), (1_798_464_050_001, 0));
+        assert_eq!(b, "1798464050001:0000:win-a1b2c3d4");
+        assert!(b > a);
+
+        // Same-millisecond sequential ticks strictly increase
+        let mut gen2 = HlcGen::from_existing_max(None, "WIN_INVALID!");
+        let (x, _, _) = gen2.next(1_798_464_050_000);
+        let (y, _, _) = gen2.next(1_798_464_050_000);
+        assert!(parse_hlc_ts_counter(&x).is_some());
+        assert!(parse_hlc_ts_counter(&y).is_some());
+        assert!(y > x);
+
+        // Fallback domain_notes_json merge works cleanly
+        let merged = merge_domain_notes_into_defs_json(
+            "[]",
+            r#"[{"domain":"[计]","zh":"互联网"}]"#,
+        );
+        assert!(merged.contains("互联网"));
     }
 }

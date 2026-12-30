@@ -23,7 +23,8 @@
       }
     ],
     "security": {
-      "csp": null
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https://asset.localhost http://asset.localhost; font-src 'self' data:; media-src 'self' blob: data: http://localaudio.localhost https://localaudio.localhost; connect-src 'self' ipc: http://ipc.localhost http://localaudio.localhost https://localaudio.localhost http://127.0.0.1:* https://api.github.com https://github.com; object-src 'none'; base-uri 'self'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: https://asset.localhost http://asset.localhost; font-src 'self' data:; media-src 'self' blob: data: http://localaudio.localhost https://localaudio.localhost; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173 http://localhost:5173 http://localaudio.localhost https://localaudio.localhost http://127.0.0.1:*"
     }
   },
   "bundle": {

@@ -41,16 +41,30 @@ struct CachedPack {
 }
 
 pub struct MpackRegistry {
-    packs_dir: PathBuf,
+    packs_dir: Mutex<PathBuf>,
     cache: Mutex<HashMap<String, CachedPack>>,
 }
 
 impl MpackRegistry {
     pub fn new(packs_dir: PathBuf) -> Self {
         Self {
-            packs_dir,
+            packs_dir: Mutex::new(packs_dir),
             cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn set_packs_dir(&self, new_dir: PathBuf) {
+        if let Ok(mut dir_guard) = self.packs_dir.lock() {
+            *dir_guard = new_dir;
+        }
+        self.clear_cache();
+    }
+
+    fn current_packs_dir(&self) -> PathBuf {
+        self.packs_dir
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default()
     }
 
     pub fn clear_cache(&self) {
@@ -61,7 +75,8 @@ impl MpackRegistry {
 
     pub fn list_installed_packs(&self) -> Vec<InstalledAudioPackInfo> {
         let mut out = Vec::new();
-        let entries = match fs::read_dir(&self.packs_dir) {
+        let packs_dir = self.current_packs_dir();
+        let entries = match fs::read_dir(&packs_dir) {
             Ok(rd) => rd,
             Err(_) => return out,
         };
@@ -98,7 +113,7 @@ impl MpackRegistry {
             }
         }
 
-        let path = self.packs_dir.join(format!("{pack_id}.mpack"));
+        let path = self.current_packs_dir().join(format!("{pack_id}.mpack"));
         if !path.is_file() {
             return Err(format!("Audio pack not found: {}", path.display()));
         }
