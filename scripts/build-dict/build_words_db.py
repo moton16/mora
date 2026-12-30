@@ -1,16 +1,17 @@
-"""Production builder for Mora read-only dictionary `words.db` (Phase 1 Step 2).
+"""Production builder & ID-preserving v2 upgrader for Mora read-only `words.db`.
 
 Strictly uses verified legal open-source datasets only:
-  - skywind3000/ECDICT (MIT)
+  - skywind3000/ECDICT (MIT): ecdict.csv, wordroot.txt, resemble.txt
   - globalwordnet/english-wordnet OEWN 2026 (CC BY 4.0)
   - cmusphinx/cmudict (BSD-3-Clause)
+  - Kaikki / English Wiktionary local cache (CC BY-SA 4.0)
   - pyphen (MPL-1.1, build-time data generation only)
-  - Tatoeba en-zh (CC BY 2.0 FR)
-  - WikiMatrix en-zh (CC BY-SA 4.0, license-tagged isolation)
+  - Tatoeba en-zh (CC BY 2.0)
+  - WikiMatrix en-zh (CC BY-SA 4.0)
   - droher/etymology-db (CC BY-SA 3.0, isolated table `word_etymology_sa`)
 
-Zero C-drive writes: all inputs are read from `--data-dir` (default F:\\mora-research\\track-a-dict\\data)
-and outputs are written to `--out-dir` (default D:\\MoraData).
+NEVER reads `kylebing`, `kajweb`, `mahavivo`, `Etymonline`, or `OpenSubtitles`.
+Zero C-drive writes: outputs land in `--out-dir` (default D:\\MoraData).
 """
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ import json
 import math
 import pathlib
 import re
+import shutil
 import sqlite3
 import time
 import unicodedata
@@ -33,6 +35,26 @@ import pyarrow.parquet as pq
 import pyphen
 import zhconv
 
+from dict_helpers import (
+    CURATED_DEF_FIXES,
+    EXAM_TAG_SET,
+    FREQ_STARS_RULE,
+    FUNC_WORDS,
+    IPA_NORM_TABLE,
+    KNOWN_VARIANT_ANNOTATIONS,
+    MANDATORY_PATCH_WORDS,
+    WORDBOOK_SPECS,
+    build_en_defs_rows,
+    compute_freq_stars,
+    load_discriminations,
+    load_kaikki_en_defs,
+    load_oewn_full,
+    load_wordroots,
+    parse_ecdict_translation,
+    resolve_dual_ipa,
+    select_curated_phrases,
+)
+
 DEFAULT_DATA_DIR = pathlib.Path(r"F:\mora-research\track-a-dict\data")
 DEFAULT_KAIKKI_CACHE = pathlib.Path(r"F:\mora-research\track-a-dict\cache\kaikki_230")
 DEFAULT_OUT_DIR = pathlib.Path(r"D:\MoraData")
@@ -41,21 +63,6 @@ ARPABET_VOWELS = {
     "AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW",
 }
 
-# Fix ECDICT dirty IPA encoding: Cyrillic schwa U+04D9/U+04D8 -> IPA ə U+0259; ASCII ':' -> ː U+02D0
-IPA_NORM_TABLE = str.maketrans({
-    "\u04d9": "\u0259",
-    "\u04d8": "\u0259",
-    ":": "\u02d0",
-})
-
-# Mandatory high-frequency leak-patch words known to miss `ky`/`cet6` tags in ECDICT (A1 finding)
-MANDATORY_PATCH_WORDS = {
-    "subject", "credit", "present", "address", "deposit", "discipline", "compromise",
-    "exploit", "appreciate", "feature", "reserve", "charge", "assume", "harbor",
-    "entertain", "yield", "scale",
-}
-
-# Latin/Greek prefixes & particles that must NEVER become etym_spread_key clusters
 SKIP_CLASSICAL_ROOTS = {
     "a", "ab", "abs", "ad", "ae", "al", "an", "ana", "ante", "anti", "apo", "ar", "as", "at",
     "bi", "cata", "circum", "co", "col", "com", "con", "contra", "cor", "cum",
@@ -64,7 +71,6 @@ SKIP_CLASSICAL_ROOTS = {
     "meta", "non", "ob", "oc", "of", "op", "para", "per", "peri", "post", "prae", "pre", "pro",
     "re", "red", "retro", "se", "semi", "sub", "suc", "suf", "sug", "sum", "sup", "super", "supra",
     "sur", "sus", "sym", "syn", "trans", "tra", "ultra", "un",
-    # Ultra-generic endings/particles
     "us", "um", "is", "io", "tio", "alis", "aris", "atus", "itas", "osus", "abilis", "ibilis",
     "mentum", "arium", "orium", "icus", "ica", "ium",
 }
@@ -76,7 +82,6 @@ DERIV_SUFFIXES = (
     "ous", "ful", "ary", "ory", "ist", "ism", "ant", "ent", "al", "ic", "ly", "er", "or", "ed", "ing",
 )
 
-# Example scoring regexes (A1 §6.2)
 NAME_FILLER_RE = re.compile(
     r"\b(?:Tom|Mary|John|Bob|Bill|Alice|Jack|Jane|Kate|Jim|Ken|Mike|Nick|Lucy|Lisa|Paul|Sam|Sue|Ben|Ann|Nancy|Sami|Layla|Fadila|Dan|Yanni|Skura|Taro|Hanako)\b"
 )
@@ -90,8 +95,6 @@ ACADEMIC_SIGNAL_RE = re.compile(
 )
 HAS_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
 WORD_TOKEN_RE = re.compile(r"[A-Za-z]+(?:'[A-Za-z]+)?")
-DOMAIN_LINE_RE = re.compile(r"^\[([^\]]+)\]\s*(.+)$")
-POS_LINE_RE = re.compile(r"^([a-zA-Z]{1,6}(?:\s*[&/,]\s*[a-zA-Z]{1,6})*)\.\s*(.+)$")
 
 ORIGIN_RELS = {
     "inherited_from", "derived_from", "borrowed_from", "learned_borrowing_from",
@@ -113,55 +116,12 @@ def strip_diacritics_ascii(text: str) -> str:
     return "".join(ch for ch in nfkd if not unicodedata.combining(ch)).lower().strip()
 
 
-def normalize_pos_tag(raw_pos: str) -> str:
-    first = re.split(r"[&/,\s]+", raw_pos.strip().lower())[0]
-    if first in ("vt", "vi", "v", "verb"):
-        return "v"
-    if first in ("a", "adj", "adjective"):
-        return "adj"
-    if first in ("n", "pl", "noun"):
-        return "n"
-    if first in ("ad", "adv", "adverb"):
-        return "adv"
-    if first in ("prep", "conj", "pron", "num", "art", "int", "aux"):
-        return first
-    return first or "n"
-
-
-def parse_ecdict_translation(trans_raw: str) -> tuple[list[dict[str, Any]], list[str], str]:
-    text = (trans_raw or "").replace("\\n", "\n")
-    defs: list[dict[str, Any]] = []
-    domain_notes: list[str] = []
-    for raw_line in text.split("\n"):
-        line = raw_line.strip()
-        if not line:
-            continue
-        m_dom = DOMAIN_LINE_RE.match(line)
-        if m_dom:
-            domain_notes.append(line)
-            continue
-        m_pos = POS_LINE_RE.match(line)
-        if m_pos:
-            pos_norm = normalize_pos_tag(m_pos.group(1))
-            zh = m_pos.group(2).strip()
-            if zh:
-                defs.append({"pos": pos_norm, "zh": zh, "is_key": len(defs) == 0})
-        else:
-            if not defs:
-                defs.append({"pos": "n", "zh": line, "is_key": True})
-            else:
-                domain_notes.append(line)
-    primary_pos = defs[0]["pos"] if defs else "n"
-    return defs, domain_notes, primary_pos
-
-
 def parse_exchange(ex_str: str) -> dict[str, list[str]]:
     ex: dict[str, list[str]] = {}
     for item in (ex_str or "").split("/"):
         if ":" in item:
             k, v = item.split(":", 1)
-            k = k.strip()
-            v = v.strip()
+            k, v = k.strip(), v.strip()
             if k and v:
                 ex.setdefault(k, []).append(v)
     return ex
@@ -176,11 +136,7 @@ def collect_inflection_forms(word: str, ex: dict[str, list[str]]) -> set[str]:
 
 
 def count_cmu_syllables(phones_list: list[list[str]]) -> list[int]:
-    counts = []
-    for phones in phones_list:
-        c = sum(1 for p in phones if re.sub(r"\d", "", p) in ARPABET_VOWELS)
-        counts.append(c)
-    return counts
+    return [sum(1 for p in phones if re.sub(r"\d", "", p) in ARPABET_VOWELS) for phones in phones_list]
 
 
 def split_syllables_hybrid(
@@ -192,6 +148,8 @@ def split_syllables_hybrid(
     overrides: dict[str, str],
 ) -> tuple[str, str]:
     wl = word.lower()
+    if " " in wl:
+        return word, "phrase"
     if wl in overrides:
         return overrides[wl], "override"
     if wl in kaikki_hyph and len(kaikki_hyph[wl]) >= 1:
@@ -212,7 +170,6 @@ def split_syllables_hybrid(
             return us, "pyphen_us"
         if gb_cnt in cmu_counts:
             return gb, "pyphen_gb"
-        # Prefer whichever gets closer to min CMU syllable count (avoids unsplit multi-syllable)
         target = min(cmu_counts)
         if abs(gb_cnt - target) < abs(us_cnt - target):
             return gb, "pyphen_gb"
@@ -265,7 +222,6 @@ def score_sentence(en: str, zh: str, wc: int, source: str) -> tuple[float, bool]
     if '"' in en or "http" in en or re.search(r"\d{4,}", en):
         score -= 5.0
 
-    # Mild penalty for WikiMatrix encyclopedic proper-noun overload / translationese
     if source == "wikimatrix":
         mid_caps = len(re.findall(r"(?<!^)\b[A-Z][a-z]{2,}\b", en))
         if mid_caps >= 3:
@@ -273,7 +229,6 @@ def score_sentence(en: str, zh: str, wc: int, source: str) -> tuple[float, bool]
         if "的的" in zh or zh.count("的") >= 5:
             score -= 6.0
     else:
-        # Prefer natural Tatoeba when scores tie
         score += 3.0
 
     acad_hits = len(ACADEMIC_SIGNAL_RE.findall(en))
@@ -297,7 +252,7 @@ def score_sentence(en: str, zh: str, wc: int, source: str) -> tuple[float, bool]
     return round(score, 1), passes_hq
 
 
-def create_schema(cur: sqlite3.Cursor) -> None:
+def create_schema_v2(cur: sqlite3.Cursor) -> None:
     cur.executescript(
         """
         PRAGMA journal_mode = OFF;
@@ -320,7 +275,9 @@ def create_schema(cur: sqlite3.Cursor) -> None:
           etym_spread_key TEXT,
           bnc_rank INTEGER,
           frq_rank INTEGER,
-          tags TEXT
+          tags TEXT,
+          entry_type TEXT NOT NULL DEFAULT 'word',
+          freq_stars INTEGER
         );
 
         CREATE TABLE wordbooks (
@@ -328,7 +285,13 @@ def create_schema(cur: sqlite3.Cursor) -> None:
           name TEXT NOT NULL,
           category TEXT,
           source_type TEXT NOT NULL,
-          total_count INTEGER NOT NULL
+          total_count INTEGER NOT NULL,
+          source TEXT,
+          license TEXT,
+          year INTEGER,
+          inclusion_rule TEXT,
+          entry_type TEXT DEFAULT 'word',
+          recommended_order INTEGER DEFAULT 100
         );
 
         CREATE TABLE wordbook_items (
@@ -358,6 +321,38 @@ def create_schema(cur: sqlite3.Cursor) -> None:
           root_key TEXT,
           source TEXT NOT NULL,
           license_tag TEXT NOT NULL
+        );
+
+        CREATE TABLE word_en_defs_sa (
+          id INTEGER PRIMARY KEY,
+          word_id INTEGER NOT NULL,
+          pos TEXT,
+          def_en TEXT NOT NULL,
+          register TEXT,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL,
+          ord INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE word_discriminations (
+          id INTEGER PRIMARY KEY,
+          group_key TEXT NOT NULL,
+          word_id INTEGER NOT NULL,
+          head_words TEXT NOT NULL,
+          content_zh TEXT NOT NULL,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL
+        );
+
+        CREATE TABLE word_roots (
+          root_key TEXT PRIMARY KEY,
+          meaning_en TEXT NOT NULL,
+          class TEXT NOT NULL,
+          origin TEXT,
+          function_en TEXT,
+          examples_json TEXT,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL
         );
 
         CREATE TABLE word_examples (
@@ -402,6 +397,63 @@ def create_schema(cur: sqlite3.Cursor) -> None:
     )
 
 
+def ensure_v2_migrations(cur: sqlite3.Cursor) -> None:
+    """Safely adds v2 columns & tables to an existing v1 words.db without altering existing rows/IDs."""
+    word_cols = {r[1] for r in cur.execute("PRAGMA table_info(words);").fetchall()}
+    if "entry_type" not in word_cols:
+        cur.execute("ALTER TABLE words ADD COLUMN entry_type TEXT NOT NULL DEFAULT 'word';")
+    if "freq_stars" not in word_cols:
+        cur.execute("ALTER TABLE words ADD COLUMN freq_stars INTEGER;")
+
+    wb_cols = {r[1] for r in cur.execute("PRAGMA table_info(wordbooks);").fetchall()}
+    for col, col_def in [
+        ("source", "TEXT"),
+        ("license", "TEXT"),
+        ("year", "INTEGER"),
+        ("inclusion_rule", "TEXT"),
+        ("entry_type", "TEXT DEFAULT 'word'"),
+        ("recommended_order", "INTEGER DEFAULT 100"),
+    ]:
+        if col not in wb_cols:
+            cur.execute(f"ALTER TABLE wordbooks ADD COLUMN {col} {col_def};")
+
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS word_en_defs_sa (
+          id INTEGER PRIMARY KEY,
+          word_id INTEGER NOT NULL,
+          pos TEXT,
+          def_en TEXT NOT NULL,
+          register TEXT,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL,
+          ord INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE TABLE IF NOT EXISTS word_discriminations (
+          id INTEGER PRIMARY KEY,
+          group_key TEXT NOT NULL,
+          word_id INTEGER NOT NULL,
+          head_words TEXT NOT NULL,
+          content_zh TEXT NOT NULL,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS word_roots (
+          root_key TEXT PRIMARY KEY,
+          meaning_en TEXT NOT NULL,
+          class TEXT NOT NULL,
+          origin TEXT,
+          function_en TEXT,
+          examples_json TEXT,
+          source TEXT NOT NULL,
+          license TEXT NOT NULL
+        );
+        """
+    )
+
+
 def load_kaikki_cache(cache_dir: pathlib.Path) -> tuple[dict[str, list[str]], dict[str, dict[str, str]]]:
     hyph: dict[str, list[str]] = {}
     ipa: dict[str, dict[str, str]] = {}
@@ -434,14 +486,12 @@ def load_kaikki_cache(cache_dir: pathlib.Path) -> tuple[dict[str, list[str]], di
     return hyph, ipa
 
 
-def load_ecdict_vocab(ecdict_csv: pathlib.Path) -> tuple[list[str], dict[str, dict[str, Any]], dict[str, dict[str, Any]]]:
-    """Selects ~6,500 target words: cet6 ∪ ky + leak-fix (cet4 missing + ielts frq<=5000 + mandatory patch).
+def load_ecdict_single_words(ecdict_csv: pathlib.Path) -> dict[str, dict[str, Any]]:
+    """Loads ALL ECDICT single words tagged with any exam tag (zk/gk/cet4/cet6/ky/ielts/toefl/gre) + leak patches.
 
-    Also returns a clean fallback pool (frq <= 15000) for Tier-2 distractor lookup if needed.
+    Also retains raw `definition` & `phonetic` lookup for fallback enrichment.
     """
     selected: dict[str, dict[str, Any]] = {}
-    fallback_pool: dict[str, dict[str, Any]] = {}
-
     with open(ecdict_csv, "r", encoding="utf-8", newline="") as f:
         for row in csv.DictReader(f):
             raw_word = (row.get("word") or "").strip()
@@ -455,130 +505,23 @@ def load_ecdict_vocab(ecdict_csv: pathlib.Path) -> tuple[list[str], dict[str, di
             frq = int(row.get("frq") or 0)
             bnc = int(row.get("bnc") or 0)
 
-            in_union = ("cet6" in tags) or ("ky" in tags)
-            is_clean_alpha = bool(re.match(r"^[a-z]{2,}$", wl))
-            is_leak_patch = is_clean_alpha and (
-                (wl in MANDATORY_PATCH_WORDS)
-                or ("cet4" in tags)
-                or ("ielts" in tags and 0 < frq <= 5000)
-            )
-
-            if in_union or is_leak_patch:
-                if wl not in selected:
-                    selected[wl] = {
-                        "word": raw_word,
-                        "wl": wl,
-                        "phonetic": (row.get("phonetic") or "").strip(),
-                        "definition": (row.get("definition") or "").strip(),
-                        "translation": trans,
-                        "exchange": (row.get("exchange") or "").strip(),
-                        "bnc": bnc,
-                        "frq": frq,
-                        "tags": sorted(tags),
-                        "is_cet6": "cet6" in tags,
-                        "is_ky": "ky" in tags or wl in MANDATORY_PATCH_WORDS,
-                        "is_patch": not in_union,
-                    }
-            elif is_clean_alpha and 0 < frq <= 15000 and wl not in fallback_pool:
-                defs, _, prim = parse_ecdict_translation(trans)
-                fallback_pool[wl] = {
+            in_exam = bool(tags & EXAM_TAG_SET)
+            is_patch = wl in MANDATORY_PATCH_WORDS
+            if not (in_exam or is_patch):
+                continue
+            if wl not in selected:
+                selected[wl] = {
                     "word": raw_word,
                     "wl": wl,
-                    "primary_pos": prim,
-                    "pos_set": {d["pos"] for d in defs},
+                    "phonetic": (row.get("phonetic") or "").strip(),
+                    "definition": (row.get("definition") or "").strip(),
+                    "translation": trans,
+                    "exchange": (row.get("exchange") or "").strip(),
+                    "bnc": bnc,
                     "frq": frq,
+                    "tags": sorted(tags | ({"ky"} if is_patch else set())),
                 }
-
-    # Deterministic ordering: alphabetical by lowercase headword
-    ordered_words = sorted(selected.keys())
-    return ordered_words, selected, fallback_pool
-
-
-def load_oewn(
-    oewn_zip: pathlib.Path,
-    vocab_set: set[str],
-) -> tuple[
-    dict[str, set[str]],
-    dict[str, set[str]],
-    dict[str, set[str]],
-    dict[str, dict[str, str]],
-]:
-    sense_to_lemma: dict[str, str] = {}
-    raw_derivs: list[tuple[str, str]] = []
-    raw_ants: list[tuple[str, str]] = []
-    derivation_edges: dict[str, set[str]] = collections.defaultdict(set)
-    antonym_edges: dict[str, set[str]] = collections.defaultdict(set)
-    syn_edges: dict[str, set[str]] = collections.defaultdict(set)
-    oewn_ipa: dict[str, dict[str, str]] = {}
-
-    with zipfile.ZipFile(oewn_zip) as z:
-        entry_files = [n for n in z.namelist() if n.startswith("src/yaml/entries-") and n.endswith(".json")]
-        synset_files = [
-            n for n in z.namelist()
-            if n.startswith("src/yaml/")
-            and not n.split("/")[-1].startswith("entries-")
-            and n.endswith(".json")
-            and not n.endswith("frames.json")
-        ]
-
-        for ef in entry_files:
-            data = json.loads(z.read(ef).decode("utf-8"))
-            for lemma, pos_dict in data.items():
-                wl = lemma.strip().lower()
-                if not isinstance(pos_dict, dict):
-                    continue
-                for pdata in pos_dict.values():
-                    if not isinstance(pdata, dict):
-                        continue
-                    if wl in vocab_set:
-                        for pron in pdata.get("pronunciation", []):
-                            val = (pron.get("value") or "").strip("/[] ")
-                            var = (pron.get("variety") or "").upper()
-                            if not val:
-                                continue
-                            slot = oewn_ipa.setdefault(wl, {})
-                            if var == "US" and "us" not in slot:
-                                slot["us"] = val
-                            elif var == "GB" and "uk" not in slot:
-                                slot["uk"] = val
-                            elif not var and "gen" not in slot:
-                                slot["gen"] = val
-                    for s in pdata.get("sense", []):
-                        sid = s.get("id")
-                        if sid:
-                            sense_to_lemma[sid] = wl
-                        for ds in s.get("derivation", []):
-                            raw_derivs.append((wl, ds))
-                        for as_ in s.get("antonym", []):
-                            raw_ants.append((wl, as_))
-
-        for wl, ds in raw_derivs:
-            tgt = sense_to_lemma.get(ds)
-            if tgt and tgt != wl and (wl in vocab_set or tgt in vocab_set):
-                derivation_edges[wl].add(tgt)
-                derivation_edges[tgt].add(wl)
-        for wl, as_ in raw_ants:
-            tgt = sense_to_lemma.get(as_)
-            if tgt and tgt != wl and (wl in vocab_set or tgt in vocab_set):
-                antonym_edges[wl].add(tgt)
-                antonym_edges[tgt].add(wl)
-
-        for sf in synset_files:
-            data = json.loads(z.read(sf).decode("utf-8"))
-            if not isinstance(data, dict):
-                continue
-            for sdata in data.values():
-                if not isinstance(sdata, dict):
-                    continue
-                ms = [m.strip().lower() for m in sdata.get("members", [])]
-                in_v = [m for m in ms if m in vocab_set]
-                if len(in_v) >= 2:
-                    for a in in_v:
-                        for b in in_v:
-                            if a != b:
-                                syn_edges[a].add(b)
-
-    return derivation_edges, syn_edges, antonym_edges, oewn_ipa
+    return selected
 
 
 def build_family_roots(
@@ -586,7 +529,6 @@ def build_family_roots(
     vocab_set: set[str],
     derivation_edges: dict[str, set[str]],
 ) -> dict[str, str]:
-    """OEWN 1-hop derivation Union-Find + conservative affix-stripping fallback."""
     parent = {w: w for w in vocab_words}
 
     def find(x: str) -> str:
@@ -608,7 +550,6 @@ def build_family_roots(
             if d in vocab_set:
                 unite(w, d)
 
-    # Affix-stripping fallback on singletons
     groups = collections.defaultdict(list)
     for w in vocab_words:
         groups[find(w)].append(w)
@@ -636,7 +577,6 @@ def load_etymology_sa(
     vocab_words: list[str],
     vocab_set: set[str],
 ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
-    """Extracts CC BY-SA 3.0 anchors from droher/etymology-db and non-PIE Latin/Greek spread keys."""
     en_edges: dict[str, list[tuple[str, str, str]]] = collections.defaultdict(list)
     graph: dict[tuple[str, str], list[tuple[str, str, str]]] = collections.defaultdict(list)
 
@@ -667,8 +607,6 @@ def load_etymology_sa(
         edges = en_edges.get(w, [])
         if not edges:
             continue
-
-        # 3-hop BFS stopping strictly at Latin / Ancient Greek content roots (NO PIE!)
         visited = {("English", w)}
         parent_map: dict[tuple[str, str], tuple[str, str] | None] = {("English", w): None}
         q: collections.deque[tuple[str, str, int]] = collections.deque([("English", w, 0)])
@@ -724,14 +662,13 @@ def load_etymology_sa(
         etym_records[w] = {
             "origin_lang": origin_lang or "English",
             "morphemes_json": json.dumps(morph_parts, ensure_ascii=False) if morph_parts else None,
-            "etymology_chain_json": None,  # Populated by agent enrichment (mora-enrich-v1)
+            "etymology_chain_json": None,
             "raw_etymology_en": raw_en_summary[:500],
             "root_key": classical_keys[0] if classical_keys else None,
             "source": "etymology-db",
             "license_tag": "CC-BY-SA-3.0",
         }
 
-    # Filter oversized classical root buckets (> 20 words) to prevent over-broad sibling collisions
     spread_keys: dict[str, str] = {}
     for w, cands in word_root_candidates.items():
         chosen = next((k for k in cands if 2 <= len(root_clusters[k]) <= 20), None)
@@ -743,61 +680,37 @@ def load_etymology_sa(
 
 def load_examples(
     tatoeba_dir: pathlib.Path,
-    vocab_data: dict[str, dict[str, Any]],
+    target_exchanges: dict[str, str],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Loads Tatoeba (CC-BY-2.0) + WikiMatrix (CC-BY-SA-4.0), converts to Simplified Chinese, scores & keeps top 2."""
     form_to_words: dict[str, set[str]] = collections.defaultdict(set)
-    for wl, rec in vocab_data.items():
-        ex = parse_exchange(rec["exchange"])
+    for wl, ex_str in target_exchanges.items():
+        ex = parse_exchange(ex_str)
         for fm in collect_inflection_forms(wl, ex):
             form_to_words[fm].add(wl)
 
-    raw_pairs: list[tuple[str, str, str, str]] = []  # (en, zh, source, license_tag)
+    if not form_to_words:
+        return {}
 
-    mt_zip = tatoeba_dir / "cmn-eng.zip"
-    if mt_zip.exists():
-        with zipfile.ZipFile(mt_zip) as z:
-            for line in z.read("cmn.txt").decode("utf-8").splitlines():
-                parts = line.split("\t")
-                if len(parts) >= 2 and parts[0].strip() and parts[1].strip():
-                    raw_pairs.append((parts[0].strip(), parts[1].strip(), "tatoeba", "CC-BY-2.0"))
-
-    for fname, src, lic in [
-        ("hf_tatoeba_enzh_train.parquet", "tatoeba", "CC-BY-2.0"),
-        ("hf_tatoeba_enzh_dev.parquet", "tatoeba", "CC-BY-2.0"),
-        ("wikimatrix_enzh_train.parquet", "wikimatrix", "CC-BY-SA-4.0"),
-        ("wikimatrix_enzh_dev.parquet", "wikimatrix", "CC-BY-SA-4.0"),
-    ]:
-        pf = tatoeba_dir / fname
-        if pf.exists():
-            tbl = pq.read_table(pf)
-            cols = tbl.column_names
-            for en, zh in zip(tbl[cols[0]].to_pylist(), tbl[cols[1]].to_pylist()):
-                if en and zh:
-                    raw_pairs.append((str(en).strip(), str(zh).strip(), src, lic))
-
-    # Deduplicate after zh-hans conversion (preserving Tatoeba before WikiMatrix)
     seen_pairs: set[tuple[str, str]] = set()
-    # Keep top 2 HQ per word + best fallback if no HQ
     word_hq: dict[str, list[tuple[float, str, str, str, str]]] = collections.defaultdict(list)
     word_fallback: dict[str, tuple[float, str, str, str, str]] = {}
 
-    for en, zh_raw, src, lic in raw_pairs:
+    def process_pair(en: str, zh_raw: str, src: str, lic: str) -> None:
         toks = WORD_TOKEN_RE.findall(en)
         wc = len(toks)
         if wc < 5 or wc > 28:
-            continue
+            return
         matched: set[str] = set()
         for t in toks:
             tl = t.lower()
             if tl in form_to_words:
                 matched.update(form_to_words[tl])
         if not matched:
-            continue
+            return
         zh = zhconv.convert(zh_raw, "zh-hans")
         key = (en.lower(), zh)
         if key in seen_pairs:
-            continue
+            return
         seen_pairs.add(key)
 
         sc, passes_hq = score_sentence(en, zh, wc, src)
@@ -816,8 +729,30 @@ def load_examples(
                 if prev is None or sc > prev[0]:
                     word_fallback[wl] = item
 
+    mt_zip = tatoeba_dir / "cmn-eng.zip"
+    if mt_zip.exists():
+        with zipfile.ZipFile(mt_zip) as z:
+            for line in z.read("cmn.txt").decode("utf-8").splitlines():
+                parts = line.split("\t")
+                if len(parts) >= 2 and parts[0].strip() and parts[1].strip():
+                    process_pair(parts[0].strip(), parts[1].strip(), "tatoeba", "CC-BY-2.0")
+
+    for fname, src, lic in [
+        ("hf_tatoeba_enzh_train.parquet", "tatoeba", "CC-BY-2.0"),
+        ("hf_tatoeba_enzh_dev.parquet", "tatoeba", "CC-BY-2.0"),
+        ("wikimatrix_enzh_train.parquet", "wikimatrix", "CC-BY-SA-4.0"),
+        ("wikimatrix_enzh_dev.parquet", "wikimatrix", "CC-BY-SA-4.0"),
+    ]:
+        pf = tatoeba_dir / fname
+        if pf.exists():
+            tbl = pq.read_table(pf)
+            cols = tbl.column_names
+            for en, zh in zip(tbl[cols[0]].to_pylist(), tbl[cols[1]].to_pylist()):
+                if en and zh:
+                    process_pair(str(en).strip(), str(zh).strip(), src, lic)
+
     selected: dict[str, list[dict[str, Any]]] = {}
-    for wl in vocab_data:
+    for wl in target_exchanges:
         hq = word_hq.get(wl)
         if hq:
             selected[wl] = [
@@ -828,7 +763,6 @@ def load_examples(
                     "is_primary": 1 if idx == 0 else 0,
                     "source": src,
                     "license_tag": lic,
-                    "is_hq": True,
                 }
                 for idx, (sc, en, zh, src, lic) in enumerate(hq)
             ]
@@ -843,7 +777,6 @@ def load_examples(
                         "is_primary": 1,
                         "source": src,
                         "license_tag": lic,
-                        "is_hq": False,
                     }
                 ]
     return selected
@@ -855,13 +788,13 @@ def build_distractors(
     word_meta: dict[str, dict[str, Any]],
     syn_edges: dict[str, set[str]],
 ) -> list[tuple[int, str, int, int, int, float]]:
-    """Precomputes Tier 1/2/3 same-POS confusable distractors (guarantees >= 3 per word)."""
     by_pos: dict[str, list[str]] = collections.defaultdict(list)
     by_pos_len: dict[tuple[str, int], list[str]] = collections.defaultdict(list)
     all_alpha: list[str] = []
+    skip_targets = set(KNOWN_VARIANT_ANNOTATIONS.keys())
 
     for wl in vocab_words:
-        if re.match(r"^[a-z]{2,}$", wl):
+        if wl not in skip_targets and re.match(r"^[a-z]{2,}$", wl):
             all_alpha.append(wl)
             for p in word_meta[wl]["pos_set"]:
                 by_pos[p].append(wl)
@@ -880,11 +813,9 @@ def build_distractors(
         t_frq = meta["frq"] or 8000
         t_bg = bg_cache[wl]
 
-        chosen: list[tuple[int, float, int]] = []  # (tier, score, cand_wid)
+        chosen: list[tuple[int, float, int]] = []
         used_cands: set[str] = {wl}
 
-        # Tier 1: same POS, length ±2, norm_lev <= 0.45 (not same family, not syn)
-        # Fast pre-filter: two words with norm_lev <= 0.45 share at least 1 char bigram (or first/last letter)
         t1_pool: list[str] = []
         for dl in (-2, -1, 0, 1, 2):
             t1_pool.extend(by_pos_len.get((pos, tlen + dl), ()))
@@ -913,7 +844,6 @@ def build_distractors(
             used_cands.add(cand)
             chosen.append((1, sc, word_to_id[cand]))
 
-        # Tier 2: same POS, length ±3, relaxed norm_lev <= 0.65 (only words sharing >=1 bigram or same first letter)
         if len(chosen) < 4:
             t2_pool: list[str] = []
             for dl in (-3, -2, -1, 0, 1, 2, 3):
@@ -933,7 +863,6 @@ def build_distractors(
                 used_cands.add(cand)
                 chosen.append((2, sc, word_to_id[cand]))
 
-        # Tier 3: same POS (or fallback all_alpha) sorted by bigram Jaccard + length proximity
         if len(chosen) < 3:
             pool = by_pos.get(pos) or all_alpha
             if len(pool) < 5:
@@ -959,11 +888,14 @@ def build_distractors(
     return rows
 
 
-def build_words_db(
+def build_or_upgrade_words_db(
     data_dir: pathlib.Path,
     out_dir: pathlib.Path,
     kaikki_cache: pathlib.Path,
+    base_db: pathlib.Path | None = None,
     overrides_path: pathlib.Path | None = None,
+    core_phrases_limit: int = 600,
+    academic_phrases_limit: int = 800,
 ) -> dict[str, Any]:
     t_start = time.perf_counter()
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -972,235 +904,565 @@ def build_words_db(
     if tmp_path.exists():
         tmp_path.unlink()
 
-    print("[1/7] Loading legal ECDICT vocabulary (cet6 ∪ ky + leak patches)...")
-    vocab_words, vocab_data, _ = load_ecdict_vocab(data_dir / "ecdict" / "ecdict.csv")
-    vocab_set = set(vocab_words)
-    word_to_id = {wl: idx for idx, wl in enumerate(vocab_words, 1)}
-    print(f"      Selected {len(vocab_words)} words (patch words added: {sum(1 for r in vocab_data.values() if r['is_patch'])})")
+    if base_db is not None:
+        assert base_db.exists(), f"--base-db not found: {base_db}"
+        print(f"[0/8] Copying base DB ({base_db}) -> temp workspace (preserving 100% of existing IDs & audio)...")
+        shutil.copy2(base_db, tmp_path)
+        conn = sqlite3.connect(tmp_path)
+        cur = conn.cursor()
+        cur.execute("PRAGMA journal_mode = OFF;")
+        cur.execute("PRAGMA synchronous = OFF;")
+        cur.execute("PRAGMA temp_store = MEMORY;")
+        ensure_v2_migrations(cur)
+        existing_rows = cur.execute(
+            "SELECT id, word, phonetic_us, phonetic_uk, pos_defs_json, domain_notes_json, "
+            "exchange_json, family_root_id, etym_spread_key, bnc_rank, frq_rank, tags, primary_pos "
+            "FROM words ORDER BY id;"
+        ).fetchall()
+        legacy_ids_ordered = [r[0] for r in existing_rows]
+        legacy_word_to_id = {r[1].lower(): r[0] for r in existing_rows}
+        legacy_kaoyan_cet6_ids = list(legacy_ids_ordered)
+        next_id = max(legacy_ids_ordered) + 1
+        preserved_agent_etym_ids = {
+            r[0] for r in cur.execute("SELECT word_id FROM word_etymology_sa WHERE source = 'agent';").fetchall()
+        }
+        existing_example_words = {
+            r[0] for r in cur.execute("SELECT DISTINCT word_id FROM word_examples;").fetchall()
+        }
+        existing_rel_keys = {
+            (r[0], r[1], r[2].lower())
+            for r in cur.execute("SELECT word_id, rel_type, target_text FROM word_relations;").fetchall()
+        }
+        existing_etym_ids = {r[0] for r in cur.execute("SELECT word_id FROM word_etymology_sa;").fetchall()}
+        existing_audio_packs = cur.execute("SELECT key, value FROM meta WHERE key LIKE 'audio_pack:%';").fetchall()
+        print(f"      Base DB has {len(existing_rows)} words (next new ID = {next_id}, agent etym={len(preserved_agent_etym_ids)})")
+    else:
+        conn = sqlite3.connect(tmp_path)
+        cur = conn.cursor()
+        create_schema_v2(cur)
+        existing_rows = []
+        legacy_word_to_id = {}
+        legacy_kaoyan_cet6_ids = []
+        next_id = 1
+        preserved_agent_etym_ids = set()
+        existing_example_words = set()
+        existing_rel_keys = set()
+        existing_etym_ids = set()
+        existing_audio_packs = []
 
-    print("[2/7] Loading OEWN 2026 (relations + US/UK IPA) & Kaikki/CMUdict...")
-    deriv_edges, syn_edges, ant_edges, oewn_ipa = load_oewn(
-        data_dir / "wordnet" / "english-wordnet-2026-json.zip",
-        vocab_set,
-    )
+    print("[1/8] Loading legal ECDICT single words (zk/gk/cet4/cet6/ky/ielts/toefl/gre + 17 patches)...")
+    ecdict_words = load_ecdict_single_words(data_dir / "ecdict" / "ecdict.csv")
+
+    # Assign IDs: keep ALL legacy IDs untouched, append new single words alphabetically from next_id
+    single_word_to_id: dict[str, int] = dict(legacy_word_to_id)
+    new_single_wls: list[str] = []
+    for wl in sorted(ecdict_words.keys()):
+        if wl not in single_word_to_id:
+            single_word_to_id[wl] = next_id
+            next_id += 1
+            new_single_wls.append(wl)
+    all_single_wls = sorted(single_word_to_id.keys())
+    all_single_set = set(all_single_wls)
+    print(f"      Single words total={len(all_single_wls)} (legacy={len(legacy_word_to_id)}, new={len(new_single_wls)})")
+
+    print("[2/8] Loading OEWN 2026 (CC-BY-4.0), Kaikki cache (CC-BY-SA-4.0), CMUdict (BSD-3), ECDICT roots/resemble (MIT)...")
+    oewn = load_oewn_full(data_dir / "wordnet" / "english-wordnet-2026-json.zip", all_single_set)
     kaikki_hyph, kaikki_ipa = load_kaikki_cache(kaikki_cache)
+    kaikki_en_defs = load_kaikki_en_defs(kaikki_cache)
     cmu_dict = cmudict.dict()
     dic_us = pyphen.Pyphen(lang="en_US", left=1, right=2)
     dic_gb = pyphen.Pyphen(lang="en_GB", left=1, right=2)
-    overrides: dict[str, str] = {}
-    if overrides_path and overrides_path.exists():
-        overrides = json.loads(overrides_path.read_text(encoding="utf-8"))
+    overrides = json.loads(overrides_path.read_text(encoding="utf-8")) if overrides_path and overrides_path.exists() else {}
+    wordroots_rows = load_wordroots(data_dir / "ecdict" / "wordroot.txt")
 
-    print("[3/7] Building family_root_id (OEWN 1-hop + affix fallback) & etym_spread_key (non-PIE Latin/Greek)...")
-    family_roots = build_family_roots(vocab_words, vocab_set, deriv_edges)
+    # Build shared IPA lookup pool from existing DB + ECDICT + OEWN + Kaikki + CMUdict
+    ipa_lookup_pool: dict[str, tuple[str, str]] = {}
+    for r in existing_rows:
+        wl_r, pus, puk = r[1].lower(), (r[2] or "").strip(), (r[3] or "").strip()
+        if pus and puk:
+            ipa_lookup_pool[wl_r] = (pus, puk)
+    for wl in all_single_wls:
+        if wl not in ipa_lookup_pool:
+            ec_raw = ecdict_words.get(wl, {}).get("phonetic", "")
+            u, k = resolve_dual_ipa(wl, ec_raw, kaikki_ipa, oewn["oewn_ipa"], cmu_dict, None)
+            if u and k:
+                ipa_lookup_pool[wl] = (u, k)
+
+    print("[3/8] Selecting clean phrases (phrases-core ~600 + phrases-academic ~800)...")
+    single_frq_map = {
+        wl: (ecdict_words[wl]["frq"] if wl in ecdict_words else 0)
+        for wl in all_single_wls
+    }
+    for r in existing_rows:
+        wl_r = r[1].lower()
+        if not single_frq_map.get(wl_r) and r[10]:
+            single_frq_map[wl_r] = int(r[10])
+
+    core_phrases, acad_phrases = select_curated_phrases(
+        data_dir / "ecdict" / "ecdict.csv",
+        data_dir / "tatoeba",
+        oewn["oewn_phrases"],
+        single_word_to_id,
+        single_frq_map,
+        core_limit=core_phrases_limit,
+        academic_limit=academic_phrases_limit,
+    )
+    all_phrases = core_phrases + acad_phrases
+    phrase_to_id: dict[str, int] = {}
+    for ph in all_phrases:
+        wl = ph["wl"]
+        if wl not in phrase_to_id:
+            phrase_to_id[wl] = next_id
+            next_id += 1
+    print(f"      Selected phrases: core={len(core_phrases)}, academic={len(acad_phrases)}, total={len(all_phrases)}")
+
+    print("[4/8] Updating legacy P0 defects + inserting new single words & phrases...")
+    word_meta: dict[str, dict[str, Any]] = {}
+    dual_ipa_single_fixed = 0
+    empty_defs_fixed = 0
+
+    # 4a. Patch existing legacy rows in place (100% ID preservation!)
+    for r in existing_rows:
+        wid, raw_w, pus, puk, pj, dn_j, ex_j, fam, spread, bnc_r, frq_r, tags_s, ppos = r
+        wl = raw_w.lower()
+        pus_s, puk_s = (pus or "").strip(), (puk or "").strip()
+        dom_notes = json.loads(dn_j) if dn_j else []
+        defs = json.loads(pj) if pj else []
+        new_lemma = None
+        new_ppos = ppos
+
+        # Fix 9 empty pos_defs_json P0 words (always keep existing domain_notes_json!)
+        if wl in CURATED_DEF_FIXES or not defs:
+            ec_tr = ecdict_words.get(wl, {}).get("translation", "")
+            fixed_defs, parsed_notes, fixed_ppos = parse_ecdict_translation(ec_tr, wl)
+            if wl in CURATED_DEF_FIXES:
+                new_ppos, fixed_defs = CURATED_DEF_FIXES[wl]
+                defs = [dict(d) for d in fixed_defs]
+            elif fixed_defs:
+                defs = fixed_defs
+                new_ppos = fixed_ppos
+            if not dom_notes and parsed_notes:
+                dom_notes = parsed_notes
+            empty_defs_fixed += 1
+
+        # Annotate reservior / uptodate without deleting IDs
+        if wl in KNOWN_VARIANT_ANNOTATIONS:
+            info = KNOWN_VARIANT_ANNOTATIONS[wl]
+            new_lemma = info["canonical"]
+            if info["note"] not in dom_notes:
+                dom_notes.append(info["note"])
+
+        # Fix missing dual IPA (all 22 words!)
+        if not pus_s or not puk_s:
+            ec_ph = ecdict_words.get(wl, {}).get("phonetic", "")
+            new_us, new_uk = resolve_dual_ipa(wl, ec_ph, kaikki_ipa, oewn["oewn_ipa"], cmu_dict, ipa_lookup_pool)
+            pus_s = pus_s or new_us
+            puk_s = puk_s or new_uk
+            if pus_s and puk_s:
+                dual_ipa_single_fixed += 1
+                ipa_lookup_pool[wl] = (pus_s, puk_s)
+
+        stars = compute_freq_stars(frq_r, bnc_r)
+        cur.execute(
+            """
+            UPDATE words SET
+              lemma = COALESCE(?, lemma),
+              phonetic_us = ?,
+              phonetic_uk = ?,
+              primary_pos = ?,
+              pos_defs_json = ?,
+              domain_notes_json = ?,
+              entry_type = 'word',
+              freq_stars = ?
+            WHERE id = ?;
+            """,
+            (
+                new_lemma,
+                pus_s,
+                puk_s,
+                new_ppos,
+                json.dumps(defs, ensure_ascii=False),
+                json.dumps(dom_notes, ensure_ascii=False) if dom_notes else None,
+                stars,
+                wid,
+            ),
+        )
+        word_meta[wl] = {
+            "primary_pos": new_ppos or "n",
+            "pos_set": {d["pos"] for d in defs} or {new_ppos or "n"},
+            "family_root_id": fam or wl,
+            "frq": int(frq_r or 0),
+        }
+
+    # 4b. Compute family roots & etymology anchors for new single words (and fresh build)
+    print("[5/8] Computing family roots, etymology-db anchors (CC-BY-SA-3.0) & bilingual examples...")
+    family_roots = build_family_roots(all_single_wls, all_single_set, oewn["derivation_edges"])
+    etym_targets = new_single_wls if base_db is not None else all_single_wls
     etym_records, etym_spread_keys = load_etymology_sa(
         data_dir / "kaikki" / "etymology.csv.gz",
-        vocab_words,
-        vocab_set,
+        etym_targets,
+        all_single_set,
     )
 
-    print("[4/7] Loading & scoring bilingual examples (Tatoeba CC-BY-2.0 + WikiMatrix CC-BY-SA-4.0, zh-hans)...")
-    examples_by_word = load_examples(data_dir / "tatoeba", vocab_data)
-    hq_example_words = sum(1 for v in examples_by_word.values() if any(e["is_hq"] for e in v))
-    print(f"      Examples matched: {len(examples_by_word)} words ({hq_example_words} HQ, {len(vocab_words) - hq_example_words} HQ gap)")
-
-    print("[5/7] Writing words.db tables & FTS5 index...")
-    conn = sqlite3.connect(tmp_path)
-    cur = conn.cursor()
-    create_schema(cur)
-
-    word_meta: dict[str, dict[str, Any]] = {}
-    cet6_ids: list[int] = []
-    ky_ids: list[int] = []
-    combined_ids: list[int] = []
-    dual_ipa_count = 0
-
-    for wl in vocab_words:
-        wid = word_to_id[wl]
-        rec = vocab_data[wl]
-        defs, domain_notes, primary_pos = parse_ecdict_translation(rec["translation"])
+    # Insert new single words (IDs strictly >= 6560!)
+    new_single_exchanges: dict[str, str] = {}
+    for wl in new_single_wls:
+        wid = single_word_to_id[wl]
+        rec = ecdict_words[wl]
+        defs, dom_notes, ppos = parse_ecdict_translation(rec["translation"], wl)
         ex_dict = parse_exchange(rec["exchange"])
         lemma = ex_dict.get("0", [wl])[0]
-
-        ecdict_uk = rec["phonetic"].translate(IPA_NORM_TABLE).strip("/[] ")
-        o_ipa = oewn_ipa.get(wl, {})
-        k_ipa = kaikki_ipa.get(wl, {})
-
-        phonetic_uk = (k_ipa.get("uk") or o_ipa.get("uk") or ecdict_uk or o_ipa.get("gen") or "").translate(IPA_NORM_TABLE)
-        phonetic_us = (k_ipa.get("us") or o_ipa.get("us") or o_ipa.get("gen") or phonetic_uk).translate(IPA_NORM_TABLE)
-        if phonetic_us and phonetic_uk:
-            dual_ipa_count += 1
-
+        pus, puk = resolve_dual_ipa(wl, rec["phonetic"], kaikki_ipa, oewn["oewn_ipa"], cmu_dict, ipa_lookup_pool)
+        if pus and puk:
+            ipa_lookup_pool[wl] = (pus, puk)
         syl_disp, syl_src = split_syllables_hybrid(wl, dic_us, dic_gb, cmu_dict, kaikki_hyph, overrides)
         fam = family_roots[wl]
         spread_key = etym_spread_keys.get(wl) or fam
-
-        tags_list = list(rec["tags"])
-        if rec["is_ky"] and "ky" not in tags_list:
-            tags_list.append("ky")
-        tags_str = " ".join(sorted(set(tags_list)))
-
-        if rec["is_cet6"]:
-            cet6_ids.append(wid)
-        if rec["is_ky"]:
-            ky_ids.append(wid)
-        combined_ids.append(wid)
-
-        word_meta[wl] = {
-            "primary_pos": primary_pos,
-            "pos_set": {d["pos"] for d in defs} or {primary_pos},
-            "family_root_id": fam,
-            "frq": rec["frq"],
-        }
+        stars = compute_freq_stars(rec["frq"], rec["bnc"])
+        tags_str = " ".join(sorted(set(rec["tags"])))
 
         cur.execute(
             """
             INSERT INTO words (
               id, word, lemma, phonetic_us, phonetic_uk, syllable_display, syllable_source,
               primary_pos, pos_defs_json, domain_notes_json, exchange_json,
-              family_root_id, etym_spread_key, bnc_rank, frq_rank, tags
-            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+              family_root_id, etym_spread_key, bnc_rank, frq_rank, tags, entry_type, freq_stars
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'word', ?);
             """,
             (
                 wid,
                 rec["word"],
                 lemma,
-                phonetic_us,
-                phonetic_uk,
+                pus,
+                puk,
                 syl_disp,
                 syl_src,
-                primary_pos,
+                ppos,
                 json.dumps(defs, ensure_ascii=False),
-                json.dumps(domain_notes, ensure_ascii=False) if domain_notes else None,
+                json.dumps(dom_notes, ensure_ascii=False) if dom_notes else None,
                 json.dumps(ex_dict, ensure_ascii=False) if ex_dict else None,
                 fam,
                 spread_key,
                 rec["bnc"],
                 rec["frq"],
                 tags_str,
+                stars,
             ),
         )
-        zh_concat = " ".join(d["zh"] for d in defs)
-        cur.execute("INSERT INTO words_fts(rowid, word, zh_text) VALUES (?,?,?)", (wid, wl, zh_concat))
+        new_single_exchanges[wl] = rec["exchange"]
+        word_meta[wl] = {
+            "primary_pos": ppos,
+            "pos_set": {d["pos"] for d in defs} or {ppos},
+            "family_root_id": fam,
+            "frq": rec["frq"],
+        }
 
-    # Wordbooks
-    cur.execute(
-        "INSERT INTO wordbooks VALUES ('kaoyan-cet6', '考研 / 六级核心词汇', 'exam', 'builtin', ?)",
-        (len(combined_ids),),
-    )
-    cur.execute(
-        "INSERT INTO wordbooks VALUES ('ky', '考研英语核心词汇', 'exam', 'builtin', ?)",
-        (len(ky_ids),),
-    )
-    cur.execute(
-        "INSERT INTO wordbooks VALUES ('cet6', '大学英语六级 (CET-6)', 'exam', 'builtin', ?)",
-        (len(cet6_ids),),
-    )
-    cur.executemany("INSERT INTO wordbook_items VALUES ('kaoyan-cet6', ?, ?)", [(wid, i) for i, wid in enumerate(combined_ids, 1)])
-    cur.executemany("INSERT INTO wordbook_items VALUES ('ky', ?, ?)", [(wid, i) for i, wid in enumerate(ky_ids, 1)])
-    cur.executemany("INSERT INTO wordbook_items VALUES ('cet6', ?, ?)", [(wid, i) for i, wid in enumerate(cet6_ids, 1)])
-
-    # Relations (OEWN CC-BY-4.0)
-    rel_rows: list[tuple[int, str, int | None, str, str | None, str, str]] = []
-    seen_rel: set[tuple[int, str, str]] = set()
-    for wl in vocab_words:
-        wid = word_to_id[wl]
-        for tgt in sorted(deriv_edges.get(wl, ())):
-            if tgt in word_to_id and (wid, "derive", tgt) not in seen_rel:
-                seen_rel.add((wid, "derive", tgt))
-                rel_rows.append((wid, "derive", word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
-        for tgt in sorted(ant_edges.get(wl, ())):
-            if tgt in word_to_id and (wid, "ant", tgt) not in seen_rel:
-                seen_rel.add((wid, "ant", tgt))
-                rel_rows.append((wid, "ant", word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
-        for tgt in sorted(syn_edges.get(wl, ()))[:6]:
-            if tgt in word_to_id and (wid, "syn", tgt) not in seen_rel:
-                seen_rel.add((wid, "syn", tgt))
-                rel_rows.append((wid, "syn", word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
-    cur.executemany(
-        "INSERT INTO word_relations (word_id, rel_type, target_word_id, target_text, meaning_zh, source, license_tag) VALUES (?,?,?,?,?,?,?)",
-        rel_rows,
-    )
-
-    # Isolated CC-BY-SA-3.0 etymology anchors
-    etym_rows = [
-        (
-            word_to_id[wl],
-            er["origin_lang"],
-            er["morphemes_json"],
-            er["etymology_chain_json"],
-            er["raw_etymology_en"],
-            er["root_key"],
-            er["source"],
-            er["license_tag"],
+    # Insert phrases (entry_type='phrase')
+    for ph in all_phrases:
+        wl = ph["wl"]
+        wid = phrase_to_id[wl]
+        pus, puk = resolve_dual_ipa(wl, "", kaikki_ipa, oewn["oewn_ipa"], cmu_dict, ipa_lookup_pool)
+        cur.execute(
+            """
+            INSERT INTO words (
+              id, word, lemma, phonetic_us, phonetic_uk, syllable_display, syllable_source,
+              primary_pos, pos_defs_json, domain_notes_json, exchange_json,
+              family_root_id, etym_spread_key, bnc_rank, frq_rank, tags, entry_type, freq_stars
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'phrase', ?);
+            """,
+            (
+                wid,
+                wl,
+                wl,
+                pus,
+                puk,
+                wl,
+                "phrase",
+                ph["primary_pos"],
+                json.dumps(ph["defs"], ensure_ascii=False),
+                json.dumps(ph["domain_notes"], ensure_ascii=False) if ph["domain_notes"] else None,
+                None,
+                wl,
+                wl,
+                0,
+                0,
+                " ".join(ph["tags"] + [ph["book"]]),
+                ph["freq_stars"],
+            ),
         )
-        for wl, er in etym_records.items()
-    ]
+
+    # Insert etymology_sa ONLY for words not already in DB (NEVER overwrite agent rows!)
+    etym_insert_rows = []
+    for wl, er in etym_records.items():
+        wid = single_word_to_id[wl]
+        if wid in preserved_agent_etym_ids or wid in existing_etym_ids:
+            continue
+        etym_insert_rows.append((
+            wid, er["origin_lang"], er["morphemes_json"], er["etymology_chain_json"],
+            er["raw_etymology_en"], er["root_key"], er["source"], er["license_tag"],
+        ))
     cur.executemany(
         """
         INSERT INTO word_etymology_sa (
           word_id, origin_lang, morphemes_json, etymology_chain_json,
           raw_etymology_en, root_key, source, license_tag
-        ) VALUES (?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?);
         """,
-        etym_rows,
+        etym_insert_rows,
     )
 
-    # Bilingual examples
-    ex_rows: list[tuple[int, str, str, str | None, float, int, str, str]] = []
-    for wl, exs in examples_by_word.items():
-        wid = word_to_id[wl]
+    # Load bilingual examples for new single words (and any fresh-build words)
+    new_examples_map = load_examples(data_dir / "tatoeba", new_single_exchanges)
+    ex_insert_rows: list[tuple[int, str, str | None, str | None, float, int, str, str]] = []
+    for wl, exs in new_examples_map.items():
+        wid = single_word_to_id[wl]
         ppos = word_meta[wl]["primary_pos"]
         for ex in exs:
-            ex_rows.append((
-                wid,
-                ex["en_text"],
-                ex["zh_text"],
-                ppos,
-                ex["register_score"],
-                ex["is_primary"],
-                ex["source"],
-                ex["license_tag"],
-            ))
+            ex_insert_rows.append((wid, ex["en_text"], ex["zh_text"], ppos, ex["register_score"], ex["is_primary"], ex["source"], ex["license_tag"]))
+
+    # OEWN English usage example fallback for ANY single word still lacking examples
+    for wl in all_single_wls:
+        wid = single_word_to_id[wl]
+        if wid in existing_example_words or wl in new_examples_map:
+            continue
+        wn_exs = oewn["oewn_examples"].get(wl)
+        if wn_exs:
+            epos, een = wn_exs[0]
+            if len(een) >= 8:
+                disp = een[0].upper() + een[1:]
+                if disp[-1] not in ".?!":
+                    disp += "."
+                ex_insert_rows.append((wid, disp, None, epos, 55.0, 1, "oewn-2026", "CC-BY-4.0"))
+
+    # Phrase examples
+    for ph in all_phrases:
+        wid = phrase_to_id[ph["wl"]]
+        for ex in ph["selected_examples"]:
+            ex_insert_rows.append((wid, ex["en_text"], ex["zh_text"], ph["primary_pos"], ex["register_score"], ex["is_primary"], ex["source"], ex["license_tag"]))
+
     cur.executemany(
         """
         INSERT INTO word_examples (
           word_id, en_text, zh_text, sense_pos, register_score, is_primary, source, license_tag
-        ) VALUES (?,?,?,?,?,?,?,?)
+        ) VALUES (?,?,?,?,?,?,?,?);
         """,
-        ex_rows,
+        ex_insert_rows,
     )
 
-    print("[6/7] Precomputing Tier 1/2/3 same-POS confusable distractors...")
-    dist_rows = build_distractors(vocab_words, word_to_id, word_meta, syn_edges)
+    # 6. Populate word_en_defs_sa (ALL words + phrases), word_discriminations, word_roots
+    print("[6/8] Populating word_en_defs_sa, word_discriminations, word_roots & word_relations...")
+    cur.execute("DELETE FROM word_en_defs_sa;")
+    en_defs_rows: list[tuple[int, str | None, str, str | None, str, str, int]] = []
+    for wl in all_single_wls:
+        wid = single_word_to_id[wl]
+        ec_def = ecdict_words.get(wl, {}).get("definition", "")
+        en_defs_rows.extend(build_en_defs_rows(wid, wl, "word", oewn["oewn_defs"], oewn["oewn_phrases"], kaikki_en_defs, ec_def))
+    for ph in all_phrases:
+        wid = phrase_to_id[ph["wl"]]
+        en_defs_rows.extend(build_en_defs_rows(wid, ph["wl"], "phrase", oewn["oewn_defs"], oewn["oewn_phrases"], kaikki_en_defs, ph["definition"]))
     cur.executemany(
-        "INSERT INTO word_distractors (word_id, pos, distractor_word_id, rank, tier, score) VALUES (?,?,?,?,?,?)",
+        "INSERT INTO word_en_defs_sa (word_id, pos, def_en, register, source, license, ord) VALUES (?,?,?,?,?,?,?);",
+        en_defs_rows,
+    )
+
+    cur.execute("DELETE FROM word_roots;")
+    cur.executemany(
+        "INSERT INTO word_roots (root_key, meaning_en, class, origin, function_en, examples_json, source, license) VALUES (?,?,?,?,?,?,?,?);",
+        wordroots_rows,
+    )
+
+    discrim_rows = load_discriminations(data_dir / "ecdict" / "resemble.txt", single_word_to_id)
+    cur.execute("DELETE FROM word_discriminations;")
+    cur.executemany(
+        "INSERT INTO word_discriminations (group_key, word_id, head_words, content_zh, source, license) VALUES (?,?,?,?,?,?);",
+        discrim_rows,
+    )
+
+    # Incremental word_relations: add OEWN derive/syn/ant + variant_of + phrase colloc links
+    rel_insert_rows: list[tuple[int, str, int | None, str, str | None, str, str]] = []
+    for wl in all_single_wls:
+        wid = single_word_to_id[wl]
+        for tgt in sorted(oewn["derivation_edges"].get(wl, ())):
+            if tgt in single_word_to_id and (wid, "derive", tgt) not in existing_rel_keys:
+                existing_rel_keys.add((wid, "derive", tgt))
+                rel_insert_rows.append((wid, "derive", single_word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
+        for tgt in sorted(oewn["antonym_edges"].get(wl, ())):
+            if tgt in single_word_to_id and (wid, "ant", tgt) not in existing_rel_keys:
+                existing_rel_keys.add((wid, "ant", tgt))
+                rel_insert_rows.append((wid, "ant", single_word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
+        for tgt in sorted(oewn["syn_edges"].get(wl, ()))[:6]:
+            if tgt in single_word_to_id and (wid, "syn", tgt) not in existing_rel_keys:
+                existing_rel_keys.add((wid, "syn", tgt))
+                rel_insert_rows.append((wid, "syn", single_word_to_id[tgt], tgt, None, "oewn-2026", "CC-BY-4.0"))
+
+    # Variant/typo pointers (reservior -> reservoir, uptodate -> up-to-date)
+    for bad_w, info in KNOWN_VARIANT_ANNOTATIONS.items():
+        canon = info["canonical"]
+        if bad_w in single_word_to_id and canon in single_word_to_id:
+            bwid, cwid = single_word_to_id[bad_w], single_word_to_id[canon]
+            if (bwid, "variant_of", canon) not in existing_rel_keys:
+                existing_rel_keys.add((bwid, "variant_of", canon))
+                rel_insert_rows.append((bwid, "variant_of", cwid, canon, info["note"], "mora-qa", "MORA-INTERNAL"))
+
+    # Collocation links (single word -> phrase target_word_id, cap 12 per word)
+    colloc_per_word: dict[int, int] = collections.Counter()
+    for ph in all_phrases:
+        ph_wl = ph["wl"]
+        ph_wid = phrase_to_id[ph_wl]
+        meaning_zh = ph["defs"][0]["zh"][:80] if ph["defs"] else None
+        for tok in ph_wl.split():
+            if tok in FUNC_WORDS or tok not in single_word_to_id:
+                continue
+            swid = single_word_to_id[tok]
+            if colloc_per_word[swid] >= 12:
+                continue
+            if (swid, "colloc", ph_wl) not in existing_rel_keys:
+                existing_rel_keys.add((swid, "colloc", ph_wl))
+                colloc_per_word[swid] += 1
+                rel_insert_rows.append((swid, "colloc", ph_wid, ph_wl, meaning_zh, "ecdict+oewn", "MIT;CC-BY-4.0"))
+
+    cur.executemany(
+        "INSERT INTO word_relations (word_id, rel_type, target_word_id, target_text, meaning_zh, source, license_tag) VALUES (?,?,?,?,?,?,?);",
+        rel_insert_rows,
+    )
+
+    # 7. Rebuild wordbooks (11 transparent books!) + wordbook_items
+    print("[7/8] Building 11 transparent wordbooks, distractors & FTS5 index...")
+    book_members: dict[str, list[int]] = {spec["id"]: [] for spec in WORDBOOK_SPECS}
+
+    if base_db is not None:
+        # Preserve exact 6,559 legacy kaoyan-cet6 book membership
+        book_members["kaoyan-cet6"] = list(legacy_kaoyan_cet6_ids)
+    else:
+        book_members["kaoyan-cet6"] = [
+            single_word_to_id[wl]
+            for wl in all_single_wls
+            if set(ecdict_words.get(wl, {}).get("tags", ())) & {"cet6", "ky", "cet4"}
+            or wl in MANDATORY_PATCH_WORDS
+        ]
+
+    # Single-word exam books ordered deterministically by freq_rank ascending (0 last), then id
+    def sort_key_wid(wid: int, wl: str) -> tuple[int, int, str]:
+        frq = word_meta[wl]["frq"]
+        return (frq if frq > 0 else 999999, wid, wl)
+
+    single_sorted = sorted(((single_word_to_id[wl], wl) for wl in all_single_wls), key=lambda p: sort_key_wid(p[0], p[1]))
+    typo_set = set(KNOWN_VARIANT_ANNOTATIONS.keys())
+
+    # Preserve existing ky/cet6 memberships faithfully + fill exam books strictly from ECDICT tags
+    for wid, wl in single_sorted:
+        rec = ecdict_words.get(wl)
+        tags = set(rec["tags"]) if rec else set()
+        if base_db is not None and not tags:
+            row_t = cur.execute("SELECT tags FROM words WHERE id = ?;", (wid,)).fetchone()
+            tags = set((row_t[0] or "").split()) if row_t else set()
+
+        if "ky" in tags or wl in MANDATORY_PATCH_WORDS:
+            book_members["ky"].append(wid)
+        if "cet6" in tags:
+            book_members["cet6"].append(wid)
+        if "cet4" in tags and wl not in typo_set:
+            book_members["cet4"].append(wid)
+        if "gk" in tags:
+            book_members["gk"].append(wid)
+        if "zk" in tags:
+            book_members["zk"].append(wid)
+        if "ielts" in tags:
+            book_members["ielts"].append(wid)
+        if "toefl" in tags:
+            book_members["toefl"].append(wid)
+        if "gre" in tags:
+            book_members["gre"].append(wid)
+
+    # Ensure reservoir & up-to-date replace reservior/uptodate inside cet4
+    for bad_w, info in KNOWN_VARIANT_ANNOTATIONS.items():
+        cwid = single_word_to_id.get(info["canonical"])
+        if cwid is not None and cwid not in book_members["cet4"]:
+            book_members["cet4"].append(cwid)
+
+    book_members["phrases-core"] = [phrase_to_id[p["wl"]] for p in core_phrases]
+    book_members["phrases-academic"] = [phrase_to_id[p["wl"]] for p in acad_phrases]
+
+    cur.execute("DELETE FROM wordbooks;")
+    cur.execute("DELETE FROM wordbook_items;")
+    for spec in WORDBOOK_SPECS:
+        bid = spec["id"]
+        ids = book_members[bid]
+        cur.execute(
+            """
+            INSERT INTO wordbooks (
+              id, name, category, source_type, total_count,
+              source, license, year, inclusion_rule, entry_type, recommended_order
+            ) VALUES (?,?,?,?,?,?,?,?,?,?,?);
+            """,
+            (
+                bid, spec["name"], spec["category"], spec["source_type"], len(ids),
+                spec["source"], spec["license"], spec["year"], spec["inclusion_rule"],
+                spec["entry_type"], spec["recommended_order"],
+            ),
+        )
+        cur.executemany(
+            "INSERT INTO wordbook_items (book_id, word_id, ord) VALUES (?,?,?);",
+            [(bid, wid, idx) for idx, wid in enumerate(ids, 1)],
+        )
+
+    # Recompute distractors cleanly for ALL single words
+    cur.execute("DELETE FROM word_distractors;")
+    dist_rows = build_distractors(all_single_wls, single_word_to_id, word_meta, oewn["syn_edges"])
+    cur.executemany(
+        "INSERT INTO word_distractors (word_id, pos, distractor_word_id, rank, tier, score) VALUES (?,?,?,?,?,?);",
         dist_rows,
     )
 
-    # Metadata & Indexes
+    # Rebuild FTS5 index cleanly across ALL single words + phrases
+    cur.execute("DROP TABLE IF EXISTS words_fts;")
+    cur.execute("CREATE VIRTUAL TABLE words_fts USING fts5(word, zh_text, content='');")
+    fts_rows = []
+    for wid, w_text, pj in cur.execute("SELECT id, word, pos_defs_json FROM words ORDER BY id;").fetchall():
+        defs = json.loads(pj)
+        zh_concat = " ".join(d.get("zh", "") for d in defs)
+        fts_rows.append((wid, w_text.lower(), zh_concat))
+    cur.executemany("INSERT INTO words_fts(rowid, word, zh_text) VALUES (?,?,?);", fts_rows)
+
+    # Update meta (preserving audio_pack:* keys)
+    cur.execute("DELETE FROM meta WHERE key NOT LIKE 'audio_pack:%';")
+    total_entries = len(all_single_wls) + len(all_phrases)
     meta_items = [
-        ("schema_version", "1"),
+        ("schema_version", "2"),
         ("built_at_utc", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
-        ("word_count", str(len(vocab_words))),
-        ("licenses", "ECDICT(MIT);OEWN-2026(CC-BY-4.0);CMUdict(BSD-3);Tatoeba(CC-BY-2.0);WikiMatrix(CC-BY-SA-4.0);etymology-db(CC-BY-SA-3.0);MORA-AI"),
+        ("word_count", str(total_entries)),
+        ("single_word_count", str(len(all_single_wls))),
+        ("phrase_count", str(len(all_phrases))),
+        ("wordbook_count", str(len(WORDBOOK_SPECS))),
+        ("freq_stars_rule", FREQ_STARS_RULE),
+        (
+            "licenses",
+            "ECDICT(MIT);OEWN-2026(CC-BY-4.0);CMUdict(BSD-3);Kaikki-Wiktionary(CC-BY-SA-4.0);"
+            "Tatoeba(CC-BY-2.0);WikiMatrix(CC-BY-SA-4.0);etymology-db(CC-BY-SA-3.0);MORA-AI",
+        ),
     ]
-    cur.executemany("INSERT INTO meta VALUES (?,?)", meta_items)
+    cur.executemany("INSERT INTO meta VALUES (?,?);", meta_items)
+    if base_db is None:
+        for k, v in existing_audio_packs:
+            cur.execute("INSERT OR REPLACE INTO meta VALUES (?,?);", (k, v))
 
     cur.executescript(
         """
-        CREATE INDEX idx_words_family ON words(family_root_id);
-        CREATE INDEX idx_words_spread ON words(etym_spread_key);
-        CREATE INDEX idx_words_frq ON words(primary_pos, frq_rank);
-        CREATE INDEX idx_rel_word ON word_relations(word_id, rel_type);
-        CREATE INDEX idx_rel_target ON word_relations(target_word_id) WHERE target_word_id IS NOT NULL;
-        CREATE INDEX idx_ex_word ON word_examples(word_id, is_primary DESC, register_score DESC);
+        CREATE INDEX IF NOT EXISTS idx_words_family ON words(family_root_id);
+        CREATE INDEX IF NOT EXISTS idx_words_spread ON words(etym_spread_key);
+        CREATE INDEX IF NOT EXISTS idx_words_frq ON words(primary_pos, frq_rank);
+        CREATE INDEX IF NOT EXISTS idx_words_type_stars ON words(entry_type, freq_stars);
+        CREATE INDEX IF NOT EXISTS idx_rel_word ON word_relations(word_id, rel_type);
+        CREATE INDEX IF NOT EXISTS idx_rel_target ON word_relations(target_word_id) WHERE target_word_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_ex_word ON word_examples(word_id, is_primary DESC, register_score DESC);
+        CREATE INDEX IF NOT EXISTS idx_en_defs_word ON word_en_defs_sa(word_id, ord);
+        CREATE INDEX IF NOT EXISTS idx_discrim_word ON word_discriminations(word_id);
         """
     )
     conn.commit()
-    cur.execute("VACUUM")
+    cur.execute("VACUUM;")
 
-    print("[7/7] Running post-build SQLite integrity & quality assertions...")
+    print("[8/8] Running SQLite integrity & quality assertions...")
     integrity = cur.execute("PRAGMA integrity_check;").fetchone()[0]
     assert integrity == "ok", f"integrity_check failed: {integrity}"
 
@@ -1209,15 +1471,34 @@ def build_words_db(
     ).fetchone()[0]
     assert bad_cyr == 0, f"Found {bad_cyr} uncleaned Cyrillic schwa characters"
 
-    under_3_dist = cur.execute(
-        """
-        SELECT COUNT(*) FROM words w
-        WHERE (SELECT COUNT(*) FROM word_distractors d WHERE d.word_id = w.id) < 3;
-        """
+    empty_defs_cnt = cur.execute(
+        "SELECT COUNT(*) FROM words WHERE pos_defs_json IS NULL OR pos_defs_json = '' OR pos_defs_json = '[]';"
     ).fetchone()[0]
-    assert under_3_dist == 0, f"{under_3_dist} words have fewer than 3 distractors"
+    assert empty_defs_cnt == 0, f"Found {empty_defs_cnt} empty pos_defs_json rows"
 
-    # Benchmark lookup latencies
+    legacy_max_id = max(legacy_word_to_id.values()) if legacy_word_to_id else 0
+    legacy_miss_ipa_cnt = cur.execute(
+        "SELECT COUNT(*) FROM words WHERE id <= ? AND entry_type = 'word' "
+        "AND (phonetic_us IS NULL OR phonetic_us = '' OR phonetic_uk IS NULL OR phonetic_uk = '');",
+        (legacy_max_id,),
+    ).fetchone()[0]
+    assert legacy_miss_ipa_cnt == 0, f"Found {legacy_miss_ipa_cnt} legacy words missing dual IPA"
+
+    miss_ipa_cnt = cur.execute(
+        "SELECT COUNT(*) FROM words WHERE entry_type = 'word' AND (phonetic_us IS NULL OR phonetic_us = '' OR phonetic_uk IS NULL OR phonetic_uk = '');"
+    ).fetchone()[0]
+    miss_ipa_new_words = [
+        r[0]
+        for r in cur.execute(
+            "SELECT word FROM words WHERE entry_type = 'word' AND (phonetic_us IS NULL OR phonetic_us = '' OR phonetic_uk IS NULL OR phonetic_uk = '') ORDER BY word;"
+        ).fetchall()
+    ]
+
+    under_3_dist = cur.execute(
+        "SELECT COUNT(*) FROM words w WHERE w.entry_type = 'word' AND (SELECT COUNT(*) FROM word_distractors d WHERE d.word_id = w.id) < 3;"
+    ).fetchone()[0]
+    assert under_3_dist == 0, f"{under_3_dist} single words have fewer than 3 distractors"
+
     t0 = time.perf_counter()
     for _ in range(300):
         cur.execute("SELECT * FROM words WHERE word = ?;", ("deposit",)).fetchone()
@@ -1228,33 +1509,87 @@ def build_words_db(
         cur.execute("SELECT rowid FROM words_fts WHERE words_fts MATCH ?;", ("存款",)).fetchall()
     fts_ms = (time.perf_counter() - t0) / 100 * 1000.0
 
+    dual_ipa_words = cur.execute(
+        "SELECT COUNT(*) FROM words WHERE entry_type='word' AND phonetic_us != '' AND phonetic_uk != '';"
+    ).fetchone()[0]
+    en_defs_words = cur.execute(
+        "SELECT COUNT(DISTINCT ed.word_id) FROM word_en_defs_sa ed JOIN words w ON w.id = ed.word_id WHERE w.entry_type='word';"
+    ).fetchone()[0]
+    en_defs_phrases = cur.execute(
+        "SELECT COUNT(DISTINCT ed.word_id) FROM word_en_defs_sa ed JOIN words w ON w.id = ed.word_id WHERE w.entry_type='phrase';"
+    ).fetchone()[0]
+    etym_total = cur.execute("SELECT COUNT(*) FROM word_etymology_sa;").fetchone()[0]
+    etym_agent = cur.execute("SELECT COUNT(*) FROM word_etymology_sa WHERE source='agent';").fetchone()[0]
+    ex_total = cur.execute("SELECT COUNT(*) FROM word_examples;").fetchone()[0]
+    ex_agent = cur.execute("SELECT COUNT(*) FROM word_examples WHERE source='agent';").fetchone()[0]
+    ex_words_cov = cur.execute(
+        "SELECT COUNT(DISTINCT ex.word_id) FROM word_examples ex JOIN words w ON w.id = ex.word_id WHERE w.entry_type='word';"
+    ).fetchone()[0]
+    ex_phrases_cov = cur.execute(
+        "SELECT COUNT(DISTINCT ex.word_id) FROM word_examples ex JOIN words w ON w.id = ex.word_id WHERE w.entry_type='phrase';"
+    ).fetchone()[0]
+    rel_total = cur.execute("SELECT COUNT(*) FROM word_relations;").fetchone()[0]
+    rel_by_type = dict(cur.execute("SELECT rel_type, COUNT(*) FROM word_relations GROUP BY 1;").fetchall())
+    freq_dist = dict(cur.execute("SELECT freq_stars, COUNT(*) FROM words WHERE entry_type='word' GROUP BY 1 ORDER BY 1;").fetchall())
+    discrim_words = cur.execute("SELECT COUNT(DISTINCT word_id) FROM word_discriminations;").fetchone()[0]
+
     spot = {}
-    for sw in ("deposit", "subject", "credit", "present", "compromise"):
+    for sw in ("deposit", "subject", "credit", "present", "compromise", "laptop", "reservior", "account for"):
         r = cur.execute(
-            "SELECT id, word, phonetic_us, phonetic_uk, syllable_display, syllable_source, primary_pos, etym_spread_key FROM words WHERE word = ?;",
+            "SELECT id, word, entry_type, freq_stars, phonetic_us, phonetic_uk, syllable_display, primary_pos, etym_spread_key "
+            "FROM words WHERE word = ?;",
             (sw,),
         ).fetchone()
-        spot[sw] = dict(zip(("id", "word", "phonetic_us", "phonetic_uk", "syllable_display", "syllable_source", "primary_pos", "etym_spread_key"), r)) if r else None
+        spot[sw] = dict(zip(("id", "word", "entry_type", "freq_stars", "phonetic_us", "phonetic_uk", "syllable_display", "primary_pos", "etym_spread_key"), r)) if r else None
 
     conn.close()
     tmp_path.replace(db_path)
 
     report = {
+        "schema_version": 2,
+        "mode": "upgrade" if base_db is not None else "fresh",
+        "base_db": str(base_db) if base_db is not None else None,
         "db_path": str(db_path),
         "db_size_mb": round(db_path.stat().st_size / (1024 * 1024), 2),
         "elapsed_s": round(time.perf_counter() - t_start, 2),
-        "word_count": len(vocab_words),
-        "wordbooks": {"kaoyan-cet6": len(combined_ids), "ky": len(ky_ids), "cet6": len(cet6_ids)},
-        "dual_ipa_count": dual_ipa_count,
-        "relations_count": len(rel_rows),
-        "etymology_sa_count": len(etym_rows),
-        "examples_rows_count": len(ex_rows),
-        "examples_words_covered": len(examples_by_word),
-        "examples_hq_words_covered": hq_example_words,
-        "examples_hq_gap_count": len(vocab_words) - hq_example_words,
+        "total_entries": total_entries,
+        "word_count": len(all_single_wls),
+        "phrase_count": len(all_phrases),
+        "legacy_words_preserved": len(legacy_word_to_id),
+        "empty_defs_fixed": empty_defs_fixed,
+        "missing_ipa_fixed": dual_ipa_single_fixed,
+        "dual_ipa_count": dual_ipa_words,
+        "wordbooks": {bid: len(book_members[bid]) for bid in (s["id"] for s in WORDBOOK_SPECS)},
+        "wordbooks_count": len(WORDBOOK_SPECS),
+        "word_en_defs_sa_rows": len(en_defs_rows),
+        "word_en_defs_sa_words_covered": en_defs_words,
+        "word_en_defs_sa_phrases_covered": en_defs_phrases,
+        "word_discriminations_rows": len(discrim_rows),
+        "word_discriminations_words_covered": discrim_words,
+        "word_roots_rows": len(wordroots_rows),
+        "relations_count": rel_total,
+        "relations_by_type": rel_by_type,
+        "etymology_sa_count": etym_total,
+        "etymology_agent_count": etym_agent,
+        "etymology_pending_zh_chain_words": len(all_single_wls) - etym_agent,
+        "examples_rows_count": ex_total,
+        "examples_agent_count": ex_agent,
+        "examples_words_covered": ex_words_cov,
+        "examples_phrases_covered": ex_phrases_cov,
         "distractor_rows_count": len(dist_rows),
         "words_with_lt3_distractors": under_3_dist,
+        "empty_pos_defs_remaining": empty_defs_cnt,
+        "legacy_missing_dual_ipa_remaining": legacy_miss_ipa_cnt,
+        "missing_dual_ipa_remaining": miss_ipa_cnt,
+        "missing_dual_ipa_new_words": miss_ipa_new_words,
         "cyrillic_schwa_remaining": bad_cyr,
+        "freq_stars_rule": FREQ_STARS_RULE,
+        "freq_stars_words_dist": freq_dist,
+        "rejected_sources": [
+            "kylebing (excluded per AGENTS.md red line)",
+            "kajweb (excluded per AGENTS.md red line)",
+            "mahavivo (rejected: README states Kingsoft Ciba 2003, OALD8, and scraped COCA defs)",
+        ],
         "avg_point_lookup_ms": round(point_ms, 4),
         "avg_fts_lookup_ms": round(fts_ms, 4),
         "spot_check": spot,
@@ -1264,15 +1599,26 @@ def build_words_db(
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Build Mora read-only words.db from legal open-source datasets.")
+    ap = argparse.ArgumentParser(description="Build or incrementally upgrade Mora read-only words.db (v2).")
     ap.add_argument("--data-dir", type=pathlib.Path, default=DEFAULT_DATA_DIR)
     ap.add_argument("--kaikki-cache", type=pathlib.Path, default=DEFAULT_KAIKKI_CACHE)
     ap.add_argument("--out-dir", type=pathlib.Path, default=DEFAULT_OUT_DIR)
+    ap.add_argument("--base-db", type=pathlib.Path, default=None, help="Existing words.db to upgrade while keeping 100% of existing IDs.")
     ap.add_argument("--syllable-overrides", type=pathlib.Path, default=None)
+    ap.add_argument("--core-phrases-limit", type=int, default=600)
+    ap.add_argument("--academic-phrases-limit", type=int, default=800)
     args = ap.parse_args()
 
-    rep = build_words_db(args.data_dir, args.out_dir, args.kaikki_cache, args.syllable_overrides)
-    print("\n=== words.db Build Complete ===")
+    rep = build_or_upgrade_words_db(
+        args.data_dir,
+        args.out_dir,
+        args.kaikki_cache,
+        base_db=args.base_db,
+        overrides_path=args.syllable_overrides,
+        core_phrases_limit=args.core_phrases_limit,
+        academic_phrases_limit=args.academic_phrases_limit,
+    )
+    print("\n=== words.db v2 Build Complete ===")
     print(json.dumps(rep, ensure_ascii=False, indent=2))
     return 0
 

@@ -23,14 +23,29 @@ DEFAULT_DB = pathlib.Path(r"D:\MoraData\words.db")
 DEFAULT_QUEUE_DIR = pathlib.Path(r"D:\MoraData\enrich-queue")
 
 
-def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int = 20, top_poly_limit: int = 1000) -> dict[str, Any]:
+def export_queue(
+    db_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    shard_size: int = 20,
+    top_poly_limit: int = 1000,
+    include_phrases: bool = False,
+) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     conn.row_factory = sqlite3.Row
 
+    # Backward-compatible detection for words.db v2 entry_type & word_en_defs_sa
+    w_cols = {r[1] for r in conn.execute("PRAGMA table_info(words);").fetchall()}
+    has_entry_type = "entry_type" in w_cols
+    has_en_defs = (
+        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='word_en_defs_sa';").fetchone()
+        is not None
+    )
+    type_filter = "" if (include_phrases or not has_entry_type) else "AND w.entry_type = 'word'"
+
     # Priority 1: words missing any HQ bilingual example (register_score >= 65 or no example at all)
     gap_rows = conn.execute(
-        """
+        f"""
         SELECT w.id, w.word, w.primary_pos, w.pos_defs_json, w.exchange_json, w.frq_rank, w.tags,
                e.origin_lang, e.raw_etymology_en, e.morphemes_json
         FROM words w
@@ -39,6 +54,7 @@ def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int =
           SELECT 1 FROM word_examples ex
           WHERE ex.word_id = w.id AND (ex.source = 'agent' OR ex.register_score >= 65.0)
         )
+        {type_filter}
         ORDER BY CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END, w.id
         """
     ).fetchall()
@@ -47,12 +63,13 @@ def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int =
 
     # Priority 2: Top high-freq / multi-POS words missing Chinese 3-stage etymology_chain_json
     poly_rows = conn.execute(
-        """
+        f"""
         SELECT w.id, w.word, w.primary_pos, w.pos_defs_json, w.exchange_json, w.frq_rank, w.tags,
                e.origin_lang, e.raw_etymology_en, e.morphemes_json
         FROM words w
         LEFT JOIN word_etymology_sa e ON e.word_id = w.id
         WHERE (e.etymology_chain_json IS NULL OR e.etymology_chain_json = '')
+        {type_filter}
         ORDER BY
           CASE WHEN length(w.pos_defs_json) > 120 THEN 0 ELSE 1 END,
           CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END,
@@ -62,13 +79,31 @@ def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int =
         (top_poly_limit + len(gap_ids),),
     ).fetchall()
     poly_filtered = [r for r in poly_rows if r["id"] not in gap_ids][:top_poly_limit]
+
+    en_defs_map: dict[int, list[dict[str, Any]]] = {}
+    if has_en_defs:
+        for wid_r, pos_r, def_r, reg_r in conn.execute(
+            "SELECT word_id, pos, def_en, register FROM word_en_defs_sa ORDER BY word_id, ord;"
+        ).fetchall():
+            lst = en_defs_map.setdefault(int(wid_r), [])
+            if len(lst) < 2:
+                lst.append({"pos": pos_r, "def_en": def_r, "register": reg_r})
+
+    total_pending_etym = conn.execute(
+        f"""
+        SELECT COUNT(*) FROM words w
+        LEFT JOIN word_etymology_sa e ON e.word_id = w.id
+        WHERE (e.etymology_chain_json IS NULL OR e.etymology_chain_json = '')
+        {type_filter}
+        """
+    ).fetchone()[0]
     conn.close()
 
     def row_to_anchor(r: sqlite3.Row, group: str) -> dict[str, Any]:
         ex_dict = json.loads(r["exchange_json"]) if r["exchange_json"] else {}
         exchange_flat = "/".join(f"{k}:{v}" for k, vs in ex_dict.items() for v in vs)
         raw_etym = r["raw_etymology_en"] or ""
-        return {
+        anc = {
             "word": r["word"],
             "word_id": f"b:{r['id']}",
             "group": group,
@@ -82,6 +117,9 @@ def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int =
             "etymology_db_edge_count": 1 if raw_etym else 0,
             "morphemes_hint": json.loads(r["morphemes_json"]) if r["morphemes_json"] else [],
         }
+        if has_en_defs:
+            anc["en_defs_hint"] = en_defs_map.get(int(r["id"]), [])
+        return anc
 
     def write_shards(rows: list[sqlite3.Row], group: str, prefix: str) -> list[str]:
         shard_files: list[str] = []
@@ -100,6 +138,10 @@ def export_queue(db_path: pathlib.Path, out_dir: pathlib.Path, shard_size: int =
     manifest = {
         "db_path": str(db_path),
         "shard_size": shard_size,
+        "has_entry_type": has_entry_type,
+        "has_word_en_defs_sa": has_en_defs,
+        "include_phrases": include_phrases,
+        "total_pending_etymology_chain": total_pending_etym,
         "p1_example_gap": {"word_count": len(gap_rows), "shards": len(gap_shards), "files": gap_shards},
         "p2_polysemy_top": {"word_count": len(poly_filtered), "shards": len(poly_shards), "files": poly_shards},
     }
@@ -269,6 +311,7 @@ def main() -> int:
     p_exp.add_argument("--out-dir", type=pathlib.Path, default=DEFAULT_QUEUE_DIR)
     p_exp.add_argument("--shard-size", type=int, default=20)
     p_exp.add_argument("--top-poly-limit", type=int, default=1000)
+    p_exp.add_argument("--include-phrases", action="store_true")
 
     p_mrg = sub.add_parser("merge")
     p_mrg.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
@@ -277,9 +320,12 @@ def main() -> int:
 
     args = ap.parse_args()
     if args.cmd == "export-queue":
-        res = export_queue(args.db, args.out_dir, args.shard_size, args.top_poly_limit)
+        res = export_queue(args.db, args.out_dir, args.shard_size, args.top_poly_limit, args.include_phrases)
         print(json.dumps({
             "db_path": res["db_path"],
+            "has_entry_type": res["has_entry_type"],
+            "has_word_en_defs_sa": res["has_word_en_defs_sa"],
+            "total_pending_etymology_chain": res["total_pending_etymology_chain"],
             "p1_example_gap_words": res["p1_example_gap"]["word_count"],
             "p1_shards": res["p1_example_gap"]["shards"],
             "p2_polysemy_top_words": res["p2_polysemy_top"]["word_count"],
