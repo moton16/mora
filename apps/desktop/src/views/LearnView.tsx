@@ -1,5 +1,13 @@
 import { getCurrentLearnWord } from '@mora/core/machine';
-import { ArrowLeft, Headphones, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Headphones,
+  Lightbulb,
+  MoreHorizontal,
+  PenTool,
+  Star,
+  Volume2,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
@@ -37,11 +45,15 @@ export function LearnView({ isCompact }: LearnViewProps) {
   const {
     learnSession,
     notesById,
+    noteSaveStateById,
     derivationStatuses,
     lastToast,
     dispatchLearn,
     startLearnSession,
+    toggleStarWord,
     setWordNote,
+    flushWordNote,
+    adoptAgentNote,
     toggleMasterDerivation,
     clearToast,
   } = studyState;
@@ -66,9 +78,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
   useEffect(() => {
     return () => {
       clearPendingChoiceTimer();
+      void flushWordNote();
       stopDesktopAudio();
     };
-  }, [clearPendingChoiceTimer]);
+  }, [clearPendingChoiceTimer, flushWordNote]);
 
   useEffect(() => {
     if (!lastToast) return;
@@ -77,18 +90,20 @@ export function LearnView({ isCompact }: LearnViewProps) {
   }, [lastToast, clearToast]);
 
   const currentItem = getCurrentLearnWord(learnSession);
-  const current = currentItem
-    ? findStudyWordById(studyState.wordsById, currentItem.wordId)
-    : findStudyWordById(studyState.wordsById, 'b:1042');
-  const liveStats = getLiveCardMemoryStats(studyState, current);
+  const current = currentItem ? findStudyWordById(studyState.wordsById, currentItem.wordId) : null;
+  const fallbackWord = current ?? studyState.words[0] ?? null;
+  const liveStats = fallbackWord ? getLiveCardMemoryStats(studyState, fallbackWord) : null;
   const liveWord = useMemo(
-    () => ({
-      ...current,
-      stabilityDays: liveStats.stabilityDays,
-      retrievability: liveStats.retrievability,
-      nextIntervalDays: liveStats.nextIntervalDays,
-    }),
-    [current, liveStats.stabilityDays, liveStats.retrievability, liveStats.nextIntervalDays],
+    () =>
+      fallbackWord && liveStats
+        ? {
+            ...fallbackWord,
+            stabilityDays: liveStats.stabilityDays,
+            retrievability: liveStats.retrievability,
+            nextIntervalDays: liveStats.nextIntervalDays,
+          }
+        : null,
+    [fallbackWord, liveStats],
   );
 
   const stage = currentItem?.stage ?? 1;
@@ -101,11 +116,14 @@ export function LearnView({ isCompact }: LearnViewProps) {
       : learnSession.pendingOutcome === 'fail'
         ? 'miss'
         : null;
-  const noteValue = notesById[current.id] ?? current.noteMd;
+  const noteValue = fallbackWord ? (notesById[fallbackWord.id] ?? fallbackWord.noteMd) : '';
   const completedInGroup = learnSession.graduatedCount + learnSession.masteredCount;
   const cardKey = currentItem
     ? `${currentItem.wordId}-${currentItem.stage}-${currentItem.attempts}`
     : 'summary';
+  const isStarred = fallbackWord
+    ? Boolean(studyState.cardsById[fallbackWord.id]?.is_starred)
+    : false;
 
   useEffect(() => {
     if (!cardKey) return;
@@ -115,7 +133,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
   // Auto-pronounce new prompt card when enabled
   useEffect(() => {
-    if (learnSession.status !== 'active' || !currentItem || revealed) return;
+    if (learnSession.status !== 'active' || !currentItem || !current || revealed) return;
     if (!autoPlayAudio) return;
     if (autoSpokeKeyRef.current === cardKey) return;
     autoSpokeKeyRef.current = cardKey;
@@ -124,16 +142,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
       targetType: 'word',
       targetId: current.numericId,
     });
-  }, [
-    learnSession.status,
-    currentItem,
-    revealed,
-    autoPlayAudio,
-    cardKey,
-    current.word,
-    current.numericId,
-    accentMode,
-  ]);
+  }, [learnSession.status, currentItem, current, revealed, autoPlayAudio, cardKey, accentMode]);
 
   // Calm completion chime
   useEffect(() => {
@@ -148,7 +157,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
   // Map @mora/core shuffled choices back to POS metadata for Stage 1 display
   const stageChoices = useMemo(() => {
-    if (!currentItem) return [];
+    if (!currentItem || !current) return [];
     return currentItem.shuffledChoices.map((c) => {
       const orig = current.distractors.find((d) => d.id === c.id);
       return {
@@ -170,9 +179,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
   }, [pendingChoiceId, clearPendingChoiceTimer, dispatchLearn]);
 
   const handleContinue = useCallback(() => {
+    if (current) void flushWordNote(current.id);
     dispatchLearn({ type: 'NEXT' });
     setAuxTab('colloc');
-  }, [dispatchLearn]);
+  }, [current, flushWordNote, dispatchLearn]);
 
   const handlePickOption = useCallback(
     (optionId: string) => {
@@ -270,10 +280,12 @@ export function LearnView({ isCompact }: LearnViewProps) {
         }
       },
       onQ: () => {
+        if (!current) return;
         setSpeakPulse((n) => n + 1);
         speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId });
       },
       onW: () => {
+        if (!current) return;
         setSpeakPulse((n) => n + 1);
         speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId });
       },
@@ -296,6 +308,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
         } else if (scratchpadOpen) {
           setScratchpadOpen(false);
         } else {
+          void flushWordNote();
           stopDesktopAudio();
           setRoute('home');
         }
@@ -306,10 +319,10 @@ export function LearnView({ isCompact }: LearnViewProps) {
       stage,
       revealed,
       stageChoices,
-      current.word,
-      current.numericId,
+      current,
       soundEffectsEnabled,
       flushPendingChoice,
+      flushWordNote,
       handlePickOption,
       handleStageJudgment,
       handleContinue,
@@ -355,7 +368,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
     }
   }
 
-  if (learnSession.status === 'summary' || !currentItem) {
+  if (learnSession.status === 'summary' || !currentItem || !current || !liveWord) {
     return (
       <div className="mora-study-page">
         <header className="mora-study-topbar">
@@ -377,9 +390,13 @@ export function LearnView({ isCompact }: LearnViewProps) {
         <div className="mora-study-scroll">
           <div className="mora-study-canvas is-front mora-card-enter">
             <section className="mora-surface-card mora-sentence-prompt-card">
-              <div className="mora-home-progress-label">本组新学已完成</div>
+              <div className="mora-home-progress-label">
+                {learnSession.totalCount === 0 ? '暂无新词可学' : '本组新学已完成'}
+              </div>
               <p className="mora-home-status">
-                学会 {learnSession.graduatedCount} 个，标熟 {learnSession.masteredCount} 个。
+                {learnSession.totalCount === 0
+                  ? '当前词书已无未学词条，可切换词书或在内容页管理词本。'
+                  : `学会 ${learnSession.graduatedCount} 个，标熟 ${learnSession.masteredCount} 个。`}
               </p>
             </section>
           </div>
@@ -396,7 +413,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
               className="mora-bar-action"
               onClick={() => {
                 autoSpokeKeyRef.current = null;
-                startLearnSession();
+                void startLearnSession();
                 setAuxTab('colloc');
               }}
             >
@@ -430,6 +447,34 @@ export function LearnView({ isCompact }: LearnViewProps) {
         </div>
 
         <div className="mora-study-topbar-right">
+          {revealed && (
+            <button
+              type="button"
+              className="mora-icon-btn"
+              onClick={() => {
+                setSpeakPulse((n) => n + 1);
+                speakWordSample(current.word, accentMode, {
+                  targetType: 'word',
+                  targetId: current.numericId,
+                });
+              }}
+              title="重听发音"
+              aria-label="重听发音"
+            >
+              <Volume2 size={16} strokeWidth={1.7} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`mora-icon-btn ${isStarred ? 'is-active' : ''}`}
+            onClick={() => toggleStarWord(current.id)}
+            title={isStarred ? '移出生词本' : '收藏到生词本'}
+            aria-label={isStarred ? '移出生词本' : '收藏到生词本'}
+          >
+            <Star size={16} strokeWidth={1.7} className={isStarred ? 'mora-star-filled' : ''} />
+          </button>
+
           <button
             type="button"
             className={`mora-icon-btn ${blindListening ? 'is-active' : ''}`}
@@ -534,6 +579,8 @@ export function LearnView({ isCompact }: LearnViewProps) {
           <WordDisplay
             word={current.word}
             wordNumericId={current.numericId}
+            entryType={current.entryType}
+            freqStars={current.freqStars}
             syllables={current.syllables}
             phoneticUs={current.phoneticUs}
             phoneticUk={current.phoneticUk}
@@ -637,6 +684,9 @@ export function LearnView({ isCompact }: LearnViewProps) {
                 onTabChange={setAuxTab}
                 noteValue={noteValue}
                 onNoteChange={(val) => setWordNote(current.id, val)}
+                noteSaveState={noteSaveStateById[current.id]}
+                onNoteBlur={() => void flushWordNote(current.id)}
+                onAdoptAgentNote={(md) => adoptAgentNote(current.id, md)}
                 derivationStatuses={derivationStatuses}
                 onToggleMasterDerivation={toggleMasterDerivation}
               />

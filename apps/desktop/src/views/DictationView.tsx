@@ -1,5 +1,6 @@
 import {
   createDictationSession,
+  diffSpelling,
   getCurrentDictationEntry,
   getDictationSummary,
   reduceDictationSession,
@@ -71,10 +72,23 @@ export function DictationView({ isCompact }: DictationViewProps) {
   const drawingRef = useRef(false);
   const lastPtRef = useRef<{ x: number; y: number } | null>(null);
 
-  const cohort = useMemo(
-    () => pickDictationCohort(study.words, study.cardsById, batchIndex),
-    [study.words, study.cardsById, batchIndex],
+  // Lock cohort snapshot per batchIndex so background sync updates to cardsById never wipe canvas!
+  const [cohort, setCohort] = useState<PreviewWordCard[]>(() =>
+    pickDictationCohort(study.words, study.cardsById, 0),
   );
+  const cohortBatchRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (cohortBatchRef.current !== batchIndex || cohort.length === 0) {
+      cohortBatchRef.current = batchIndex;
+      const latest = useMoraStudyStore.getState();
+      const next = pickDictationCohort(latest.words, latest.cardsById, batchIndex);
+      if (next.length > 0) {
+        setCohort(next);
+      }
+    }
+  }, [batchIndex, cohort.length]);
+
   const cohortById = useMemo(() => {
     const map: Record<string, PreviewWordCard> = {};
     for (const w of cohort) map[w.id] = w;
@@ -487,6 +501,11 @@ export function DictationView({ isCompact }: DictationViewProps) {
                 {session.items.map((item, idx) => {
                   const w = cohortById[item.wordId];
                   if (!w) return null;
+                  const typed = typedDrafts[item.wordId] ?? '';
+                  const spellingDiff =
+                    inputMode === 'keyboard' && typed.trim().length > 0
+                      ? diffSpelling(typed, w.word)
+                      : null;
                   return (
                     <div key={item.wordId} className="mora-dictation-check-row">
                       <button
@@ -503,6 +522,25 @@ export function DictationView({ isCompact }: DictationViewProps) {
                         <div>
                           <strong>{w.word}</strong>
                           <span className="mora-dictation-check-zh">{w.defs[0]?.zh ?? ''}</span>
+                          {spellingDiff && (
+                            <div className="mora-spell-diff" role="img" aria-label="拼写比对结果">
+                              {spellingDiff.segments.map((seg, sIdx) => {
+                                const display =
+                                  seg.kind === 'missing'
+                                    ? seg.expected
+                                    : seg.actual || seg.expected;
+                                const segKey = `${seg.kind}-${seg.expected}-${seg.actual}-${sIdx > 0 ? 'b' : 'a'}`;
+                                return (
+                                  <span key={segKey} className={`mora-diff-seg is-${seg.kind}`}>
+                                    {display}
+                                  </span>
+                                );
+                              })}
+                              <span className="mora-diff-badge">
+                                {spellingDiff.isExactMatch ? '完全匹配' : '有差异'}
+                              </span>
+                            </div>
+                          )}
                         </div>
                       </button>
 

@@ -15,6 +15,7 @@ export interface HotkeyHandlers {
   onP?: () => void;
   onEsc?: () => void;
   onQuestion?: () => void;
+  onLookup?: () => void;
 }
 
 function isEditableElement(el: Element | null): boolean {
@@ -31,7 +32,20 @@ function isEditableElement(el: Element | null): boolean {
 export function useMoraHotkeys(handlers: HotkeyHandlers, modalLocked = false): void {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.repeat || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) {
+      if (e.repeat || e.isComposing) {
+        return;
+      }
+
+      // Allow Ctrl/Cmd+K global lookup even from non-IME focus (unless modal-locked without lookup handler)
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 'k') {
+        if (handlers.onLookup) {
+          e.preventDefault();
+          handlers.onLookup();
+        }
+        return;
+      }
+
+      if (e.ctrlKey || e.metaKey || e.altKey) {
         return;
       }
 

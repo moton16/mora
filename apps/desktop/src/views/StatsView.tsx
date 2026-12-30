@@ -49,12 +49,19 @@ export function StatsView() {
         days: 14,
         includeNewCards,
         settings: {
-          dailyNewGoal: 20,
-          dailyReviewCap: 80,
+          dailyNewGoal: study.dailyNewGoal,
+          dailyReviewCap: study.dailyReviewCap,
           desiredRetention: study.desiredRetention,
         },
       }),
-    [study.cardsById, nowMs, includeNewCards, study.desiredRetention],
+    [
+      study.cardsById,
+      nowMs,
+      includeNewCards,
+      study.desiredRetention,
+      study.dailyNewGoal,
+      study.dailyReviewCap,
+    ],
   );
 
   const masteredCount = useMemo(
@@ -230,7 +237,7 @@ export function StatsView() {
 
           <div className="mora-forecast-chart-wrap">
             <span className="mora-forecast-cap-tag" aria-hidden="true">
-              日上限 {forecast.days[0]?.effectiveCap ?? 80}
+              日上限 {forecast.days[0]?.effectiveCap ?? study.dailyReviewCap}
             </span>
             <div
               className="mora-forecast-cap-line"

@@ -1,10 +1,20 @@
 import { type DbExecutor, initializeUserDb, type SqlStatement } from '@mora/core/db';
 import {
   type DeviceId,
+  detectWordEntryType,
+  type FreqStars,
   type GlobalWordId,
+  type KnownWordLookupEntry,
   makeBuiltinWordId,
+  makeCustomWordId,
+  normalizeLemma,
   parseBuiltinWordId,
+  parseCustomWordId,
+  resolveWordMeaningFallback,
   sha256Hex,
+  splitDualWordNotes,
+  type WordEnDef,
+  type WordNoteRecord,
 } from '@mora/core/domain';
 import {
   DAY_MS,
@@ -13,22 +23,34 @@ import {
   type MoraFsrsCard,
   type ReviewLogRecord,
   type ReviewRating,
+  type WordOrder,
 } from '@mora/core/fsrs';
 import {
   generateUuidV7,
   type HlcClock,
+  type MoraUserSettings,
   parseHlc,
+  type ReducedSettingEntry,
+  resolveTypedUserSettings,
   revertAuditOperation,
   SYNC_PROTOCOL_VERSION,
   type SyncEventEnvelope,
 } from '@mora/core/sync';
-import type { PreviewWordCard, RelatedWordItem, WordBookOption } from '../data/sampleWords.ts';
+import type {
+  AgentNoteItem,
+  PreviewWordCard,
+  RelatedWordItem,
+  WordBookOption,
+  WordEnDefItem,
+} from '../data/sampleWords.ts';
 import { setDesktopAudioWordsDb } from './audioPlayer.ts';
 import {
   isTauriRuntime,
   type TauriAudioPackInfo,
+  type TauriDataDirInfo,
   type TauriDbInfo,
   tauriDbInfo,
+  tauriGetDataDirInfo,
   tauriListAudioPacks,
 } from './tauriBridge.ts';
 import { TauriDbExecutor } from './tauriDbExecutor.ts';
@@ -56,6 +78,7 @@ export interface DesktopAuditLogItem {
 
 export interface DesktopRuntimeHandles {
   info: TauriDbInfo;
+  dataDirInfo: TauriDataDirInfo;
   userDb: DbExecutor;
   wordsDb: DbExecutor | null;
   deviceId: DeviceId;
@@ -66,12 +89,83 @@ export interface DesktopUserSnapshot {
   cardsById: Record<string, MoraFsrsCard>;
   reviewLogs: ReviewLogRecord[];
   notesById: Record<string, string>;
+  agentNotesById: Record<string, AgentNoteItem[]>;
   articles: DesktopArticleItem[];
   auditLogs: DesktopAuditLogItem[];
   settingsMap: Record<string, unknown>;
+  typedSettings: MoraUserSettings;
   hlcSeq: number;
   maxHlc: string | null;
   dataVersion: number;
+}
+
+interface WordsDbSchemaCaps {
+  hasDomainNotesJson: boolean;
+  hasEntryType: boolean;
+  hasFreqStars: boolean;
+  hasWordbookMeta: boolean;
+  hasEnDefsSa: boolean;
+  hasDiscriminations: boolean;
+}
+
+let cachedWordsCaps: { db: DbExecutor | null; caps: WordsDbSchemaCaps } = {
+  db: null,
+  caps: {
+    hasDomainNotesJson: false,
+    hasEntryType: false,
+    hasFreqStars: false,
+    hasWordbookMeta: false,
+    hasEnDefsSa: false,
+    hasDiscriminations: false,
+  },
+};
+
+export async function probeWordsDbSchema(wordsDb: DbExecutor): Promise<WordsDbSchemaCaps> {
+  if (cachedWordsCaps.db === wordsDb) return cachedWordsCaps.caps;
+  const caps: WordsDbSchemaCaps = {
+    hasDomainNotesJson: false,
+    hasEntryType: false,
+    hasFreqStars: false,
+    hasWordbookMeta: false,
+    hasEnDefsSa: false,
+    hasDiscriminations: false,
+  };
+  try {
+    const wordCols = await wordsDb.query<{ name: string }>(`PRAGMA table_info(words);`);
+    const wNames = new Set(wordCols.map((c) => c.name));
+    caps.hasDomainNotesJson = wNames.has('domain_notes_json');
+    caps.hasEntryType = wNames.has('entry_type');
+    caps.hasFreqStars = wNames.has('freq_stars');
+
+    const wbCols = await wordsDb.query<{ name: string }>(`PRAGMA table_info(wordbooks);`);
+    const wbNames = new Set(wbCols.map((c) => c.name));
+    caps.hasWordbookMeta = wbNames.has('source') && wbNames.has('license');
+
+    const tables = await wordsDb.query<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('word_en_defs_sa', 'word_discriminations');`,
+    );
+    const tNames = new Set(tables.map((t) => t.name));
+    caps.hasEnDefsSa = tNames.has('word_en_defs_sa');
+    caps.hasDiscriminations = tNames.has('word_discriminations');
+  } catch {
+    // keep conservative defaults for older or partial words.db
+  }
+  cachedWordsCaps = { db: wordsDb, caps };
+  return caps;
+}
+
+export function resetWordsDbSchemaCache(): void {
+  cachedWordsCaps = {
+    db: null,
+    caps: {
+      hasDomainNotesJson: false,
+      hasEntryType: false,
+      hasFreqStars: false,
+      hasWordbookMeta: false,
+      hasEnDefsSa: false,
+      hasDiscriminations: false,
+    },
+  };
 }
 
 interface RawWordRow {
@@ -82,8 +176,21 @@ interface RawWordRow {
   syllable_display: string;
   primary_pos: string | null;
   pos_defs_json: string;
+  domain_notes_json?: string | null;
+  entry_type?: string | null;
+  freq_stars?: number | null;
   family_root_id: string | null;
   etym_spread_key: string | null;
+}
+
+interface RawCustomWordRow {
+  word_id: string;
+  word: string;
+  norm_lemma: string;
+  phonetic_us: string | null;
+  phonetic_uk: string | null;
+  syllable_display: string | null;
+  pos_defs_json: string;
 }
 
 interface RawExampleRow {
@@ -100,6 +207,7 @@ interface RawDistractorRow {
   word: string;
   primary_pos: string | null;
   pos_defs_json: string;
+  domain_notes_json?: string | null;
   rank: number;
 }
 
@@ -121,6 +229,21 @@ interface RawRelationRow {
   target_defs_json: string | null;
 }
 
+interface RawEnDefRow {
+  word_id: number;
+  pos: string | null;
+  def_en: string;
+  register: string | null;
+  source: string;
+  license: string;
+}
+
+interface RawDiscrimRow {
+  word_id: number;
+  head_words: string;
+  content_zh: string;
+}
+
 function generateDesktopDeviceId(): DeviceId {
   const bytes = new Uint8Array(4);
   if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
@@ -136,21 +259,44 @@ function generateDesktopDeviceId(): DeviceId {
   return `win-${hex}` as DeviceId;
 }
 
+function toFreqStars(raw: number | null | undefined): FreqStars | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  const rounded = Math.round(raw);
+  if (rounded < 1 || rounded > 5) return null;
+  return rounded as FreqStars;
+}
+
 /**
- * Opens Tauri SQLite connections (`user.db` + read-only `words.db`), applies v1 DDL,
- * and ensures a stable `device_id` is registered.
+ * Opens Tauri SQLite connections (`user.db` + optional read-only `words.db`),
+ * applies v1 DDL, and resolves data directory status without fabricating sample data.
  */
 export async function bootstrapDesktopDatabases(): Promise<DesktopRuntimeHandles | null> {
   if (!isTauriRuntime()) return null;
 
+  resetWordsDbSchemaCache();
+  const dataDirInfo = await tauriGetDataDirInfo();
   const info = await tauriDbInfo();
   const userDb = new TauriDbExecutor('user');
   const wordsDb = info.wordsAvailable ? new TauriDbExecutor('words') : null;
 
+  if (dataDirInfo.needsSetup) {
+    setDesktopAudioWordsDb(null);
+    return {
+      info,
+      dataDirInfo,
+      userDb,
+      wordsDb: null,
+      deviceId: generateDesktopDeviceId(),
+      audioPacks: [],
+    };
+  }
+
   await initializeUserDb(userDb);
   setDesktopAudioWordsDb(wordsDb);
+  if (wordsDb) {
+    await probeWordsDbSchema(wordsDb);
+  }
 
-  // Resolve or persist stable desktop device_id
   let deviceId: DeviceId;
   const savedDev = await userDb.queryOne<{ value_json: string }>(
     `SELECT value_json FROM user_settings WHERE key = 'desktop_device_id' AND deleted_at IS NULL;`,
@@ -186,6 +332,7 @@ export async function bootstrapDesktopDatabases(): Promise<DesktopRuntimeHandles
 
   return {
     info,
+    dataDirInfo,
     userDb,
     wordsDb,
     deviceId,
@@ -204,11 +351,24 @@ export async function loadWordbooksFromDb(
   const books: WordBookOption[] = [];
 
   if (wordsDb) {
+    const caps = await probeWordsDbSchema(wordsDb);
+    const metaSelect = caps.hasWordbookMeta
+      ? ', source, license, year, inclusion_rule, entry_type, recommended_order'
+      : '';
+    const orderSql = caps.hasWordbookMeta
+      ? 'ORDER BY COALESCE(recommended_order, 100) ASC, total_count DESC'
+      : 'ORDER BY total_count DESC';
     const builtinBooks = await wordsDb.query<{
       id: string;
       name: string;
       total_count: number;
-    }>(`SELECT id, name, total_count FROM wordbooks ORDER BY total_count DESC;`);
+      source?: string | null;
+      license?: string | null;
+      year?: number | null;
+      inclusion_rule?: string | null;
+      entry_type?: string | null;
+      recommended_order?: number | null;
+    }>(`SELECT id, name, total_count${metaSelect} FROM wordbooks ${orderSql};`);
 
     for (const b of builtinBooks) {
       let learned = 0;
@@ -226,6 +386,13 @@ export async function loadWordbooksFromDb(
         name: b.name,
         learned,
         total: b.total_count,
+        source: b.source ?? undefined,
+        license: b.license ?? undefined,
+        year: b.year ?? undefined,
+        inclusionRule: b.inclusion_rule ?? undefined,
+        entryType: b.entry_type === 'phrase' ? 'phrase' : 'word',
+        sourceType: 'builtin',
+        recommendedOrder: b.recommended_order ?? 100,
       });
     }
   }
@@ -233,13 +400,15 @@ export async function loadWordbooksFromDb(
   const userBooks = await userDb.query<{
     id: string;
     name: string;
+    description: string | null;
+    source_type: 'builtin' | 'custom' | 'agent';
     total: number;
   }>(
-    `SELECT w.id, w.name, COUNT(wi.word_id) AS total
+    `SELECT w.id, w.name, w.description, w.source_type, COUNT(wi.word_id) AS total
      FROM wordbooks w
      LEFT JOIN wordbook_items wi ON wi.book_id = w.id AND wi.deleted_at IS NULL
      WHERE w.deleted_at IS NULL
-     GROUP BY w.id, w.name
+     GROUP BY w.id, w.name, w.description, w.source_type
      ORDER BY w.updated_at DESC;`,
   );
 
@@ -255,6 +424,11 @@ export async function loadWordbooksFromDb(
       name: ub.name,
       learned,
       total: Number(ub.total ?? itemRows.length),
+      description: ub.description ?? undefined,
+      source: ub.source_type === 'agent' ? 'AI 助手自建词本' : '我的自建词本',
+      license: '用户私有',
+      sourceType: ub.source_type,
+      entryType: 'word',
     });
   }
 
@@ -264,31 +438,151 @@ export async function loadWordbooksFromDb(
 function parsePosDefs(
   rawJson: string | null | undefined,
   fallbackPos: string | null,
+  domainNotesJson?: string | null,
+  wordFallback?: string,
 ): { pos: string; zh: string; isKey?: boolean }[] {
-  if (!rawJson) return [];
-  try {
-    const parsed = JSON.parse(rawJson) as Array<{
-      pos?: string;
-      zh?: string;
-      meaning_zh?: string;
-      is_key?: boolean;
-    }>;
-    return parsed
-      .map((d) => {
-        const rawPos = (d.pos ?? fallbackPos ?? 'n').trim();
-        const pos = rawPos.endsWith('.') ? rawPos : `${rawPos}.`;
-        const zh = (d.zh ?? d.meaning_zh ?? '').trim();
-        return { pos, zh, isKey: Boolean(d.is_key) };
-      })
-      .filter((d) => d.zh.length > 0);
-  } catch {
-    return [];
+  const out: { pos: string; zh: string; isKey?: boolean }[] = [];
+  if (rawJson) {
+    try {
+      const parsed = JSON.parse(rawJson) as Array<{
+        pos?: string;
+        zh?: string;
+        meaning_zh?: string;
+        def?: string;
+        meaning?: string;
+        is_key?: boolean;
+      }>;
+      if (Array.isArray(parsed)) {
+        for (const d of parsed) {
+          const rawPos = (d.pos ?? fallbackPos ?? 'n').trim();
+          const pos = rawPos ? (rawPos.endsWith('.') ? rawPos : `${rawPos}.`) : 'n.';
+          const zh = (d.zh ?? d.meaning_zh ?? d.def ?? d.meaning ?? '').trim();
+          if (zh.length > 0) {
+            out.push({ pos, zh, isKey: Boolean(d.is_key) });
+          }
+        }
+      }
+    } catch {
+      // fall through to domain_notes_json fallback
+    }
   }
+  if (out.length > 0) return out;
+
+  const fallbackZh = resolveWordMeaningFallback(rawJson, domainNotesJson, '');
+  if (fallbackZh) {
+    const rawPos = (fallbackPos ?? 'n').trim();
+    const pos = rawPos ? (rawPos.endsWith('.') ? rawPos : `${rawPos}.`) : 'n.';
+    return [{ pos, zh: fallbackZh, isKey: true }];
+  }
+
+  if (wordFallback) {
+    const rawPos = (fallbackPos ?? '').trim();
+    return [
+      { pos: rawPos ? (rawPos.endsWith('.') ? rawPos : `${rawPos}.`) : '', zh: wordFallback },
+    ];
+  }
+  return [];
+}
+
+function buildDualNotesMap(
+  noteRows: ReadonlyArray<{
+    id: string;
+    word_id: string;
+    content_md: string;
+    origin: string;
+    updated_at: number;
+    conflict_of_id?: string | null;
+  }>,
+): {
+  notesById: Record<string, string>;
+  agentNotesById: Record<string, AgentNoteItem[]>;
+} {
+  const grouped = new Map<string, WordNoteRecord[]>();
+  for (const row of noteRows) {
+    const list = grouped.get(row.word_id) ?? [];
+    list.push({
+      id: row.id,
+      contentMd: row.content_md,
+      origin: row.origin === 'agent' ? 'agent' : row.origin === 'ai' ? 'ai' : 'user',
+      updatedAt: row.updated_at,
+      conflictOfId: row.conflict_of_id ?? null,
+    });
+    grouped.set(row.word_id, list);
+  }
+
+  const notesById: Record<string, string> = {};
+  const agentNotesById: Record<string, AgentNoteItem[]> = {};
+  for (const [wid, recs] of grouped.entries()) {
+    const split = splitDualWordNotes(recs);
+    notesById[wid] = split.userNote?.contentMd ?? '';
+    if (split.agentNotes.length > 0) {
+      agentNotesById[wid] = split.agentNotes.map((n) => ({
+        id: n.id,
+        contentMd: n.contentMd,
+        origin: n.origin === 'ai' ? 'ai' : 'agent',
+        updatedAt: n.updatedAt,
+      }));
+    }
+  }
+  return { notesById, agentNotesById };
 }
 
 /**
- * Hydrates a batch of built-in numeric word IDs from `words.db` merged with
- * `user.db` notes and Agent overlays into `PreviewWordCard` objects.
+ * Dynamically pads missing distractors for `c:*` custom words (or sparse rows)
+ * using same-POS candidates from `words.db` or the already-hydrated pool so Stage 1
+ * always renders 4 fair options.
+ */
+async function fillDynamicDistractors(
+  wordsDb: DbExecutor | null,
+  targetWord: string,
+  primaryPos: string,
+  primaryZh: string,
+  existing: Array<{ id: string; pos: string; zh: string }>,
+): Promise<Array<{ id: string; pos: string; zh: string }>> {
+  const out = [...existing];
+  const seenZh = new Set(out.map((d) => d.zh.trim().toLowerCase()));
+  if (out.length >= 4) return out.slice(0, 4);
+
+  if (wordsDb) {
+    const caps = await probeWordsDbSchema(wordsDb);
+    const domainCol = caps.hasDomainNotesJson ? ', domain_notes_json' : '';
+    const cleanPos = primaryPos.replace(/\.$/, '').trim();
+    const candidates = await wordsDb.query<{
+      id: number;
+      word: string;
+      primary_pos: string | null;
+      pos_defs_json: string;
+      domain_notes_json?: string | null;
+    }>(
+      `SELECT id, word, primary_pos, pos_defs_json${domainCol}
+       FROM words
+       WHERE lower(word) != lower(?)
+       ORDER BY CASE WHEN primary_pos = ? THEN 0 ELSE 1 END, RANDOM()
+       LIMIT 18;`,
+      [targetWord, cleanPos],
+    );
+
+    for (const c of candidates) {
+      if (out.length >= 4) break;
+      const cDefs = parsePosDefs(c.pos_defs_json, c.primary_pos, c.domain_notes_json, c.word);
+      const zh = cDefs[0]?.zh ?? '';
+      const key = zh.trim().toLowerCase();
+      if (!zh || key === primaryZh.trim().toLowerCase() || seenZh.has(key)) continue;
+      seenZh.add(key);
+      out.push({
+        id: `d_${c.id}`,
+        pos: cDefs[0]?.pos ?? primaryPos,
+        zh,
+      });
+    }
+  }
+
+  return out;
+}
+
+/**
+ * Hydrates a batch of built-in numeric word IDs from `words.db` (v1 or v2 additive schema)
+ * merged with `user.db` dual notes and Agent overlays.
  */
 export async function hydrateBuiltinWords(
   wordsDb: DbExecutor,
@@ -299,10 +593,19 @@ export async function hydrateBuiltinWords(
   const uniqueIds = Array.from(new Set(numericIds.filter((n) => Number.isInteger(n) && n > 0)));
   if (uniqueIds.length === 0) return [];
 
+  const caps = await probeWordsDbSchema(wordsDb);
   const ph = uniqueIds.map(() => '?').join(',');
+  const extraWordCols = [
+    caps.hasDomainNotesJson ? 'domain_notes_json' : '',
+    caps.hasEntryType ? 'entry_type' : '',
+    caps.hasFreqStars ? 'freq_stars' : '',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
   const wordRows = await wordsDb.query<RawWordRow>(
     `SELECT id, word, phonetic_us, phonetic_uk, syllable_display, primary_pos,
-            pos_defs_json, family_root_id, etym_spread_key
+            pos_defs_json, family_root_id, etym_spread_key${extraWordCols ? `, ${extraWordCols}` : ''}
      FROM words WHERE id IN (${ph});`,
     uniqueIds,
   );
@@ -315,8 +618,9 @@ export async function hydrateBuiltinWords(
     uniqueIds,
   );
 
+  const distDomainCol = caps.hasDomainNotesJson ? ', w.domain_notes_json' : '';
   const distractorRows = await wordsDb.query<RawDistractorRow>(
-    `SELECT d.word_id, d.distractor_word_id, w.word, w.primary_pos, w.pos_defs_json, d.rank
+    `SELECT d.word_id, d.distractor_word_id, w.word, w.primary_pos, w.pos_defs_json${distDomainCol}, d.rank
      FROM word_distractors d
      INNER JOIN words w ON w.id = d.distractor_word_id
      WHERE d.word_id IN (${ph})
@@ -340,6 +644,28 @@ export async function hydrateBuiltinWords(
     uniqueIds,
   );
 
+  const enDefRows = caps.hasEnDefsSa
+    ? await wordsDb
+        .query<RawEnDefRow>(
+          `SELECT word_id, pos, def_en, register, source, license
+           FROM word_en_defs_sa WHERE word_id IN (${ph})
+           ORDER BY ord ASC, id ASC;`,
+          uniqueIds,
+        )
+        .catch(() => [])
+    : [];
+
+  const discrimRows = caps.hasDiscriminations
+    ? await wordsDb
+        .query<RawDiscrimRow>(
+          `SELECT word_id, head_words, content_zh
+           FROM word_discriminations WHERE word_id IN (${ph})
+           ORDER BY id ASC;`,
+          uniqueIds,
+        )
+        .catch(() => [])
+    : [];
+
   const globalIds = uniqueIds.map((id) => makeBuiltinWordId(id));
   const gPh = globalIds.map(() => '?').join(',');
   const overlayRows = await userDb.query<{
@@ -354,15 +680,19 @@ export async function hydrateBuiltinWords(
   );
 
   const noteRows = await userDb.query<{
+    id: string;
     word_id: string;
     content_md: string;
     origin: string;
+    updated_at: number;
+    conflict_of_id: string | null;
   }>(
-    `SELECT word_id, content_md, origin FROM user_notes
+    `SELECT id, word_id, content_md, origin, updated_at, conflict_of_id FROM user_notes
      WHERE word_id IN (${gPh}) AND deleted_at IS NULL
-     ORDER BY CASE WHEN origin = 'user' THEN 0 ELSE 1 END, updated_at DESC;`,
+     ORDER BY updated_at DESC;`,
     globalIds,
   );
+  const { notesById, agentNotesById } = buildDualNotesMap(noteRows);
 
   const examplesByWord = new Map<number, RawExampleRow[]>();
   for (const ex of exampleRows) {
@@ -388,6 +718,29 @@ export async function hydrateBuiltinWords(
     relsByWord.set(r.word_id, list);
   }
 
+  const enDefsByWord = new Map<number, WordEnDefItem[]>();
+  for (const ed of enDefRows) {
+    const list = enDefsByWord.get(ed.word_id) ?? [];
+    if (list.length < 8) {
+      const normalized: WordEnDef = {
+        pos: ed.pos ?? '',
+        def: ed.def_en,
+        register: ed.register ?? undefined,
+        source: ed.source,
+        license: ed.license,
+      };
+      list.push(normalized);
+    }
+    enDefsByWord.set(ed.word_id, list);
+  }
+
+  const discrimByWord = new Map<number, RawDiscrimRow[]>();
+  for (const dc of discrimRows) {
+    const list = discrimByWord.get(dc.word_id) ?? [];
+    if (list.length < 6) list.push(dc);
+    discrimByWord.set(dc.word_id, list);
+  }
+
   const overlaysByGlobal = new Map<string, Array<{ kind: string; payload: unknown }>>();
   for (const ov of overlayRows) {
     try {
@@ -399,13 +752,6 @@ export async function hydrateBuiltinWords(
     }
   }
 
-  const noteByGlobal = new Map<string, string>();
-  for (const n of noteRows) {
-    if (!noteByGlobal.has(n.word_id)) {
-      noteByGlobal.set(n.word_id, n.content_md);
-    }
-  }
-
   const rowMap = new Map(wordRows.map((r) => [r.id, r]));
   const result: PreviewWordCard[] = [];
 
@@ -413,7 +759,7 @@ export async function hydrateBuiltinWords(
     const r = rowMap.get(id);
     if (!r) continue;
     const gid = makeBuiltinWordId(r.id);
-    const defs = parsePosDefs(r.pos_defs_json, r.primary_pos);
+    const defs = parsePosDefs(r.pos_defs_json, r.primary_pos, r.domain_notes_json, r.word);
     const primaryPos = defs[0]?.pos ?? `${(r.primary_pos ?? 'n').replace(/\.$/, '')}.`;
     const primaryZh = defs[0]?.zh ?? r.word;
 
@@ -444,13 +790,17 @@ export async function hydrateBuiltinWords(
       { id: 'correct', pos: primaryPos, zh: primaryZh },
     ];
     for (const d of distractorsByWord.get(r.id) ?? []) {
-      const dDefs = parsePosDefs(d.pos_defs_json, d.primary_pos);
+      const dDefs = parsePosDefs(d.pos_defs_json, d.primary_pos, d.domain_notes_json, d.word);
       distItems.push({
         id: `d_${d.distractor_word_id}`,
         pos: dDefs[0]?.pos ?? primaryPos,
         zh: dDefs[0]?.zh ?? d.word,
       });
     }
+    const finalDistractors =
+      distItems.length >= 4
+        ? distItems
+        : await fillDynamicDistractors(wordsDb, r.word, primaryPos, primaryZh, distItems);
 
     const etym = etymByWord.get(r.id);
     let morphemes: string[] = [];
@@ -482,6 +832,12 @@ export async function hydrateBuiltinWords(
     const confusions: { word: string; diff: string }[] = [];
     const collocations: { phrase: string; zh: string }[] = [];
 
+    for (const dc of discrimByWord.get(r.id) ?? []) {
+      if (dc.content_zh.trim()) {
+        confusions.push({ word: dc.head_words, diff: dc.content_zh.trim() });
+      }
+    }
+
     for (const rel of rels) {
       if (rel.rel_type === 'derive' && derivations.length < 6) {
         const targetGid = rel.target_word_id
@@ -504,12 +860,20 @@ export async function hydrateBuiltinWords(
           zh: rel.meaning_zh ?? tDefs[0]?.zh ?? '',
           status,
         });
-      } else if ((rel.rel_type === 'syn' || rel.rel_type === 'ant') && confusions.length < 5) {
-        const label = rel.rel_type === 'ant' ? '反义：' : '近义：';
+      } else if (rel.rel_type === 'colloc' && collocations.length < 8) {
         const tDefs = parsePosDefs(rel.target_defs_json, rel.target_pos);
-        const desc = rel.meaning_zh ?? tDefs[0]?.zh ?? '';
+        const zh = (rel.meaning_zh ?? tDefs[0]?.zh ?? '').trim();
+        if (zh) collocations.push({ phrase: rel.target_text, zh });
+      } else if (
+        (rel.rel_type === 'confusion' || rel.rel_type === 'syn' || rel.rel_type === 'ant') &&
+        confusions.length < 6
+      ) {
+        const tDefs = parsePosDefs(rel.target_defs_json, rel.target_pos);
+        const desc = (rel.meaning_zh ?? tDefs[0]?.zh ?? '').trim();
         if (desc) {
-          confusions.push({ word: rel.target_text, diff: `${label}${desc}` });
+          const prefix =
+            rel.rel_type === 'confusion' ? '' : rel.rel_type === 'ant' ? '反义：' : '近义：';
+          confusions.push({ word: rel.target_text, diff: `${prefix}${desc}` });
         }
       }
     }
@@ -517,7 +881,7 @@ export async function hydrateBuiltinWords(
     for (const ov of overlays) {
       if (ov.kind === 'colloc' && ov.payload && typeof ov.payload === 'object') {
         const p = ov.payload as { phrase?: string; zh?: string };
-        if (p.phrase && p.zh) collocations.push({ phrase: p.phrase, zh: p.zh });
+        if (p.phrase && p.zh) collocations.unshift({ phrase: p.phrase, zh: p.zh });
       } else if (ov.kind === 'confusion' && ov.payload && typeof ov.payload === 'object') {
         const p = ov.payload as { word?: string; diff?: string };
         if (p.word && p.diff) confusions.unshift({ word: p.word, diff: p.diff });
@@ -528,10 +892,17 @@ export async function hydrateBuiltinWords(
     }
 
     const card = cardsById[gid];
+    const entryType =
+      r.entry_type === 'phrase' || r.entry_type === 'word'
+        ? r.entry_type
+        : detectWordEntryType(r.word);
+
     result.push({
       id: gid,
       numericId: r.id,
       word: r.word,
+      entryType,
+      freqStars: toFreqStars(r.freq_stars),
       syllables: r.syllable_display || r.word,
       phoneticUs: r.phonetic_us ? `/${r.phonetic_us.replace(/^\/|\/$/g, '')}/` : '',
       phoneticUk: r.phonetic_uk ? `/${r.phonetic_uk.replace(/^\/|\/$/g, '')}/` : '',
@@ -540,7 +911,8 @@ export async function hydrateBuiltinWords(
       etymSpreadKey: r.etym_spread_key ?? undefined,
       correctOptionId: 'correct',
       defs: defs.length > 0 ? defs : [{ pos: primaryPos, zh: primaryZh, isKey: true }],
-      distractors: distItems,
+      enDefs: enDefsByWord.get(r.id) ?? [],
+      distractors: finalDistractors,
       exampleId: firstEx.id ?? null,
       exampleEn: firstEx.en,
       exampleZh: firstEx.zh,
@@ -553,7 +925,8 @@ export async function hydrateBuiltinWords(
       derivations,
       collocations,
       confusions,
-      noteMd: noteByGlobal.get(gid) ?? '',
+      noteMd: notesById[gid] ?? '',
+      agentNotes: agentNotesById[gid] ?? [],
       stabilityDays: card ? Math.round(card.stability * 10) / 10 : 1,
       retrievability: 0.87,
       nextIntervalDays: 1,
@@ -564,65 +937,305 @@ export async function hydrateBuiltinWords(
 }
 
 /**
- * Loads active working cohort for the selected wordbook + due review cards.
+ * Hydrates `c:<sha256_12>` custom words from `user.db.custom_words`, dynamically padding
+ * 3 same-POS distractors when possible so custom words work smoothly in Learn/Review.
+ */
+export async function hydrateCustomWords(
+  wordsDb: DbExecutor | null,
+  userDb: DbExecutor,
+  customIds: readonly string[],
+  cardsById: Record<string, MoraFsrsCard>,
+): Promise<PreviewWordCard[]> {
+  const uniqueIds = Array.from(new Set(customIds.filter((id) => parseCustomWordId(id) !== null)));
+  if (uniqueIds.length === 0) return [];
+
+  const ph = uniqueIds.map(() => '?').join(',');
+  const rows = await userDb.query<RawCustomWordRow>(
+    `SELECT word_id, word, norm_lemma, phonetic_us, phonetic_uk, syllable_display, pos_defs_json
+     FROM custom_words WHERE word_id IN (${ph}) AND deleted_at IS NULL;`,
+    uniqueIds,
+  );
+  if (rows.length === 0) return [];
+
+  const noteRows = await userDb.query<{
+    id: string;
+    word_id: string;
+    content_md: string;
+    origin: string;
+    updated_at: number;
+    conflict_of_id: string | null;
+  }>(
+    `SELECT id, word_id, content_md, origin, updated_at, conflict_of_id FROM user_notes
+     WHERE word_id IN (${ph}) AND deleted_at IS NULL
+     ORDER BY updated_at DESC;`,
+    uniqueIds,
+  );
+  const { notesById, agentNotesById } = buildDualNotesMap(noteRows);
+
+  const out: PreviewWordCard[] = [];
+  for (const r of rows) {
+    const defs = parsePosDefs(r.pos_defs_json, 'n', null, r.word);
+    const primaryPos = defs[0]?.pos ?? 'n.';
+    const primaryZh = defs[0]?.zh ?? r.word;
+    const baseDistractors = [{ id: 'correct', pos: primaryPos, zh: primaryZh }];
+    const distractors = await fillDynamicDistractors(
+      wordsDb,
+      r.word,
+      primaryPos,
+      primaryZh,
+      baseDistractors,
+    );
+    const card = cardsById[r.word_id];
+    out.push({
+      id: r.word_id as `c:${string}`,
+      word: r.word,
+      entryType: detectWordEntryType(r.word),
+      freqStars: null,
+      syllables: r.syllable_display || r.word,
+      phoneticUs: r.phonetic_us ? `/${r.phonetic_us.replace(/^\/|\/$/g, '')}/` : '',
+      phoneticUk: r.phonetic_uk ? `/${r.phonetic_uk.replace(/^\/|\/$/g, '')}/` : '',
+      primaryPos,
+      familyRootId: r.norm_lemma || r.word,
+      correctOptionId: 'correct',
+      defs,
+      enDefs: [],
+      distractors,
+      exampleId: null,
+      exampleEn: `Practice using "${r.word}" in your own sentence.`,
+      exampleZh: primaryZh,
+      examples: [],
+      etymology: {
+        origin: '自定义词条',
+        morphemes: [],
+        chain: '暂无词根拆解说明',
+      },
+      derivations: [],
+      collocations: [],
+      confusions: [],
+      noteMd: notesById[r.word_id] ?? '',
+      agentNotes: agentNotesById[r.word_id] ?? [],
+      stabilityDays: card ? Math.round(card.stability * 10) / 10 : 1,
+      retrievability: 0.87,
+      nextIntervalDays: 1,
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Hydrates a mixed list of `b:<id>` and `c:<hash>` global word IDs in order.
+ */
+export async function hydrateWordsByGlobalIds(
+  wordsDb: DbExecutor | null,
+  userDb: DbExecutor,
+  globalIds: readonly string[],
+  cardsById: Record<string, MoraFsrsCard>,
+): Promise<PreviewWordCard[]> {
+  const builtinIds: number[] = [];
+  const customIds: string[] = [];
+  for (const gid of globalIds) {
+    const bid = parseBuiltinWordId(gid);
+    if (bid !== null) {
+      builtinIds.push(bid);
+    } else if (parseCustomWordId(gid) !== null) {
+      customIds.push(gid);
+    }
+  }
+  const [builtinWords, customWords] = await Promise.all([
+    wordsDb && builtinIds.length > 0
+      ? hydrateBuiltinWords(wordsDb, userDb, builtinIds, cardsById)
+      : Promise.resolve([]),
+    customIds.length > 0
+      ? hydrateCustomWords(wordsDb, userDb, customIds, cardsById)
+      : Promise.resolve([]),
+  ]);
+  const map = new Map<string, PreviewWordCard>();
+  for (const w of builtinWords) map.set(w.id, w);
+  for (const w of customWords) map.set(w.id, w);
+  const ordered: PreviewWordCard[] = [];
+  const seen = new Set<string>();
+  for (const gid of globalIds) {
+    if (seen.has(gid)) continue;
+    const found = map.get(gid);
+    if (found) {
+      seen.add(gid);
+      ordered.push(found);
+    }
+  }
+  return ordered;
+}
+
+/**
+ * Loads unlearned candidates from the selected wordbook (excluding cards already learned
+ * or mastered in `fsrs_cards`) so learners never loop on the first 90 words.
+ * Supports `ord` / `freq` / `random` selection ordering.
  */
 export async function loadWorkingWordsFromDb(
-  wordsDb: DbExecutor,
+  wordsDb: DbExecutor | null,
   userDb: DbExecutor,
   bookId: string,
   cardsById: Record<string, MoraFsrsCard>,
-  limit = 90,
+  limit = 120,
+  wordOrder: WordOrder = 'ord',
+  extraGlobalIds: readonly string[] = [],
 ): Promise<PreviewWordCard[]> {
-  const wantedIds: number[] = [];
-
-  // 1. Prioritize existing due/learning cards first so Review sessions always resolve real cards
-  const nowMs = Date.now();
-  const activeCards = Object.values(cardsById)
-    .filter((c) => c.is_mastered === 0 && c.state !== 0)
-    .sort((a, b) => (a.due_at ?? nowMs) - (b.due_at ?? nowMs));
-
-  for (const c of activeCards.slice(0, 50)) {
-    const numId = parseBuiltinWordId(c.word_id);
-    if (numId !== null) wantedIds.push(numId);
+  const excludedGlobal = new Set<string>();
+  for (const c of Object.values(cardsById)) {
+    if (c.state !== 0 || c.reps > 0 || c.is_mastered === 1) {
+      excludedGlobal.add(c.word_id);
+    }
   }
 
-  // 2. Pull unlearned words from the active wordbook
-  const isBuiltinBook = await wordsDb.queryOne<{ id: string }>(
-    `SELECT id FROM wordbooks WHERE id = ?;`,
-    [bookId],
-  );
-  if (isBuiltinBook) {
-    const bookRows = await wordsDb.query<{ word_id: number }>(
+  const wantedGlobal: string[] = [];
+  const seen = new Set<string>();
+  const pushId = (gid: string) => {
+    if (!seen.has(gid)) {
+      seen.add(gid);
+      wantedGlobal.push(gid);
+    }
+  };
+
+  // Exact queue words requested for current review session (no slice(0, 50) truncation!)
+  for (const gid of extraGlobalIds) {
+    pushId(gid);
+  }
+
+  const newGlobalIds: string[] = [];
+  const isBuiltinBook = wordsDb
+    ? await wordsDb.queryOne<{ id: string }>(`SELECT id FROM wordbooks WHERE id = ?;`, [bookId])
+    : null;
+
+  if (wordsDb && isBuiltinBook) {
+    const orderSql =
+      wordOrder === 'freq'
+        ? 'CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END ASC, wi.ord ASC'
+        : wordOrder === 'random'
+          ? 'RANDOM()'
+          : 'wi.ord ASC, CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END ASC';
+
+    const rows = await wordsDb.query<{ word_id: number }>(
       `SELECT wi.word_id FROM wordbook_items wi
        INNER JOIN words w ON w.id = wi.word_id
        WHERE wi.book_id = ?
-       ORDER BY wi.ord ASC, CASE WHEN w.frq_rank > 0 THEN w.frq_rank ELSE 999999 END ASC
-       LIMIT ?;`,
-      [bookId, limit],
+       ORDER BY ${orderSql};`,
+      [bookId],
     );
-    for (const r of bookRows) {
-      if (!wantedIds.includes(r.word_id)) wantedIds.push(r.word_id);
+    for (const r of rows) {
+      const gid = makeBuiltinWordId(r.word_id);
+      if (excludedGlobal.has(gid)) continue;
+      newGlobalIds.push(gid);
+      if (newGlobalIds.length >= limit) break;
     }
   } else {
+    const orderSql =
+      wordOrder === 'random' ? 'RANDOM()' : 'ord ASC, COALESCE(added_at, updated_at) ASC';
     const userBookItems = await userDb.query<{ word_id: string }>(
-      `SELECT word_id FROM wordbook_items WHERE book_id = ? AND deleted_at IS NULL ORDER BY ord ASC LIMIT ?;`,
-      [bookId, limit],
+      `SELECT word_id FROM wordbook_items
+       WHERE book_id = ? AND deleted_at IS NULL
+       ORDER BY ${orderSql};`,
+      [bookId],
     );
     for (const r of userBookItems) {
-      const numId = parseBuiltinWordId(r.word_id);
-      if (numId !== null && !wantedIds.includes(numId)) wantedIds.push(numId);
+      if (excludedGlobal.has(r.word_id)) continue;
+      newGlobalIds.push(r.word_id);
+      if (newGlobalIds.length >= limit) break;
     }
   }
 
-  if (wantedIds.length === 0) {
+  for (const gid of newGlobalIds) pushId(gid);
+
+  if (wantedGlobal.length === 0 && wordsDb) {
     const fallbackRows = await wordsDb.query<{ id: number }>(
       `SELECT id FROM words ORDER BY CASE WHEN frq_rank > 0 THEN frq_rank ELSE 999999 END ASC LIMIT ?;`,
       [limit],
     );
-    for (const r of fallbackRows) wantedIds.push(r.id);
+    for (const r of fallbackRows) {
+      const gid = makeBuiltinWordId(r.id);
+      if (!excludedGlobal.has(gid)) pushId(gid);
+    }
   }
 
-  return hydrateBuiltinWords(wordsDb, userDb, wantedIds.slice(0, limit + 40), cardsById);
+  return hydrateWordsByGlobalIds(wordsDb, userDb, wantedGlobal, cardsById);
+}
+
+/**
+ * Counts how many words remain unlearned in a wordbook.
+ */
+export async function searchDesktopDictionary(
+  wordsDb: DbExecutor | null,
+  userDb: DbExecutor,
+  query: string,
+  cardsById: Record<string, MoraFsrsCard>,
+  limit = 30,
+): Promise<PreviewWordCard[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const norm = normalizeLemma(q) || q.toLowerCase();
+  const prefix = `${norm}%`;
+  const contains = `%${q}%`;
+
+  const globalIds: string[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      globalIds.push(id);
+    }
+  };
+
+  if (wordsDb) {
+    const caps = await probeWordsDbSchema(wordsDb);
+    const domainWhere = caps.hasDomainNotesJson ? ' OR domain_notes_json LIKE ?' : '';
+    const params: Array<string | number> = caps.hasDomainNotesJson
+      ? [prefix, contains, contains, norm, prefix, limit]
+      : [prefix, contains, norm, prefix, limit];
+    const rows = await wordsDb.query<{ id: number }>(
+      `SELECT id FROM words
+       WHERE lower(word) LIKE ? OR pos_defs_json LIKE ?${domainWhere}
+       ORDER BY
+         CASE WHEN lower(word) = ? THEN 0 WHEN lower(word) LIKE ? THEN 1 ELSE 2 END,
+         CASE WHEN frq_rank > 0 THEN frq_rank ELSE 999999 END ASC
+       LIMIT ?;`,
+      params,
+    );
+    for (const r of rows) push(makeBuiltinWordId(r.id));
+  }
+
+  const customRows = await userDb.query<{ word_id: string }>(
+    `SELECT word_id FROM custom_words
+     WHERE deleted_at IS NULL AND (lower(word) LIKE ? OR pos_defs_json LIKE ?)
+     ORDER BY CASE WHEN lower(word) = ? THEN 0 ELSE 1 END, updated_at DESC
+     LIMIT ?;`,
+    [prefix, contains, norm, Math.max(10, limit)],
+  );
+  for (const r of customRows) push(r.word_id);
+
+  return hydrateWordsByGlobalIds(wordsDb, userDb, globalIds.slice(0, limit), cardsById);
+}
+
+/**
+ * Loads known built-in word entries from `words.db` for 3-level lemma matching on import.
+ */
+export async function loadKnownWordLookup(
+  wordsDb: DbExecutor | null,
+): Promise<Map<string, KnownWordLookupEntry>> {
+  const map = new Map<string, KnownWordLookupEntry>();
+  if (!wordsDb) return map;
+  const rows = await wordsDb.query<{ id: number; word: string; primary_pos: string | null }>(
+    `SELECT id, word, primary_pos FROM words;`,
+  );
+  for (const r of rows) {
+    const key = normalizeLemma(r.word) || r.word.trim().toLowerCase();
+    if (!map.has(key)) {
+      map.set(key, {
+        wordId: makeBuiltinWordId(r.id),
+        word: r.word,
+        numericId: r.id,
+      });
+    }
+  }
+  return map;
 }
 
 /**
@@ -648,17 +1261,19 @@ export async function loadDesktopUserSnapshot(
     [cutoffMs],
   );
 
-  const noteRows = await userDb.query<{ word_id: string; content_md: string; origin: string }>(
-    `SELECT word_id, content_md, origin FROM user_notes
+  const noteRows = await userDb.query<{
+    id: string;
+    word_id: string;
+    content_md: string;
+    origin: string;
+    updated_at: number;
+    conflict_of_id: string | null;
+  }>(
+    `SELECT id, word_id, content_md, origin, updated_at, conflict_of_id FROM user_notes
      WHERE deleted_at IS NULL
-     ORDER BY CASE WHEN origin = 'user' THEN 0 ELSE 1 END, updated_at DESC;`,
+     ORDER BY updated_at DESC;`,
   );
-  const notesById: Record<string, string> = {};
-  for (const n of noteRows) {
-    if (!(n.word_id in notesById)) {
-      notesById[n.word_id] = n.content_md;
-    }
-  }
+  const { notesById, agentNotesById } = buildDualNotesMap(noteRows);
 
   const articleRows = await userDb.query<{
     id: string;
@@ -673,7 +1288,7 @@ export async function loadDesktopUserSnapshot(
      FROM agent_articles
      WHERE deleted_at IS NULL
      ORDER BY created_at DESC
-     LIMIT 20;`,
+     LIMIT 30;`,
   );
   const articles: DesktopArticleItem[] = articleRows.map((a) => {
     let targetWordIds: string[] = [];
@@ -708,7 +1323,7 @@ export async function loadDesktopUserSnapshot(
             revert_status, reverted_at, created_at
      FROM agent_audit_logs
      ORDER BY created_at DESC
-     LIMIT 30;`,
+     LIMIT 40;`,
   );
   const auditLogs: DesktopAuditLogItem[] = auditRows.map((a) => {
     let affectedCount = 0;
@@ -730,17 +1345,30 @@ export async function loadDesktopUserSnapshot(
     };
   });
 
-  const settingRows = await userDb.query<{ key: string; value_json: string }>(
-    `SELECT key, value_json FROM user_settings WHERE deleted_at IS NULL;`,
-  );
+  const settingRows = await userDb.query<{
+    key: string;
+    value_json: string;
+    hlc: string;
+    updated_at: number;
+  }>(`SELECT key, value_json, hlc, updated_at FROM user_settings WHERE deleted_at IS NULL;`);
   const settingsMap: Record<string, unknown> = {};
+  const reducedSettings = new Map<string, ReducedSettingEntry>();
   for (const s of settingRows) {
+    let parsed: unknown = s.value_json;
     try {
-      settingsMap[s.key] = JSON.parse(s.value_json);
+      parsed = JSON.parse(s.value_json);
     } catch {
-      settingsMap[s.key] = s.value_json;
+      parsed = s.value_json;
     }
+    settingsMap[s.key] = parsed;
+    reducedSettings.set(s.key, {
+      key: s.key,
+      value: parsed,
+      hlc: s.hlc ?? '',
+      event_id: '',
+    });
   }
+  const typedSettings = resolveTypedUserSettings(reducedSettings);
 
   const seqRow = await userDb.queryOne<{ max_seq: number | null; max_hlc: string | null }>(
     `SELECT MAX(seq) AS max_seq, MAX(hlc) AS max_hlc FROM sync_events WHERE device_id = ?;`,
@@ -760,9 +1388,11 @@ export async function loadDesktopUserSnapshot(
     cardsById,
     reviewLogs: logRows,
     notesById,
+    agentNotesById,
     articles,
     auditLogs,
     settingsMap,
+    typedSettings,
     hlcSeq: Number(seqRow?.max_seq ?? 0),
     maxHlc,
     dataVersion,
@@ -887,7 +1517,10 @@ export async function persistDesktopUserNote(
     content_md: contentMd,
     content_sha256: contentSha,
     origin: 'user' as const,
+    base_hlc: null,
+    batch_id: null,
     updated_at: nowMs,
+    deleted_at: null,
   };
 
   await userDb.atomicBatch([
@@ -968,23 +1601,457 @@ export async function persistDesktopArticleRead(
   ]);
 }
 
+export async function persistImportedArticle(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  seq: number,
+  input: {
+    title: string;
+    contentMd: string;
+    articleType?: 'story' | 'dialogue' | 'confusion_guide' | 'quiz';
+    targetWordIds: string[];
+  },
+): Promise<DesktopArticleItem> {
+  const nowMs = Date.now();
+  const hlc = clock.tick(nowMs);
+  const parsed = parseHlc(hlc);
+  const eventId = generateUuidV7(nowMs);
+  const articleId = `art_${generateUuidV7(nowMs).slice(0, 12)}`;
+  const articleType = input.articleType ?? 'story';
+  const targetWordIdsJson = JSON.stringify(input.targetWordIds);
+
+  // Align strictly with `agent_articles` DDL (`origin IN ('ai', 'agent')` + NOT NULL `updated_at`)
+  // and `ArticleUpsertedPayload` (`target_word_ids_json`, `is_read`, `origin`, `created_at`, `updated_at`, `deleted_at`).
+  await userDb.atomicBatch([
+    {
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'article.upserted', 'article', ?, ?, ?, ?, ?, 'ai', ?, ?, ?);`,
+      params: [
+        eventId,
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        seq,
+        articleId,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          id: articleId,
+          title: input.title,
+          article_type: articleType,
+          content_md: input.contentMd,
+          target_word_ids_json: targetWordIdsJson,
+          is_read: 0,
+          origin: 'ai',
+          batch_id: null,
+          created_at: nowMs,
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    },
+    {
+      sql: `INSERT INTO agent_articles (
+        id, title, article_type, content_md, target_word_ids_json,
+        is_read, origin, batch_id, hlc, read_hlc, created_at, updated_at, deleted_at
+      ) VALUES (?, ?, ?, ?, ?, 0, 'ai', NULL, ?, '', ?, ?, NULL);`,
+      params: [
+        articleId,
+        input.title,
+        articleType,
+        input.contentMd,
+        targetWordIdsJson,
+        hlc,
+        nowMs,
+        nowMs,
+      ],
+    },
+  ]);
+
+  return {
+    id: articleId,
+    title: input.title,
+    articleType,
+    contentMd: input.contentMd,
+    targetWordIds: input.targetWordIds,
+    isRead: false,
+    createdAt: nowMs,
+  };
+}
+
 export async function persistLocalSettings(
   userDb: DbExecutor,
   entries: Record<string, unknown>,
+  syncCtx?: { deviceId: DeviceId; clock: HlcClock; nextSeq: () => number },
 ): Promise<void> {
   const nowMs = Date.now();
+  const hlc = syncCtx ? syncCtx.clock.tick(nowMs) : '';
   const stmts: SqlStatement[] = Object.entries(entries).map(([key, value]) => ({
     sql: `INSERT INTO user_settings (key, value_json, hlc, updated_at, deleted_at)
-          VALUES (?, ?, '', ?, NULL)
+          VALUES (?, ?, ?, ?, NULL)
           ON CONFLICT(key) DO UPDATE SET
             value_json = excluded.value_json,
+            hlc = CASE WHEN excluded.hlc != '' THEN excluded.hlc ELSE user_settings.hlc END,
             updated_at = excluded.updated_at,
             deleted_at = NULL;`,
-    params: [key, JSON.stringify(value), nowMs],
+    params: [key, JSON.stringify(value), hlc, nowMs],
   }));
+
+  if (syncCtx && Object.keys(entries).length > 0) {
+    const parsed = parseHlc(hlc);
+    const eventId = generateUuidV7(nowMs);
+    // Wrap each setting in `{ value, hlc }` matching `SettingsPatchedPayloadSchema` & `reduceUserSettings`
+    const patch: Record<string, { value: unknown; hlc: string }> = {};
+    for (const [k, v] of Object.entries(entries)) {
+      patch[k] = { value: v, hlc };
+    }
+    stmts.unshift({
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'settings.patched', 'settings', 'global', ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        eventId,
+        SYNC_PROTOCOL_VERSION,
+        syncCtx.deviceId,
+        syncCtx.nextSeq(),
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({ patch }),
+        nowMs,
+        nowMs,
+      ],
+    });
+  }
+
   if (stmts.length > 0) {
     await userDb.atomicBatch(stmts);
   }
+}
+
+export async function createCustomWordbook(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  nextSeq: () => number,
+  name: string,
+  description?: string,
+): Promise<string> {
+  const nowMs = Date.now();
+  const id = `ub_${generateUuidV7(nowMs).slice(0, 12)}`;
+  const hlc = clock.tick(nowMs);
+  const parsed = parseHlc(hlc);
+  const eventId = generateUuidV7(nowMs);
+
+  await userDb.atomicBatch([
+    {
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'wordbook.upserted', 'wordbook', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        eventId,
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        id,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          id,
+          name,
+          category: 'custom',
+          description: description ?? null,
+          source_type: 'custom',
+          created_at: nowMs,
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    },
+    {
+      sql: `INSERT INTO wordbooks (id, name, category, description, source_type, hlc, created_at, updated_at, deleted_at)
+            VALUES (?, ?, 'custom', ?, 'custom', ?, ?, ?, NULL);`,
+      params: [id, name, description ?? null, hlc, nowMs, nowMs],
+    },
+  ]);
+  return id;
+}
+
+export async function renameCustomWordbook(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  nextSeq: () => number,
+  bookId: string,
+  name: string,
+): Promise<void> {
+  const nowMs = Date.now();
+  const hlc = clock.tick(nowMs);
+  const parsed = parseHlc(hlc);
+  await userDb.atomicBatch([
+    {
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'wordbook.upserted', 'wordbook', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        generateUuidV7(nowMs),
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        bookId,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          id: bookId,
+          name,
+          source_type: 'custom',
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    },
+    {
+      sql: `UPDATE wordbooks SET name = ?, hlc = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL;`,
+      params: [name, hlc, nowMs, bookId],
+    },
+  ]);
+}
+
+export async function deleteCustomWordbook(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  nextSeq: () => number,
+  bookId: string,
+): Promise<void> {
+  const nowMs = Date.now();
+  const hlc = clock.tick(nowMs);
+  const parsed = parseHlc(hlc);
+  await userDb.atomicBatch([
+    {
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'wordbook.deleted', 'wordbook', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        generateUuidV7(nowMs),
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        bookId,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({ id: bookId, deleted_at: nowMs }),
+        nowMs,
+        nowMs,
+      ],
+    },
+    {
+      sql: `UPDATE wordbooks SET deleted_at = ?, hlc = ?, updated_at = ? WHERE id = ?;`,
+      params: [nowMs, hlc, nowMs, bookId],
+    },
+  ]);
+}
+
+export async function addWordsToCustomWordbook(
+  userDb: DbExecutor,
+  deviceId: DeviceId,
+  clock: HlcClock,
+  nextSeq: () => number,
+  bookId: string,
+  builtinWordIds: readonly string[],
+  customWordsToCreate: ReadonlyArray<{ word: string; meaning?: string; pos?: string }>,
+): Promise<{ addedCount: number; createdCustomCount: number }> {
+  const nowMs = Date.now();
+  const existingOrdRow = await userDb.queryOne<{ max_ord: number | null }>(
+    `SELECT MAX(ord) AS max_ord FROM wordbook_items WHERE book_id = ?;`,
+    [bookId],
+  );
+  let nextOrd = Number(existingOrdRow?.max_ord ?? 0) + 1;
+  const stmts: SqlStatement[] = [];
+  let createdCustomCount = 0;
+
+  for (const item of customWordsToCreate) {
+    const clean = item.word.trim();
+    if (!clean) continue;
+    const gid = makeCustomWordId(clean);
+    const norm = normalizeLemma(clean) || clean.toLowerCase();
+    const hlc = clock.tick(nowMs);
+    const parsed = parseHlc(hlc);
+    const posDefs = JSON.stringify([
+      { pos: (item.pos || 'n.').trim(), zh: (item.meaning || clean).trim(), is_key: true },
+    ]);
+    stmts.push({
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'custom_word.upserted', 'custom_word', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        generateUuidV7(nowMs),
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        gid,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          word_id: gid,
+          word: clean,
+          norm_lemma: norm,
+          phonetic_us: null,
+          phonetic_uk: null,
+          syllable_display: clean,
+          pos_defs_json: posDefs,
+          source_ref: 'manual',
+          origin: 'user',
+          license_tag: 'user-private',
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    });
+    stmts.push({
+      sql: `INSERT INTO custom_words (
+        word_id, word, norm_lemma, phonetic_us, phonetic_uk, syllable_display,
+        pos_defs_json, source_ref, origin, license_tag, hlc, updated_at, deleted_at
+      ) VALUES (?, ?, ?, NULL, NULL, ?, ?, 'manual', 'user', 'user-private', ?, ?, NULL)
+      ON CONFLICT(word_id) DO UPDATE SET
+        word = excluded.word, pos_defs_json = excluded.pos_defs_json,
+        hlc = excluded.hlc, updated_at = excluded.updated_at, deleted_at = NULL;`,
+      params: [gid, clean, norm, clean, posDefs, hlc, nowMs],
+    });
+    stmts.push({
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'wordbook.item_added', 'wordbook', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        generateUuidV7(nowMs),
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        bookId,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          book_id: bookId,
+          word_id: gid,
+          ord: nextOrd,
+          added_at: nowMs,
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    });
+    stmts.push({
+      sql: `INSERT INTO wordbook_items (book_id, word_id, ord, added_at, hlc, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(book_id, word_id) DO UPDATE SET deleted_at = NULL, hlc = excluded.hlc, updated_at = excluded.updated_at;`,
+      params: [bookId, gid, nextOrd, nowMs, hlc, nowMs],
+    });
+    nextOrd += 1;
+    createdCustomCount += 1;
+  }
+
+  let addedBuiltin = 0;
+  for (const gid of builtinWordIds) {
+    const hlc = clock.tick(nowMs);
+    const parsed = parseHlc(hlc);
+    stmts.push({
+      sql: `INSERT INTO sync_events (
+        event_id, v, device_id, seq, type, entity_type, entity_id,
+        hlc, hlc_ts, hlc_counter, event_time, origin, payload_json, applied_at, received_at
+      ) VALUES (?,?,?,?, 'wordbook.item_added', 'wordbook', ?, ?, ?, ?, ?, 'user', ?, ?, ?);`,
+      params: [
+        generateUuidV7(nowMs),
+        SYNC_PROTOCOL_VERSION,
+        deviceId,
+        nextSeq(),
+        bookId,
+        hlc,
+        parsed.ts,
+        parsed.counter,
+        nowMs,
+        JSON.stringify({
+          book_id: bookId,
+          word_id: gid,
+          ord: nextOrd,
+          added_at: nowMs,
+          updated_at: nowMs,
+          deleted_at: null,
+        }),
+        nowMs,
+        nowMs,
+      ],
+    });
+    stmts.push({
+      sql: `INSERT INTO wordbook_items (book_id, word_id, ord, added_at, hlc, updated_at, deleted_at)
+            VALUES (?, ?, ?, ?, ?, ?, NULL)
+            ON CONFLICT(book_id, word_id) DO UPDATE SET deleted_at = NULL, hlc = excluded.hlc, updated_at = excluded.updated_at;`,
+      params: [bookId, gid, nextOrd, nowMs, hlc, nowMs],
+    });
+    nextOrd += 1;
+    addedBuiltin += 1;
+  }
+
+  if (stmts.length > 0) {
+    await userDb.atomicBatch(stmts);
+  }
+  return { addedCount: addedBuiltin + createdCustomCount, createdCustomCount };
+}
+
+export async function loadWordbookItemIds(
+  wordsDb: DbExecutor | null,
+  userDb: DbExecutor,
+  bookId: string,
+  limit = 200,
+): Promise<string[]> {
+  if (wordsDb) {
+    const isBuiltin = await wordsDb.queryOne<{ id: string }>(
+      `SELECT id FROM wordbooks WHERE id = ?;`,
+      [bookId],
+    );
+    if (isBuiltin) {
+      const rows = await wordsDb.query<{ word_id: number }>(
+        `SELECT word_id FROM wordbook_items WHERE book_id = ? ORDER BY ord ASC LIMIT ?;`,
+        [bookId, limit],
+      );
+      return rows.map((r) => makeBuiltinWordId(r.word_id));
+    }
+  }
+  const rows = await userDb.query<{ word_id: string }>(
+    `SELECT word_id FROM wordbook_items WHERE book_id = ? AND deleted_at IS NULL ORDER BY ord ASC LIMIT ?;`,
+    [bookId, limit],
+  );
+  return rows.map((r) => r.word_id);
 }
 
 export async function loadReviewLogsForFitting(userDb: DbExecutor): Promise<
@@ -1108,12 +2175,6 @@ export async function persistDesktopFsrsWeights(
   return { opId };
 }
 
-/**
- * Desktop UI one-click revert for `agent_audit_logs` matching Agent Bridge B1/B2 semantics:
- * - Emits `op.reverted` sync event (syncs across devices via WebDAV)
- * - Skips entities modified by user afterwards and NEVER cancels user `review.logged`
- * - Deterministically re-materializes affected entities in a single `atomicBatch()`
- */
 export async function revertAuditOperationDesktop(
   userDb: DbExecutor,
   deviceId: DeviceId,

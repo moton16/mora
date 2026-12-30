@@ -1,6 +1,6 @@
 import { REVIEW_RATING, type ReviewRating } from '@mora/core/fsrs';
 import { getCurrentReviewEntry, isReviewSpoilerAllowed } from '@mora/core/machine';
-import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool, Volume2 } from 'lucide-react';
+import { ArrowLeft, Lightbulb, MoreHorizontal, PenTool, Star, Volume2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FloatingScratchpad } from '../components/FloatingScratchpad.tsx';
 import { AUX_TABS, type AuxTabId, WordAuxCard } from '../components/WordAuxCard.tsx';
@@ -38,11 +38,15 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   const {
     reviewSession,
     notesById,
+    noteSaveStateById,
     derivationStatuses,
     lastToast,
     dispatchReview,
     startReviewSession,
+    toggleStarWord,
     setWordNote,
+    flushWordNote,
+    adoptAgentNote,
     toggleMasterDerivation,
     clearToast,
   } = studyState;
@@ -56,9 +60,10 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
 
   useEffect(() => {
     return () => {
+      void flushWordNote();
       stopDesktopAudio();
     };
-  }, []);
+  }, [flushWordNote]);
 
   useEffect(() => {
     if (!lastToast) return;
@@ -69,16 +74,19 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   const currentEntry = getCurrentReviewEntry(reviewSession);
   const current = currentEntry
     ? findStudyWordById(studyState.wordsById, currentEntry.wordId)
-    : findStudyWordById(studyState.wordsById, 'b:1042');
-  const liveStats = getLiveCardMemoryStats(studyState, current);
+    : null;
+  const liveStats = current ? getLiveCardMemoryStats(studyState, current) : null;
   const liveWord = useMemo(
-    () => ({
-      ...current,
-      stabilityDays: liveStats.stabilityDays,
-      retrievability: liveStats.retrievability,
-      nextIntervalDays: liveStats.nextIntervalDays,
-    }),
-    [current, liveStats.stabilityDays, liveStats.retrievability, liveStats.nextIntervalDays],
+    () =>
+      current && liveStats
+        ? {
+            ...current,
+            stabilityDays: liveStats.stabilityDays,
+            retrievability: liveStats.retrievability,
+            nextIntervalDays: liveStats.nextIntervalDays,
+          }
+        : null,
+    [current, liveStats],
   );
 
   // Strict zero-spoiler gate backed by @mora/core/machine
@@ -86,13 +94,14 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   const hintOpened = reviewSession.usedExampleHint;
   const pendingCommit = reviewSession.pendingCommit;
   const pendingRating = pendingCommit?.effectiveRating ?? null;
-  const noteValue = notesById[current.id] ?? current.noteMd;
+  const noteValue = current ? (notesById[current.id] ?? current.noteMd) : '';
   const doneCount = reviewSession.committedWordIds.length + reviewSession.masteredWordIds.length;
   const cardKey = currentEntry ? `${currentEntry.wordId}-${doneCount}` : 'completed';
+  const isStarred = current ? Boolean(studyState.cardsById[current.id]?.is_starred) : false;
 
   // Auto-pronounce word on prompt entrance when enabled
   useEffect(() => {
-    if (reviewSession.status !== 'active' || !currentEntry || revealed) return;
+    if (reviewSession.status !== 'active' || !currentEntry || !current || revealed) return;
     if (!autoPlayAudio) return;
     if (autoSpokeKeyRef.current === cardKey) return;
     autoSpokeKeyRef.current = cardKey;
@@ -101,16 +110,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
       targetType: 'word',
       targetId: current.numericId,
     });
-  }, [
-    reviewSession.status,
-    currentEntry,
-    revealed,
-    autoPlayAudio,
-    cardKey,
-    current.word,
-    current.numericId,
-    accentMode,
-  ]);
+  }, [reviewSession.status, currentEntry, current, revealed, autoPlayAudio, cardKey, accentMode]);
 
   // Calm completion chime
   useEffect(() => {
@@ -139,9 +139,10 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   );
 
   const handleAdvance = useCallback(() => {
+    if (current) void flushWordNote(current.id);
     dispatchReview({ type: 'CONFIRM_NEXT', nowMs: Date.now() });
     setAuxTab('colloc');
-  }, [dispatchReview]);
+  }, [current, flushWordNote, dispatchReview]);
 
   const handleRegret = useCallback(() => {
     playDesktopUiSound('wrong', soundEffectsEnabled);
@@ -178,10 +179,12 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         if (reviewSession.status === 'active' && revealed) handleAdvance();
       },
       onQ: () => {
+        if (!current) return;
         setSpeakPulse((n) => n + 1);
         speakWordSample(current.word, 'us', { targetType: 'word', targetId: current.numericId });
       },
       onW: () => {
+        if (!current) return;
         setSpeakPulse((n) => n + 1);
         speakWordSample(current.word, 'uk', { targetType: 'word', targetId: current.numericId });
       },
@@ -202,6 +205,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         } else if (scratchpadOpen) {
           setScratchpadOpen(false);
         } else {
+          void flushWordNote();
           stopDesktopAudio();
           setRoute('home');
         }
@@ -210,9 +214,9 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
     [
       revealed,
       reviewSession.status,
-      current.word,
-      current.numericId,
+      current,
       soundEffectsEnabled,
+      flushWordNote,
       handleChoose,
       handleAdvance,
       dispatchReview,
@@ -242,7 +246,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
     }
   }
 
-  if (reviewSession.status === 'completed' || !currentEntry) {
+  if (reviewSession.status === 'completed' || !currentEntry || !current || !liveWord) {
     return (
       <div className="mora-study-page">
         <header className="mora-study-topbar">
@@ -264,9 +268,13 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         <div className="mora-study-scroll">
           <div className="mora-study-canvas is-front mora-card-enter">
             <section className="mora-surface-card mora-sentence-prompt-card">
-              <div className="mora-home-progress-label">本组复习已完成</div>
+              <div className="mora-home-progress-label">
+                {reviewSession.totalInitialCount === 0 ? '暂无待复习词' : '本组复习已完成'}
+              </div>
               <p className="mora-home-status">
-                已完成 {reviewSession.committedWordIds.length} 个词的记忆更新。
+                {reviewSession.totalInitialCount === 0
+                  ? '今日没有需要复习的词条，去新学一组或打开随身听吧。'
+                  : `已完成 ${reviewSession.committedWordIds.length} 个词的记忆更新。`}
               </p>
             </section>
           </div>
@@ -283,7 +291,7 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
               className="mora-bar-action"
               onClick={() => {
                 autoSpokeKeyRef.current = null;
-                startReviewSession(extraNewCount);
+                void startReviewSession(extraNewCount);
                 setAuxTab('colloc');
               }}
             >
@@ -318,6 +326,34 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
         </div>
 
         <div className="mora-study-topbar-right">
+          {revealed && (
+            <button
+              type="button"
+              className="mora-icon-btn"
+              onClick={() => {
+                setSpeakPulse((n) => n + 1);
+                speakWordSample(current.word, accentMode, {
+                  targetType: 'word',
+                  targetId: current.numericId,
+                });
+              }}
+              title="重听发音"
+              aria-label="重听发音"
+            >
+              <Volume2 size={16} strokeWidth={1.7} />
+            </button>
+          )}
+
+          <button
+            type="button"
+            className={`mora-icon-btn ${isStarred ? 'is-active' : ''}`}
+            onClick={() => toggleStarWord(current.id)}
+            title={isStarred ? '移出生词本' : '收藏到生词本'}
+            aria-label={isStarred ? '移出生词本' : '收藏到生词本'}
+          >
+            <Star size={16} strokeWidth={1.7} className={isStarred ? 'mora-star-filled' : ''} />
+          </button>
+
           <button
             type="button"
             className="mora-text-tool-btn"
@@ -373,6 +409,18 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
                   <span>默认发音</span>
                   <span className="mora-popover-meta">{accentMode === 'us' ? '美音' : '英音'}</span>
                 </button>
+                {reviewSession.lastMasteredUndo && (
+                  <button
+                    type="button"
+                    className="mora-popover-item"
+                    onClick={() => {
+                      dispatchReview({ type: 'UNDO_MASTERED', nowMs: Date.now() });
+                      setMoreMenuOpen(false);
+                    }}
+                  >
+                    <span>撤销上次标熟</span>
+                  </button>
+                )}
                 {!isCompact && (
                   <button
                     type="button"
@@ -400,6 +448,8 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
           <WordDisplay
             word={current.word}
             wordNumericId={current.numericId}
+            entryType={current.entryType}
+            freqStars={current.freqStars}
             syllables={current.syllables}
             phoneticUs={current.phoneticUs}
             phoneticUk={current.phoneticUk}
@@ -473,6 +523,9 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
                 onTabChange={setAuxTab}
                 noteValue={noteValue}
                 onNoteChange={(val) => setWordNote(current.id, val)}
+                noteSaveState={noteSaveStateById[current.id]}
+                onNoteBlur={() => void flushWordNote(current.id)}
+                onAdoptAgentNote={(md) => adoptAgentNote(current.id, md)}
                 derivationStatuses={derivationStatuses}
                 onToggleMasterDerivation={toggleMasterDerivation}
                 showMemoryInfo

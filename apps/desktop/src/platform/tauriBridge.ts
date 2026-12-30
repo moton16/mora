@@ -303,6 +303,297 @@ export async function tauriImportAnki(input: TauriAnkiImportInput): Promise<Taur
   return invokeTauri<TauriAnkiImportOutput>('import_anki', { input });
 }
 
+// ---------------------------------------------------------------------------
+// Data directory, maintenance, native dialogs, MCP and local dictionaries (#23)
+// ---------------------------------------------------------------------------
+
+export type TauriDataDirSource = 'env' | 'config' | 'default_d' | 'auto_probe' | 'fallback';
+
+export interface TauriDataDirInfo {
+  dataDir: string;
+  source: TauriDataDirSource;
+  freeBytes: number | null;
+  totalBytes: number | null;
+  wordsDbExists: boolean;
+  userDbExists: boolean;
+  needsSetup: boolean;
+  configPath: string;
+}
+
+export interface TauriFileFilter {
+  name: string;
+  extensions: string[];
+}
+
+export interface TauriCancelDownloadOutput {
+  cancelled: number;
+  ids: string[];
+}
+
+export interface TauriBackupOutput {
+  destPath: string;
+  fileSizeBytes: number;
+  cardCount: number;
+  reviewLogCount: number;
+  createdAtMs: number;
+}
+
+export interface TauriRestoreOutput {
+  backupPath: string;
+  restoredFrom: string;
+  cardCount: number;
+  syncEventCount: number;
+  dataVersion: number;
+}
+
+export interface TauriAppVersion {
+  version: string;
+  productName: string;
+  platform: string;
+  arch: string;
+}
+
+/** Raw GitHub release JSON proxied by Rust (`check_for_updates`). */
+export interface TauriUpdateCheckRaw {
+  current_version: string;
+  tag_name: string;
+  name: string | null;
+  body: string;
+  html_url: string;
+  published_at: string | null;
+  prerelease: boolean;
+  assets: Array<{
+    name: string;
+    browser_download_url: string;
+    size: number;
+    content_type: string | null;
+  }>;
+}
+
+export interface TauriStorageUsage {
+  dataDir: string;
+  wordsDbBytes: number;
+  userDbBytes: number;
+  userDbWalBytes: number;
+  audioPacks: Array<{ packId: string; fileName: string; bytes: number }>;
+  audioPacksTotalBytes: number;
+  ttsCacheBytes: number;
+  ttsCacheFiles: number;
+  dictsTotalBytes: number;
+  totalBytes: number;
+  freeBytes: number | null;
+  totalDiskBytes: number | null;
+}
+
+export interface TauriClearCacheOutput {
+  deletedFiles: number;
+  freedBytes: number;
+}
+
+export interface TauriSavedFileOutput {
+  path: string;
+  bytes: number;
+}
+
+export interface TauriMcpStatus {
+  dataDir: string;
+  wordsDbExists: boolean;
+  userDbExists: boolean;
+  auditLogCount: number;
+  lastAuditAtMs: number | null;
+  lastAuditTool: string | null;
+  articleCount: number;
+  hasToken: boolean;
+  discoveredServer: {
+    kind: 'exe' | 'node_script';
+    path: string;
+    nodeAvailable: boolean;
+    nodePath: string | null;
+  } | null;
+  httpRunning: boolean;
+  httpPort: number | null;
+  httpUrl: string | null;
+  httpPid: number | null;
+  httpLastError: string | null;
+}
+
+export interface TauriMcpToken {
+  token: string;
+  created: boolean;
+}
+
+export type TauriLocalDictFormat = 'mora_json' | 'dsl' | 'stardict' | 'mdx';
+
+export interface TauriLocalDictInfo {
+  id: string;
+  name: string;
+  format: TauriLocalDictFormat;
+  entryCount: number;
+  fileSizeBytes: number;
+  sourceFileName: string;
+  importedAtMs: number;
+  lookupSupported: boolean;
+  licenseNote: string | null;
+  dataFile: string;
+}
+
+export interface TauriLocalDictLookupHit {
+  dictId: string;
+  dictName: string;
+  format: TauriLocalDictFormat;
+  headword: string;
+  definitions: Array<{ pos: string | null; text: string }>;
+}
+
+export async function tauriGetDataDirInfo(): Promise<TauriDataDirInfo> {
+  return invokeTauri<TauriDataDirInfo>('get_data_dir_info');
+}
+
+export async function tauriSetDataDir(path: string): Promise<TauriDataDirInfo> {
+  return invokeTauri<TauriDataDirInfo>('set_data_dir', { path });
+}
+
+export async function tauriOpenDataDir(): Promise<void> {
+  await invokeTauri<void>('open_data_dir');
+}
+
+export async function tauriCancelDownload(id?: string): Promise<TauriCancelDownloadOutput> {
+  return invokeTauri<TauriCancelDownloadOutput>('cancel_download', id ? { id } : {});
+}
+
+export async function tauriBackupUserDb(destPath: string): Promise<TauriBackupOutput> {
+  return invokeTauri<TauriBackupOutput>('backup_user_db', { destPath });
+}
+
+export async function tauriRestoreUserDb(srcPath: string): Promise<TauriRestoreOutput> {
+  return invokeTauri<TauriRestoreOutput>('restore_user_db', { srcPath });
+}
+
+export async function tauriGetAppVersion(): Promise<TauriAppVersion> {
+  return invokeTauri<TauriAppVersion>('get_app_version');
+}
+
+export async function tauriCheckForUpdates(apiUrl?: string): Promise<TauriUpdateCheckRaw> {
+  return invokeTauri<TauriUpdateCheckRaw>('check_for_updates', apiUrl ? { apiUrl } : {});
+}
+
+export async function tauriGetStorageUsage(): Promise<TauriStorageUsage> {
+  return invokeTauri<TauriStorageUsage>('get_storage_usage');
+}
+
+export async function tauriClearTtsCache(): Promise<TauriClearCacheOutput> {
+  return invokeTauri<TauriClearCacheOutput>('clear_tts_cache');
+}
+
+/** Native open-file dialog. Returns `null` when cancelled or outside Tauri. */
+export async function tauriPickOpenFile(filters?: TauriFileFilter[]): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invokeTauri<string | null>('pick_open_file', filters ? { filters } : {});
+}
+
+/** Native save-file dialog. Returns `null` when cancelled or outside Tauri. */
+export async function tauriPickSaveFile(
+  defaultName?: string,
+  filters?: TauriFileFilter[],
+): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const args: Record<string, unknown> = {};
+  if (defaultName) args.defaultName = defaultName;
+  if (filters) args.filters = filters;
+  return invokeTauri<string | null>('pick_save_file', args);
+}
+
+/** Native folder picker. Returns `null` when cancelled or outside Tauri. */
+export async function tauriPickFolder(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  return invokeTauri<string | null>('pick_folder');
+}
+
+export async function tauriSaveTextFile(
+  path: string,
+  content: string,
+): Promise<TauriSavedFileOutput> {
+  return invokeTauri<TauriSavedFileOutput>('save_text_file', { path, content });
+}
+
+export async function tauriReadTextFile(path: string): Promise<string> {
+  return invokeTauri<string>('read_text_file', { path });
+}
+
+/** Opens an http(s) URL in the system browser; falls back to `window.open` in web preview. */
+export async function tauriOpenExternalUrl(url: string): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener');
+    return;
+  }
+  await invokeTauri<void>('open_external_url', { url });
+}
+
+export async function tauriGetMcpStatus(): Promise<TauriMcpStatus> {
+  return invokeTauri<TauriMcpStatus>('get_mcp_status');
+}
+
+export async function tauriGetOrCreateMcpToken(): Promise<TauriMcpToken> {
+  return invokeTauri<TauriMcpToken>('get_or_create_mcp_token');
+}
+
+export async function tauriResetMcpToken(): Promise<TauriMcpToken> {
+  return invokeTauri<TauriMcpToken>('reset_mcp_token');
+}
+
+export async function tauriStartLocalMcpHttp(port?: number): Promise<TauriMcpStatus> {
+  return invokeTauri<TauriMcpStatus>('start_local_mcp_http', port ? { port } : {});
+}
+
+export async function tauriStopLocalMcpHttp(): Promise<TauriMcpStatus> {
+  return invokeTauri<TauriMcpStatus>('stop_local_mcp_http');
+}
+
+export async function tauriExportSkillFile(
+  destPath: string,
+  content: string,
+): Promise<TauriSavedFileOutput> {
+  return invokeTauri<TauriSavedFileOutput>('export_skill_file', { destPath, content });
+}
+
+export async function tauriListLocalDicts(): Promise<TauriLocalDictInfo[]> {
+  return invokeTauri<TauriLocalDictInfo[]>('list_local_dicts');
+}
+
+export async function tauriImportLocalDict(
+  srcPath: string,
+  metaJson?: string,
+): Promise<TauriLocalDictInfo> {
+  return invokeTauri<TauriLocalDictInfo>(
+    'import_local_dict',
+    metaJson ? { srcPath, metaJson } : { srcPath },
+  );
+}
+
+export async function tauriRemoveLocalDict(id: string): Promise<{ id: string; removed: boolean }> {
+  return invokeTauri<{ id: string; removed: boolean }>('remove_local_dict', { id });
+}
+
+export async function tauriLookupLocalDict(word: string): Promise<TauriLocalDictLookupHit[]> {
+  if (!isTauriRuntime()) return [];
+  return invokeTauri<TauriLocalDictLookupHit[]>('lookup_local_dict', { word });
+}
+
+/** Normalizes any thrown Tauri/JS error into a short human-readable message. */
+export function describeTauriError(err: unknown): string {
+  if (typeof err === 'string') return err;
+  if (err instanceof Error) return err.message;
+  if (err && typeof err === 'object' && 'message' in err) {
+    const msg = (err as { message?: unknown }).message;
+    if (typeof msg === 'string') return msg;
+  }
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}
+
 export async function listenUserDbChanged(
   onChanged: (payload: TauriDbChangedEvent) => void,
 ): Promise<() => void> {

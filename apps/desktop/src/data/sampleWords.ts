@@ -13,6 +13,14 @@ export interface WordBookOption {
   name: string;
   learned: number;
   total: number;
+  source?: string;
+  license?: string;
+  year?: number;
+  inclusionRule?: string;
+  entryType?: 'word' | 'phrase';
+  sourceType?: 'builtin' | 'custom' | 'agent';
+  description?: string;
+  recommendedOrder?: number;
 }
 
 export interface DailyCadencePoint {
@@ -75,15 +83,65 @@ export function buildSamplePreviewReviewLogs(
 }
 
 export const WORD_BOOKS: readonly WordBookOption[] = [
-  { id: 'kaoyan-cet6', name: '考研 · 六级核心词', learned: 1420, total: 6500 },
-  { id: 'cet6-high', name: '六级高频词', learned: 680, total: 2400 },
-  { id: 'ielts-reading', name: '雅思阅读高频', learned: 310, total: 3200 },
+  {
+    id: 'kaoyan-cet6',
+    name: '考研 · 六级核心词',
+    learned: 1420,
+    total: 6500,
+    source: 'ECDICT（MIT）+ Wiktionary / Kaikki',
+    license: 'MIT / CC BY-SA 4.0',
+    year: 2026,
+    inclusionRule: '考研与六级词频并集，含常用补漏词',
+    entryType: 'word',
+    sourceType: 'builtin',
+  },
+  {
+    id: 'cet6-high',
+    name: '六级高频词',
+    learned: 680,
+    total: 2400,
+    source: 'ECDICT（MIT）公开考频',
+    license: 'MIT',
+    year: 2026,
+    inclusionRule: '按 CET-6 考频标签筛选',
+    entryType: 'word',
+    sourceType: 'builtin',
+  },
+  {
+    id: 'ielts-reading',
+    name: '雅思阅读高频',
+    learned: 310,
+    total: 3200,
+    source: 'ECDICT（MIT）+ NAWL 学术词表',
+    license: 'MIT / CC BY-SA 4.0',
+    year: 2026,
+    inclusionRule: '学术阅读高频词筛选',
+    entryType: 'word',
+    sourceType: 'builtin',
+  },
 ] as const;
+
+export interface WordEnDefItem {
+  pos: string;
+  def: string;
+  register?: string;
+  source: string;
+  license: string;
+}
+
+export interface AgentNoteItem {
+  id: string;
+  contentMd: string;
+  origin: 'ai' | 'agent';
+  updatedAt: number;
+}
 
 export interface PreviewWordCard {
   id: `b:${number}` | `c:${string}`;
   numericId?: number;
   word: string;
+  entryType?: 'word' | 'phrase';
+  freqStars?: 1 | 2 | 3 | 4 | 5 | null;
   syllables: string;
   phoneticUs: string;
   phoneticUk: string;
@@ -92,6 +150,7 @@ export interface PreviewWordCard {
   etymSpreadKey?: string;
   correctOptionId: string;
   defs: { pos: string; zh: string; isKey?: boolean }[];
+  enDefs?: WordEnDefItem[];
   distractors: { id: string; pos: string; zh: string }[];
   exampleId?: number | null;
   exampleEn: string;
@@ -106,6 +165,7 @@ export interface PreviewWordCard {
   collocations: { phrase: string; zh: string }[];
   confusions: { word: string; diff: string }[];
   noteMd: string;
+  agentNotes?: AgentNoteItem[];
   stabilityDays: number;
   retrievability: number;
   nextIntervalDays: number;

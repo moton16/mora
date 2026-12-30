@@ -8,6 +8,8 @@ import {
   Headphones,
   PenLine,
   Plus,
+  Search,
+  SlidersHorizontal,
   Volume2,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -38,8 +40,11 @@ export function HomeView({ tier }: HomeViewProps) {
   const accentMode = useMoraUiStore((s) => s.accentMode);
   const setRoute = useMoraUiStore((s) => s.setRoute);
   const setActiveBookIdUi = useMoraUiStore((s) => s.setActiveBookId);
+  const setShowPlanModal = useMoraUiStore((s) => s.setShowPlanModal);
+  const setShowLookupModal = useMoraUiStore((s) => s.setShowLookupModal);
 
   const studyState = useMoraStudyStore();
+  const isRealDb = studyState.runtimeMode === 'tauri-db';
   const [bookMenuOpen, setBookMenuOpen] = useState(false);
 
   const wordbooks = studyState.wordbooks;
@@ -56,10 +61,12 @@ export function HomeView({ tier }: HomeViewProps) {
     statusLine: summary.statusLine,
   };
   const showSoftOverride = summary.canSoftOverrideNew;
+  const reviewDisabled = isRealDb && base.reviewCount === 0;
 
   const bookLearned = currentBook?.learned ?? 0;
-  const bookTotal = currentBook?.total ?? 6559;
-  const bookPct = Math.min(100, Math.round((bookLearned / Math.max(1, bookTotal)) * 100));
+  const bookTotal = currentBook?.total ?? 0;
+  const bookPct =
+    bookTotal > 0 ? Math.min(100, Math.round((bookLearned / Math.max(1, bookTotal)) * 100)) : 0;
   const bookRemain = Math.max(0, bookTotal - bookLearned);
 
   const calendar = useMemo(
@@ -74,28 +81,45 @@ export function HomeView({ tier }: HomeViewProps) {
   );
   const maxDayCount = Math.max(...cadence.map((d) => d.count), 1);
 
+  // Real DB: only show words that have actually been learned/lapsed (never hard-slice first 3 unlearned!)
   const trickyWords = useMemo(() => {
-    const byLapses = [...studyState.words].sort((a, b) => {
+    const source = isRealDb
+      ? studyState.words.filter((w) => {
+          const c = studyState.cardsById[w.id];
+          return c && c.lapses > 0 && c.is_mastered === 0;
+        })
+      : studyState.words;
+    const byLapses = [...source].sort((a, b) => {
       const ca = studyState.cardsById[a.id];
       const cb = studyState.cardsById[b.id];
       return (cb?.lapses ?? 0) - (ca?.lapses ?? 0) || (ca?.stability ?? 99) - (cb?.stability ?? 99);
     });
     return byLapses.slice(0, 3);
-  }, [studyState.words, studyState.cardsById]);
+  }, [isRealDb, studyState.words, studyState.cardsById]);
 
   const latestArticle = studyState.articles[0] ?? null;
-  const hasUnreadArticle = latestArticle ? !latestArticle.isRead : unreadArticleUi;
-  const articleTitle = latestArticle?.title ?? SAMPLE_CONSOLIDATION_ARTICLE.title;
+  const hasUnreadArticle = latestArticle
+    ? !latestArticle.isRead
+    : isRealDb
+      ? false
+      : unreadArticleUi;
+  const articleTitle = latestArticle
+    ? latestArticle.title
+    : isRealDb
+      ? '还没有巩固短文'
+      : SAMPLE_CONSOLIDATION_ARTICLE.title;
   const articleExcerpt = latestArticle
     ? stripMarkdownForExcerpt(latestArticle.contentMd)
-    : 'Most lasting knowledge arrives like river silt: each quiet morning session leaves a thin deposit that reshapes the valley over a winter.';
+    : isRealDb
+      ? '学完一组词后，可在「内容」页复制易忘词 Prompt 生成短文并粘贴导入，或连接 AI 助手自动推送。'
+      : 'Most lasting knowledge arrives like river silt: each quiet morning session leaves a thin deposit that reshapes the valley over a winter.';
   const articleTagWords = useMemo(() => {
-    if (!latestArticle) return ['deposit', 'ubiquitous', 'compose', 'subtle'];
+    if (!latestArticle) return isRealDb ? [] : ['deposit', 'ubiquitous', 'compose', 'subtle'];
     return latestArticle.targetWordIds
       .slice(0, 4)
       .map((id) => studyState.wordsById[id]?.word)
       .filter((w): w is string => Boolean(w));
-  }, [latestArticle, studyState.wordsById]);
+  }, [latestArticle, isRealDb, studyState.wordsById]);
 
   const todayDateLabel = useMemo(() => {
     const d = new Date(studyState.anchorNowMs);
@@ -109,19 +133,67 @@ export function HomeView({ tier }: HomeViewProps) {
   };
 
   const handleOpenLearn = () => {
-    if (studyState.learnSession.status !== 'active') {
-      studyState.startLearnSession();
-    }
-    setRoute('learn');
+    void (async () => {
+      if (studyState.learnSession.status !== 'active') {
+        await studyState.startLearnSession();
+      }
+      setRoute('learn');
+    })();
   };
 
   const handleOpenReview = () => {
-    if (studyState.reviewSession.status !== 'active') {
-      studyState.startReviewSession(extraNewCount);
+    if (reviewDisabled) {
+      handleOpenLearn();
+      return;
     }
-    setRoute('review');
+    void (async () => {
+      const ok = await studyState.startReviewSession(extraNewCount);
+      if (ok) {
+        setRoute('review');
+      }
+    })();
   };
 
+  const renderBookMenu = () => (
+    <div className="mora-popover-menu mora-book-popover">
+      {wordbooks.length > 0 ? (
+        wordbooks.map((book) => (
+          <button
+            key={book.id}
+            type="button"
+            className={`mora-popover-item ${book.id === currentBook?.id ? 'is-active' : ''}`}
+            onClick={() => handleSelectBook(book.id)}
+          >
+            <span className="mora-popover-title-row">
+              <span>{book.name}</span>
+              {book.entryType === 'phrase' && <span className="mora-entry-badge">短语</span>}
+            </span>
+            <span className="mora-popover-meta">
+              {book.learned} / {book.total}
+            </span>
+          </button>
+        ))
+      ) : (
+        <div className="mora-popover-empty">暂无词书，可在设置中下载</div>
+      )}
+      <div className="mora-popover-divider" />
+      <button
+        type="button"
+        className="mora-popover-item"
+        onClick={() => {
+          setBookMenuOpen(false);
+          setShowPlanModal(true);
+        }}
+      >
+        <span className="mora-popover-title-row">
+          <SlidersHorizontal size={13} strokeWidth={1.7} />
+          <span>调整学习计划</span>
+        </span>
+      </button>
+    </div>
+  );
+
+  // Strict 3-group compact layout (no extra home cards!)
   if (tier === 'compact') {
     return (
       <div className="mora-home-compact">
@@ -132,37 +204,31 @@ export function HomeView({ tier }: HomeViewProps) {
               className="mora-book-trigger"
               onClick={() => setBookMenuOpen((v) => !v)}
             >
-              <span className="mora-book-name">{currentBook?.name}</span>
+              <span className="mora-book-name">{currentBook?.name ?? '选择词书'}</span>
               <ChevronDown size={15} strokeWidth={1.7} />
             </button>
-
-            {bookMenuOpen && (
-              <div className="mora-popover-menu">
-                {wordbooks.map((book) => (
-                  <button
-                    key={book.id}
-                    type="button"
-                    className={`mora-popover-item ${book.id === currentBook?.id ? 'is-active' : ''}`}
-                    onClick={() => handleSelectBook(book.id)}
-                  >
-                    <span>{book.name}</span>
-                    <span className="mora-popover-meta">
-                      {book.learned} / {book.total}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {bookMenuOpen && renderBookMenu()}
           </div>
 
-          <button
-            type="button"
-            className="mora-home-streak is-clickable"
-            onClick={() => setRoute('stats')}
-            title="查看学习统计与负荷预测"
-          >
-            连续 {calendar.streakDays} 天
-          </button>
+          <div className="mora-home-compact-right">
+            <button
+              type="button"
+              className="mora-icon-btn"
+              onClick={() => setShowLookupModal(true)}
+              aria-label="查词"
+              title="查词"
+            >
+              <Search size={16} strokeWidth={1.7} />
+            </button>
+            <button
+              type="button"
+              className="mora-home-streak is-clickable"
+              onClick={() => setRoute('stats')}
+              title="查看学习统计与负荷预测"
+            >
+              连续 {calendar.streakDays} 天
+            </button>
+          </div>
         </header>
 
         <div className="mora-compact-spacer-top" aria-hidden="true" />
@@ -238,8 +304,13 @@ export function HomeView({ tier }: HomeViewProps) {
               )}
             </div>
 
-            <div className="mora-action-tile is-primary">
-              <button type="button" className="mora-action-tile-main" onClick={handleOpenReview}>
+            <div className={`mora-action-tile ${reviewDisabled ? 'is-paused' : 'is-primary'}`}>
+              <button
+                type="button"
+                className="mora-action-tile-main"
+                onClick={handleOpenReview}
+                disabled={reviewDisabled}
+              >
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">复习</span>
                   <span className="mora-tile-start-dot" aria-hidden="true">
@@ -249,9 +320,11 @@ export function HomeView({ tier }: HomeViewProps) {
                 <div className="mora-action-tile-foot">
                   <strong className="mora-action-tile-num">{base.reviewCount}</strong>
                   <span className="mora-action-tile-sub">
-                    {base.backlogCount > 0
-                      ? `含 ${base.backlogCount} 个积压词`
-                      : `约 ${base.etaMinutes} 分钟`}
+                    {reviewDisabled
+                      ? '暂无待复习'
+                      : base.backlogCount > 0
+                        ? `含 ${base.backlogCount} 个积压词`
+                        : `约 ${base.etaMinutes} 分钟`}
                   </span>
                 </div>
               </button>
@@ -272,6 +345,7 @@ export function HomeView({ tier }: HomeViewProps) {
     );
   }
 
+  // Strict 3-row 6-block Bento for expanded >= 1024px (no 7th card!)
   return (
     <div className="mora-home-scroll">
       <div className={`mora-home-wide ${tier === 'medium' ? 'is-medium' : ''}`}>
@@ -283,27 +357,10 @@ export function HomeView({ tier }: HomeViewProps) {
               onClick={() => setBookMenuOpen((v) => !v)}
             >
               <BookOpen size={16} strokeWidth={1.7} className="mora-book-trigger-icon" />
-              <span className="mora-book-name">{currentBook?.name}</span>
+              <span className="mora-book-name">{currentBook?.name ?? '选择词书'}</span>
               <ChevronDown size={15} strokeWidth={1.7} />
             </button>
-
-            {bookMenuOpen && (
-              <div className="mora-popover-menu">
-                {wordbooks.map((book) => (
-                  <button
-                    key={book.id}
-                    type="button"
-                    className={`mora-popover-item ${book.id === currentBook?.id ? 'is-active' : ''}`}
-                    onClick={() => handleSelectBook(book.id)}
-                  >
-                    <span>{book.name}</span>
-                    <span className="mora-popover-meta">
-                      {book.learned} / {book.total}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+            {bookMenuOpen && renderBookMenu()}
           </div>
 
           <div className="mora-home-meta-right">
@@ -323,7 +380,7 @@ export function HomeView({ tier }: HomeViewProps) {
         </header>
 
         <div className="mora-home-bento">
-          {/* Row 1 Left: Today Progress & 7-day Rhythm (drills into StatsView) */}
+          {/* Row 1 Left: Today Progress & 7-day Rhythm */}
           <section className="mora-surface-card mora-today-card" aria-label="今日进度">
             <div className="mora-today-left">
               <span className="mora-section-eyebrow">今日进度</span>
@@ -386,7 +443,7 @@ export function HomeView({ tier }: HomeViewProps) {
               </button>
             </div>
 
-            <div className="mora-book-card-title">{currentBook?.name}</div>
+            <div className="mora-book-card-title">{currentBook?.name ?? '尚未选择词书'}</div>
 
             <div className="mora-book-progress-row">
               <div className="mora-progress-track is-full" aria-hidden="true">
@@ -432,8 +489,13 @@ export function HomeView({ tier }: HomeViewProps) {
               )}
             </div>
 
-            <div className="mora-action-tile is-primary">
-              <button type="button" className="mora-action-tile-main" onClick={handleOpenReview}>
+            <div className={`mora-action-tile ${reviewDisabled ? 'is-paused' : 'is-primary'}`}>
+              <button
+                type="button"
+                className="mora-action-tile-main"
+                onClick={handleOpenReview}
+                disabled={reviewDisabled}
+              >
                 <div className="mora-action-tile-head">
                   <span className="mora-action-tile-title">复习</span>
                   <span className="mora-tile-start-dot" aria-hidden="true">
@@ -443,9 +505,11 @@ export function HomeView({ tier }: HomeViewProps) {
                 <div className="mora-action-tile-foot">
                   <strong className="mora-action-tile-num">{base.reviewCount}</strong>
                   <span className="mora-action-tile-sub">
-                    {base.backlogCount > 0
-                      ? `含 ${base.backlogCount} 个积压词`
-                      : `约 ${base.etaMinutes} 分钟`}
+                    {reviewDisabled
+                      ? '暂无待复习'
+                      : base.backlogCount > 0
+                        ? `含 ${base.backlogCount} 个积压词`
+                        : `约 ${base.etaMinutes} 分钟`}
                   </span>
                 </div>
               </button>
@@ -511,36 +575,44 @@ export function HomeView({ tier }: HomeViewProps) {
           <section className="mora-surface-card mora-tricky-card" aria-label="近期易忘">
             <div className="mora-card-top-row">
               <span className="mora-section-eyebrow">近期易忘</span>
-              <button type="button" className="mora-inline-link" onClick={handleOpenReview}>
-                <span>去复习</span>
+              <button
+                type="button"
+                className="mora-inline-link"
+                onClick={reviewDisabled ? handleOpenLearn : handleOpenReview}
+              >
+                <span>{reviewDisabled ? '去新学' : '去复习'}</span>
                 <ChevronRight size={14} strokeWidth={1.7} />
               </button>
             </div>
 
-            <div className="mora-tricky-list">
-              {trickyWords.map((item) => (
-                <div key={item.id} className="mora-tricky-row">
-                  <div className="mora-tricky-word-col">
-                    <span className="mora-tricky-word">{item.word}</span>
-                    <span className="mora-tricky-def">{item.defs[0]?.zh}</span>
+            {trickyWords.length > 0 ? (
+              <div className="mora-tricky-list">
+                {trickyWords.map((item) => (
+                  <div key={item.id} className="mora-tricky-row">
+                    <div className="mora-tricky-word-col">
+                      <span className="mora-tricky-word">{item.word}</span>
+                      <span className="mora-tricky-def">{item.defs[0]?.zh}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="mora-icon-btn"
+                      onClick={() =>
+                        speakWordSample(item.word, accentMode, {
+                          targetType: 'word',
+                          targetId: item.numericId,
+                        })
+                      }
+                      title={`播放 ${item.word}`}
+                      aria-label={`播放 ${item.word}`}
+                    >
+                      <Volume2 size={15} strokeWidth={1.7} />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="mora-icon-btn"
-                    onClick={() =>
-                      speakWordSample(item.word, accentMode, {
-                        targetType: 'word',
-                        targetId: item.numericId,
-                      })
-                    }
-                    title={`播放 ${item.word}`}
-                    aria-label={`播放 ${item.word}`}
-                  >
-                    <Volume2 size={15} strokeWidth={1.7} />
-                  </button>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <p className="mora-empty-hint">暂无近期遗忘词条，继续保持节奏。</p>
+            )}
           </section>
         </div>
       </div>

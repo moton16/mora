@@ -3,6 +3,7 @@ import {
   BookOpen,
   Home,
   Monitor,
+  Search,
   Settings,
   SlidersHorizontal,
   Smartphone,
@@ -11,6 +12,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrandMark } from './components/BrandMark.tsx';
+import { GlobalLookupModal } from './components/GlobalLookupModal.tsx';
+import { DataDirSetupScreen, OnboardingModal, StudyPlanModal } from './components/SetupModals.tsx';
 import { useMoraStudyStore } from './engine/useMoraStudyStore.ts';
 import { useMoraHotkeys } from './hotkeys/useMoraHotkeys.ts';
 import { isTauriRuntime } from './platform/tauriBridge.ts';
@@ -33,6 +36,7 @@ import { StatsView } from './views/StatsView.tsx';
 import { WalkmanView } from './views/WalkmanView.tsx';
 
 const HOTKEY_ROWS = [
+  ['Ctrl+K', '全局查词（内置词库、短语、自定义词与扩展词典）'],
   ['1 / 2 / 3', '复习：忘记了 / 模糊 / 认识（新学 2–3 阶：1 不认识 / 3 认识）'],
   ['1 – 4', '新学 1 阶四选一'],
   ['Space / Enter', '看答案 / 下一词'],
@@ -59,16 +63,26 @@ export function App() {
   const viewportId = useMoraUiStore((s) => s.viewportId);
   const showPreviewDock = useMoraUiStore((s) => s.showPreviewDock);
   const showHotkeysModal = useMoraUiStore((s) => s.showHotkeysModal);
+  const showLookupModal = useMoraUiStore((s) => s.showLookupModal);
+  const showPlanModal = useMoraUiStore((s) => s.showPlanModal);
   const route = useMoraUiStore((s) => s.route);
   const unreadArticle = useMoraUiStore((s) => s.unreadArticle);
   const loadState = useMoraUiStore((s) => s.loadState);
   const memoryPace = useMoraUiStore((s) => s.memoryPace);
   const groupSize = useMoraUiStore((s) => s.groupSize);
+  const dailyNewGoal = useMoraUiStore((s) => s.dailyNewGoal);
+  const dailyReviewCap = useMoraUiStore((s) => s.dailyReviewCap);
+  const freeStudyMode = useMoraUiStore((s) => s.freeStudyMode);
+  const wordOrder = useMoraUiStore((s) => s.wordOrder);
+  const onboardingCompleted = useMoraUiStore((s) => s.onboardingCompleted);
   const fontStyle = useMoraUiStore((s) => s.fontStyle);
   const wordSize = useMoraUiStore((s) => s.wordSize);
   const reducedMotion = useMoraUiStore((s) => s.reducedMotion);
+
   const syncStudyPreferences = useMoraStudyStore((s) => s.syncPreferences);
   const bootstrapDesktop = useMoraStudyStore((s) => s.bootstrapDesktop);
+  const runtimeMode = useMoraStudyStore((s) => s.runtimeMode);
+  const bootstrapped = useMoraStudyStore((s) => s.bootstrapped);
   const realArticles = useMoraStudyStore((s) => s.articles);
   const isNativeDesktop = isTauriRuntime();
 
@@ -77,14 +91,30 @@ export function App() {
   }, [bootstrapDesktop]);
 
   useEffect(() => {
-    syncStudyPreferences(loadState, memoryPace, groupSize);
-  }, [loadState, memoryPace, groupSize, syncStudyPreferences]);
+    syncStudyPreferences(loadState, memoryPace, groupSize, {
+      dailyNewGoal,
+      dailyReviewCap,
+      freeStudyMode,
+      wordOrder,
+    });
+  }, [
+    loadState,
+    memoryPace,
+    groupSize,
+    dailyNewGoal,
+    dailyReviewCap,
+    freeStudyMode,
+    wordOrder,
+    syncStudyPreferences,
+  ]);
 
   const setThemeById = useMoraUiStore((s) => s.setThemeById);
   const cycleTheme = useMoraUiStore((s) => s.cycleTheme);
   const setViewportId = useMoraUiStore((s) => s.setViewportId);
   const setShowPreviewDock = useMoraUiStore((s) => s.setShowPreviewDock);
   const setShowHotkeysModal = useMoraUiStore((s) => s.setShowHotkeysModal);
+  const setShowLookupModal = useMoraUiStore((s) => s.setShowLookupModal);
+  const setShowPlanModal = useMoraUiStore((s) => s.setShowPlanModal);
   const setRoute = useMoraUiStore((s) => s.setRoute);
   const setLoadState = useMoraUiStore((s) => s.setLoadState);
 
@@ -117,22 +147,39 @@ export function App() {
     applyThemeToCssVars(activeTheme, glassSolution, { fontStyle, wordSize, reducedMotion });
   }, [activeTheme, glassSolution, fontStyle, wordSize, reducedMotion]);
 
+  const anyModalOpen = showHotkeysModal || showLookupModal || showPlanModal;
+
   const globalHotkeys = useMemo(
     () => ({
       onP: cycleTheme,
+      onLookup: () => setShowLookupModal(!showLookupModal),
       onQuestion: () => setShowHotkeysModal(!showHotkeysModal),
       onEsc: () => {
-        if (showHotkeysModal) {
+        if (showLookupModal) {
+          setShowLookupModal(false);
+        } else if (showPlanModal) {
+          setShowPlanModal(false);
+        } else if (showHotkeysModal) {
           setShowHotkeysModal(false);
         } else if (showPreviewDock) {
           setShowPreviewDock(false);
         }
       },
     }),
-    [cycleTheme, showHotkeysModal, setShowHotkeysModal, showPreviewDock, setShowPreviewDock],
+    [
+      cycleTheme,
+      showLookupModal,
+      setShowLookupModal,
+      showPlanModal,
+      setShowPlanModal,
+      showHotkeysModal,
+      setShowHotkeysModal,
+      showPreviewDock,
+      setShowPreviewDock,
+    ],
   );
 
-  useMoraHotkeys(globalHotkeys, showHotkeysModal);
+  useMoraHotkeys(globalHotkeys, anyModalOpen);
 
   const viewport =
     VIEWPORT_PRESETS.find((v) => v.id === viewportId) ?? VIEWPORT_PRESETS[3] ?? VIEWPORT_PRESETS[0];
@@ -148,7 +195,11 @@ export function App() {
     route === 'learn' || route === 'review' || route === 'walkman' || route === 'dictation';
   const isCompact = layout.tier === 'compact';
   const hasUnreadDot =
-    realArticles.length > 0 ? realArticles.some((a) => !a.isRead) : unreadArticle;
+    runtimeMode === 'tauri-db'
+      ? realArticles.some((a) => !a.isRead)
+      : realArticles.length > 0
+        ? realArticles.some((a) => !a.isRead)
+        : unreadArticle;
 
   const navTab =
     route === 'content' ? 'content' : route === 'settings' ? 'settings' : ('home' as const);
@@ -160,6 +211,13 @@ export function App() {
           width: `min(${viewport?.width ?? 390}px, calc(100vw - 32px))`,
           height: `min(${viewport?.height ?? 844}px, calc(100dvh - 32px))`,
         };
+
+  const showSetupScreen =
+    isNativeDesktop &&
+    bootstrapped &&
+    (runtimeMode === 'tauri-setup' || runtimeMode === 'tauri-error');
+  const showOnboarding =
+    isNativeDesktop && bootstrapped && runtimeMode === 'tauri-db' && !onboardingCompleted;
 
   return (
     <div
@@ -173,96 +231,110 @@ export function App() {
           background: isGlass ? activeWallpaper.cssBackdrop : 'var(--mora-bg-canvas)',
         }}
       >
-        <div
-          className={`mora-app-shell ${!isStudyRoute && layout.hasRail ? 'has-rail' : 'has-bottom-nav'}`}
-        >
-          {!isStudyRoute && layout.hasRail && (
-            <nav className="mora-side-rail" aria-label="主导航">
-              <button
-                type="button"
-                className="mora-rail-brand"
-                onClick={() => setRoute('home')}
-                title="Mora"
-                aria-label="Mora 首页"
-              >
-                <BrandMark size={22} />
-              </button>
-
-              <div className="mora-rail-items">
+        {showSetupScreen ? (
+          <DataDirSetupScreen />
+        ) : (
+          <div
+            className={`mora-app-shell ${!isStudyRoute && layout.hasRail ? 'has-rail' : 'has-bottom-nav'}`}
+          >
+            {!isStudyRoute && layout.hasRail && (
+              <nav className="mora-side-rail" aria-label="主导航">
                 <button
                   type="button"
-                  className={`mora-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
+                  className="mora-rail-brand"
+                  onClick={() => setRoute('home')}
+                  title="Mora"
+                  aria-label="Mora 首页"
+                >
+                  <BrandMark size={22} />
+                </button>
+
+                <div className="mora-rail-items">
+                  <button
+                    type="button"
+                    className={`mora-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
+                    onClick={() => setRoute('home')}
+                  >
+                    <Home size={19} strokeWidth={1.65} />
+                    <span>首页</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mora-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
+                    onClick={() => setRoute('content')}
+                  >
+                    <span className="mora-nav-icon-wrap">
+                      <BookOpen size={19} strokeWidth={1.65} />
+                      {hasUnreadDot && <span className="mora-calm-dot" aria-hidden="true" />}
+                    </span>
+                    <span>内容</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mora-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
+                    onClick={() => setRoute('settings')}
+                  >
+                    <Settings size={19} strokeWidth={1.65} />
+                    <span>设置</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`mora-nav-item mora-rail-lookup ${showLookupModal ? 'is-active' : ''}`}
+                    onClick={() => setShowLookupModal(true)}
+                    title="查词（Ctrl+K）"
+                    aria-label="全局查词"
+                  >
+                    <Search size={18} strokeWidth={1.65} />
+                    <span>查词</span>
+                  </button>
+                </div>
+              </nav>
+            )}
+
+            <div className="mora-app-content">
+              {route === 'home' && <HomeView tier={layout.tier} />}
+              {route === 'learn' && <LearnView isCompact={isCompact} />}
+              {route === 'review' && <ReviewView isCompact={isCompact} />}
+              {route === 'walkman' && <WalkmanView isCompact={isCompact} />}
+              {route === 'dictation' && <DictationView isCompact={isCompact} />}
+              {route === 'content' && <ContentInboxView />}
+              {route === 'settings' && <SettingsView />}
+              {route === 'stats' && <StatsView />}
+            </div>
+
+            {!isStudyRoute && !layout.hasRail && (
+              <nav className="mora-bottom-nav" aria-label="主导航">
+                <button
+                  type="button"
+                  className={`mora-bottom-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
                   onClick={() => setRoute('home')}
                 >
-                  <Home size={19} strokeWidth={1.65} />
+                  <Home size={20} strokeWidth={1.65} />
                   <span>首页</span>
                 </button>
                 <button
                   type="button"
-                  className={`mora-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
+                  className={`mora-bottom-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
                   onClick={() => setRoute('content')}
                 >
                   <span className="mora-nav-icon-wrap">
-                    <BookOpen size={19} strokeWidth={1.65} />
+                    <BookOpen size={20} strokeWidth={1.65} />
                     {hasUnreadDot && <span className="mora-calm-dot" aria-hidden="true" />}
                   </span>
                   <span>内容</span>
                 </button>
                 <button
                   type="button"
-                  className={`mora-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
+                  className={`mora-bottom-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
                   onClick={() => setRoute('settings')}
                 >
-                  <Settings size={19} strokeWidth={1.65} />
+                  <Settings size={20} strokeWidth={1.65} />
                   <span>设置</span>
                 </button>
-              </div>
-            </nav>
-          )}
-
-          <div className="mora-app-content">
-            {route === 'home' && <HomeView tier={layout.tier} />}
-            {route === 'learn' && <LearnView isCompact={isCompact} />}
-            {route === 'review' && <ReviewView isCompact={isCompact} />}
-            {route === 'walkman' && <WalkmanView isCompact={isCompact} />}
-            {route === 'dictation' && <DictationView isCompact={isCompact} />}
-            {route === 'content' && <ContentInboxView />}
-            {route === 'settings' && <SettingsView />}
-            {route === 'stats' && <StatsView />}
+              </nav>
+            )}
           </div>
-
-          {!isStudyRoute && !layout.hasRail && (
-            <nav className="mora-bottom-nav" aria-label="主导航">
-              <button
-                type="button"
-                className={`mora-bottom-nav-item ${navTab === 'home' ? 'is-active' : ''}`}
-                onClick={() => setRoute('home')}
-              >
-                <Home size={20} strokeWidth={1.65} />
-                <span>首页</span>
-              </button>
-              <button
-                type="button"
-                className={`mora-bottom-nav-item ${navTab === 'content' ? 'is-active' : ''}`}
-                onClick={() => setRoute('content')}
-              >
-                <span className="mora-nav-icon-wrap">
-                  <BookOpen size={20} strokeWidth={1.65} />
-                  {hasUnreadDot && <span className="mora-calm-dot" aria-hidden="true" />}
-                </span>
-                <span>内容</span>
-              </button>
-              <button
-                type="button"
-                className={`mora-bottom-nav-item ${navTab === 'settings' ? 'is-active' : ''}`}
-                onClick={() => setRoute('settings')}
-              >
-                <Settings size={20} strokeWidth={1.65} />
-                <span>设置</span>
-              </button>
-            </nav>
-          )}
-        </div>
+        )}
       </div>
 
       {/* Compact floating viewport & theme switcher (Web preview only; hidden in native Tauri window) */}
@@ -346,6 +418,10 @@ export function App() {
           </div>
         </div>
       )}
+
+      {showOnboarding && <OnboardingModal />}
+      {showPlanModal && <StudyPlanModal onClose={() => setShowPlanModal(false)} />}
+      {showLookupModal && <GlobalLookupModal onClose={() => setShowLookupModal(false)} />}
 
       {showHotkeysModal && (
         <div className="mora-modal-backdrop">

@@ -63,6 +63,9 @@ export function WalkmanView({ isCompact }: WalkmanViewProps) {
   const [playingStage, setPlayingStage] = useState<'idle' | 'word' | 'example'>('idle');
 
   const abortRef = useRef<AbortController | null>(null);
+  const indexRef = useRef(0);
+  const playlistRef = useRef<PreviewWordCard[]>([]);
+  const prefsRef = useRef({ accentMode, includeExample, pauseSpeed, repeatAll });
 
   const playlist = useMemo<PreviewWordCard[]>(() => {
     const nonMastered = study.words.filter((w) => study.cardsById[w.id]?.is_mastered !== 1);
@@ -89,6 +92,18 @@ export function WalkmanView({ isCompact }: WalkmanViewProps) {
   const safeIndex = playlist.length > 0 ? currentIndex % playlist.length : 0;
   const currentWord = playlist[safeIndex] ?? null;
 
+  useEffect(() => {
+    indexRef.current = safeIndex;
+  }, [safeIndex]);
+
+  useEffect(() => {
+    playlistRef.current = playlist;
+  }, [playlist]);
+
+  useEffect(() => {
+    prefsRef.current = { accentMode, includeExample, pauseSpeed, repeatAll };
+  }, [accentMode, includeExample, pauseSpeed, repeatAll]);
+
   const stopLoop = useCallback(() => {
     abortRef.current?.abort();
     abortRef.current = null;
@@ -102,34 +117,39 @@ export function WalkmanView({ isCompact }: WalkmanViewProps) {
     };
   }, [stopLoop]);
 
+  // Ref-driven playback loop: changing index while playing will NOT abort freshly started audio
   useEffect(() => {
-    if (!playing || playlist.length === 0) {
+    if (!playing || playlistRef.current.length === 0) {
       stopLoop();
       return;
     }
 
     const controller = new AbortController();
     abortRef.current = controller;
-    const timing = PAUSE_MS[pauseSpeed];
 
     const run = async () => {
-      let idx = safeIndex;
+      let idx = indexRef.current;
       while (!controller.signal.aborted) {
-        const word = playlist[idx];
+        const list = playlistRef.current;
+        if (list.length === 0) break;
+        const word = list[idx % list.length];
         if (!word) break;
-        setCurrentIndex(idx);
+        const prefs = prefsRef.current;
+        const timing = PAUSE_MS[prefs.pauseSpeed];
+        indexRef.current = idx % list.length;
+        setCurrentIndex(idx % list.length);
 
         setPlayingStage('word');
         await playDesktopAudioAndWait({
           text: word.word,
-          accent: accentMode,
+          accent: prefs.accentMode,
           targetType: 'word',
           targetId: word.numericId,
           signal: controller.signal,
         });
         if (controller.signal.aborted) break;
 
-        if (includeExample && word.exampleEn) {
+        if (prefs.includeExample && word.exampleEn) {
           await sleepAbortable(timing.afterWord, controller.signal);
           if (controller.signal.aborted) break;
 
@@ -149,9 +169,9 @@ export function WalkmanView({ isCompact }: WalkmanViewProps) {
         await sleepAbortable(timing.afterItem, controller.signal);
         if (controller.signal.aborted) break;
 
-        if (idx + 1 < playlist.length) {
+        if (idx + 1 < list.length) {
           idx += 1;
-        } else if (repeatAll) {
+        } else if (prefs.repeatAll) {
           idx = 0;
         } else {
           setPlaying(false);
@@ -165,15 +185,21 @@ export function WalkmanView({ isCompact }: WalkmanViewProps) {
       controller.abort();
       stopDesktopAudio();
     };
-  }, [playing, safeIndex, playlist, accentMode, includeExample, pauseSpeed, repeatAll, stopLoop]);
+  }, [playing, stopLoop]);
 
   const handleStep = useCallback(
     (delta: number) => {
       if (playlist.length === 0) return;
-      stopLoop();
-      setCurrentIndex((prev) => (prev + delta + playlist.length) % playlist.length);
+      const nextIdx = (indexRef.current + delta + playlist.length) % playlist.length;
+      indexRef.current = nextIdx;
+      setCurrentIndex(nextIdx);
+      if (playing) {
+        stopLoop();
+        setPlaying(false);
+        window.setTimeout(() => setPlaying(true), 0);
+      }
     },
-    [playlist.length, stopLoop],
+    [playlist.length, playing, stopLoop],
   );
 
   const handleBack = useCallback(() => {

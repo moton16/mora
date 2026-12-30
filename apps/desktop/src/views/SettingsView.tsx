@@ -21,9 +21,11 @@ import {
   Cloud,
   Copy,
   Download,
+  FolderOpen,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   Trash2,
   Upload,
   Volume2,
@@ -35,6 +37,7 @@ import {
   isTauriRuntime,
   listenDownloadProgress,
   type TauriDownloadProgressEvent,
+  tauriCancelDownload,
   tauriDeleteAudioPack,
   tauriDownloadOfflineAsset,
   tauriExportAnki,
@@ -42,6 +45,9 @@ import {
   tauriFetchCatalogJson,
   tauriImportAnki,
   tauriImportOfflineAsset,
+  tauriPickFolder,
+  tauriPickOpenFile,
+  tauriPickSaveFile,
 } from '../platform/tauriBridge.ts';
 import {
   DEFAULT_WEBDAV_URL,
@@ -56,6 +62,11 @@ import {
   selectActiveWallpaper,
   useMoraUiStore,
 } from '../theme/useMoraUiStore.ts';
+import {
+  AboutMaintenanceSubPage,
+  LocalDictsSubPage,
+  McpAssistantSubPage,
+} from './SettingsExtraPages.tsx';
 
 const PACE_OPTIONS: readonly { id: MemoryPace; label: string }[] = [
   { id: 'relaxed', label: '轻松' },
@@ -70,7 +81,7 @@ const SYNC_MODE_OPTIONS: readonly { id: DesktopSyncMode; label: string }[] = [
   { id: 'manual', label: '仅手动' },
 ] as const;
 
-type SettingsSubPage = 'root' | 'catalog' | 'theme' | 'sync' | 'tools';
+type SettingsSubPage = 'root' | 'catalog' | 'theme' | 'sync' | 'tools' | 'mcp' | 'dicts' | 'about';
 
 const CATALOG_SOURCE_STORAGE_KEY = 'mora.catalogSource.v1';
 
@@ -188,7 +199,7 @@ export function SettingsView() {
   );
 
   const [ankiFormat, setAnkiFormat] = useState<'apkg' | 'csv'>('apkg');
-  const [ankiOutPath, setAnkiOutPath] = useState('D:\\MoraData\\mora-export.apkg');
+  const [ankiOutPath, setAnkiOutPath] = useState('');
   const [ankiInPath, setAnkiInPath] = useState('');
   const [ankiPreserveProgress, setAnkiPreserveProgress] = useState(true);
   const [ankiBusy, setAnkiBusy] = useState(false);
@@ -202,6 +213,14 @@ export function SettingsView() {
     setSyncUser(study.syncConfig.username);
     setSyncMode(study.syncConfig.syncMode);
   }, [study.syncConfig]);
+
+  // Dynamic default export path based on real `dataDirPath` (never hardcoded D:\MoraData!)
+  useEffect(() => {
+    if (!ankiOutPath && study.dataDirPath) {
+      const sep = study.dataDirPath.endsWith('\\') || study.dataDirPath.endsWith('/') ? '' : '\\';
+      setAnkiOutPath(`${study.dataDirPath}${sep}mora-export.${ankiFormat}`);
+    }
+  }, [ankiOutPath, study.dataDirPath, ankiFormat]);
 
   useEffect(() => {
     if (subPage !== 'catalog' || !isTauriRuntime()) return;
@@ -385,9 +404,10 @@ export function SettingsView() {
         text: `词书已下载就绪（${res.entryCount.toLocaleString()} 词，${formatBytesMb(res.fileSizeBytes)}）`,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       setAssetFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
+        kind: msg.includes('DOWNLOAD_CANCELLED') ? 'ok' : 'error',
+        text: msg.includes('DOWNLOAD_CANCELLED') ? '已取消下载，未完成文件已清理。' : msg,
       });
     } finally {
       setDownloadBusyId(null);
@@ -418,9 +438,10 @@ export function SettingsView() {
         text: `已下载「${audioPack.name}」（${res.entryCount.toLocaleString()} 条，${formatBytesMb(res.fileSizeBytes)}）`,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       setAssetFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
+        kind: msg.includes('DOWNLOAD_CANCELLED') ? 'ok' : 'error',
+        text: msg.includes('DOWNLOAD_CANCELLED') ? '已取消下载，未完成文件已清理。' : msg,
       });
     } finally {
       setDownloadBusyId(null);
@@ -451,9 +472,10 @@ export function SettingsView() {
       await study.reloadOfflineAssets();
       setAssetFeedback({ kind: 'ok', text: '已移除离线语音包并释放存储空间' });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       setAssetFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
+        kind: msg.includes('DOWNLOAD_CANCELLED') ? 'ok' : 'error',
+        text: msg.includes('DOWNLOAD_CANCELLED') ? '已取消下载，未完成文件已清理。' : msg,
       });
     } finally {
       setDownloadBusyId(null);
@@ -483,9 +505,10 @@ export function SettingsView() {
             : `已更新本地词典（${res.entryCount.toLocaleString()} 词，${formatBytesMb(res.fileSizeBytes)}）`,
       });
     } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       setAssetFeedback({
-        kind: 'error',
-        text: err instanceof Error ? err.message : String(err),
+        kind: msg.includes('DOWNLOAD_CANCELLED') ? 'ok' : 'error',
+        text: msg.includes('DOWNLOAD_CANCELLED') ? '已取消下载，未完成文件已清理。' : msg,
       });
     } finally {
       setAssetBusy(false);
@@ -585,6 +608,18 @@ export function SettingsView() {
     }
   };
 
+  if (subPage === 'about') {
+    return <AboutMaintenanceSubPage onBack={() => setSubPage('root')} />;
+  }
+
+  if (subPage === 'mcp') {
+    return <McpAssistantSubPage onBack={() => setSubPage('root')} />;
+  }
+
+  if (subPage === 'dicts') {
+    return <LocalDictsSubPage onBack={() => setSubPage('root')} />;
+  }
+
   if (subPage === 'catalog') {
     const installedPackIds = new Set(study.audioPacks.map((p) => p.packId));
     const hasDict = Boolean(study.wordsDb);
@@ -653,7 +688,7 @@ export function SettingsView() {
             )}
             <p className="mora-tool-hint">
               词书与配套语音均支持断网使用；如直连较慢，可直接切换镜像线路。存储目录：
-              {study.dataDirPath ?? 'D:\\MoraData'}。
+              {study.dataDirPath ?? '尚未配置'}。
             </p>
           </section>
 
@@ -665,10 +700,20 @@ export function SettingsView() {
                     ? '正在下载离线词典…'
                     : '正在下载离线语音包…'}
                 </strong>
-                <span className="mora-list-meta">
-                  {formatBytesMb(downloadProgress.bytesWritten)} /{' '}
-                  {formatBytesMb(downloadProgress.totalBytes)} · {downloadProgress.percent}%
-                </span>
+                <div className="mora-catalog-audio-btns">
+                  <span className="mora-list-meta">
+                    {formatBytesMb(downloadProgress.bytesWritten)} /{' '}
+                    {formatBytesMb(downloadProgress.totalBytes)} · {downloadProgress.percent}%
+                  </span>
+                  <button
+                    type="button"
+                    className="mora-subtle-btn"
+                    onClick={() => void tauriCancelDownload(downloadBusyId).catch(() => undefined)}
+                  >
+                    <Square size={12} strokeWidth={1.8} />
+                    <span>取消下载</span>
+                  </button>
+                </div>
               </div>
               <div className="mora-catalog-progress-track">
                 <div
@@ -710,9 +755,19 @@ export function SettingsView() {
                       <div>
                         <div className="mora-catalog-item-title-row">
                           <strong>{book.name}</strong>
+                          {book.entryType === 'phrase' && (
+                            <span className="mora-entry-badge">短语</span>
+                          )}
                           {isActive && <span className="mora-catalog-badge is-active">在学中</span>}
                         </div>
                         <p className="mora-catalog-item-desc">{book.description}</p>
+                        {(book.source || book.license) && (
+                          <p className="mora-catalog-item-desc">
+                            来源：{book.source ?? 'ECDICT'} · 许可：{book.license ?? 'MIT'}
+                            {book.year ? ` · ${book.year}` : ''}
+                            {book.inclusionRule ? ` · ${book.inclusionRule}` : ''}
+                          </p>
+                        )}
                       </div>
                       <span className="mora-list-meta">{book.wordCount.toLocaleString()} 词</span>
                     </div>
@@ -814,13 +869,29 @@ export function SettingsView() {
               <div className="mora-tool-section-card">
                 <label className="mora-form-field">
                   <span className="mora-form-label">本地文件路径（.mpack 或 words.db）</span>
-                  <input
-                    type="text"
-                    className="mora-text-input"
-                    value={assetPath}
-                    onChange={(e) => setAssetPath(e.target.value)}
-                    placeholder="例如 D:\Downloads\ky-cet6-v1.mpack"
-                  />
+                  <div className="mora-inline-form-row">
+                    <input
+                      type="text"
+                      className="mora-text-input"
+                      value={assetPath}
+                      onChange={(e) => setAssetPath(e.target.value)}
+                      placeholder="点击右侧选择 .mpack 或 words.db 文件"
+                    />
+                    <button
+                      type="button"
+                      className="mora-subtle-btn"
+                      onClick={() => {
+                        void tauriPickOpenFile([
+                          { name: 'Mora 离线资源', extensions: ['mpack', 'db'] },
+                        ]).then((p) => {
+                          if (p) setAssetPath(p);
+                        });
+                      }}
+                    >
+                      <FolderOpen size={14} strokeWidth={1.7} />
+                      <span>浏览</span>
+                    </button>
+                  </div>
                 </label>
                 <div className="mora-sync-actions">
                   <button
@@ -906,13 +977,27 @@ export function SettingsView() {
             </p>
             <label className="mora-form-field">
               <span className="mora-form-label">知识库根目录</span>
-              <input
-                type="text"
-                className="mora-text-input"
-                value={obsVaultPath}
-                onChange={(e) => setObsVaultPath(e.target.value)}
-                placeholder="例如 D:\Documents\Obsidian Vault"
-              />
+              <div className="mora-inline-form-row">
+                <input
+                  type="text"
+                  className="mora-text-input"
+                  value={obsVaultPath}
+                  onChange={(e) => setObsVaultPath(e.target.value)}
+                  placeholder="选择本地 Obsidian 知识库文件夹"
+                />
+                <button
+                  type="button"
+                  className="mora-subtle-btn"
+                  onClick={() => {
+                    void tauriPickFolder().then((p) => {
+                      if (p) setObsVaultPath(p);
+                    });
+                  }}
+                >
+                  <FolderOpen size={14} strokeWidth={1.7} />
+                  <span>浏览</span>
+                </button>
+              </div>
             </label>
             <label className="mora-form-field">
               <span className="mora-form-label">归档子目录</span>
@@ -974,12 +1059,32 @@ export function SettingsView() {
 
             <label className="mora-form-field">
               <span className="mora-form-label">导出保存路径</span>
-              <input
-                type="text"
-                className="mora-text-input"
-                value={ankiOutPath}
-                onChange={(e) => setAnkiOutPath(e.target.value)}
-              />
+              <div className="mora-inline-form-row">
+                <input
+                  type="text"
+                  className="mora-text-input"
+                  value={ankiOutPath}
+                  onChange={(e) => setAnkiOutPath(e.target.value)}
+                  placeholder="选择保存位置"
+                />
+                <button
+                  type="button"
+                  className="mora-subtle-btn"
+                  onClick={() => {
+                    void tauriPickSaveFile(`mora-export.${ankiFormat}`, [
+                      {
+                        name: ankiFormat === 'apkg' ? 'Anki 词牌' : 'CSV 词表',
+                        extensions: [ankiFormat],
+                      },
+                    ]).then((p) => {
+                      if (p) setAnkiOutPath(p);
+                    });
+                  }}
+                >
+                  <FolderOpen size={14} strokeWidth={1.7} />
+                  <span>浏览</span>
+                </button>
+              </div>
             </label>
             <div className="mora-sync-actions">
               <button
@@ -995,13 +1100,29 @@ export function SettingsView() {
 
             <label className="mora-form-field">
               <span className="mora-form-label">从文件导入（.apkg / .csv / .tsv）</span>
-              <input
-                type="text"
-                className="mora-text-input"
-                value={ankiInPath}
-                onChange={(e) => setAnkiInPath(e.target.value)}
-                placeholder="例如 D:\Downloads\kaoyan.apkg"
-              />
+              <div className="mora-inline-form-row">
+                <input
+                  type="text"
+                  className="mora-text-input"
+                  value={ankiInPath}
+                  onChange={(e) => setAnkiInPath(e.target.value)}
+                  placeholder="选择 .apkg、.csv 或 .tsv 文件"
+                />
+                <button
+                  type="button"
+                  className="mora-subtle-btn"
+                  onClick={() => {
+                    void tauriPickOpenFile([
+                      { name: '词表 / Anki 文件', extensions: ['apkg', 'csv', 'tsv', 'txt'] },
+                    ]).then((p) => {
+                      if (p) setAnkiInPath(p);
+                    });
+                  }}
+                >
+                  <FolderOpen size={14} strokeWidth={1.7} />
+                  <span>浏览</span>
+                </button>
+              </div>
             </label>
             <div className="mora-setting-row">
               <span className="mora-row-label">导入时保留原有复习进度</span>
@@ -1568,6 +1689,30 @@ export function SettingsView() {
             <span>数据与工具</span>
             <span className="mora-list-row-right">
               <span className="mora-list-meta">校准 · Obsidian · Anki</span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('mcp')}>
+            <span>AI 助手与开放接口（MCP）</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">配置 · Skill · HTTP 服务</span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('dicts')}>
+            <span>本地扩展词典</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">BYOD · JSON / DSL / StarDict / MDX</span>
+              <ChevronRight size={15} strokeWidth={1.65} />
+            </span>
+          </button>
+
+          <button type="button" className="mora-list-row" onClick={() => setSubPage('about')}>
+            <span>关于与数据维护</span>
+            <span className="mora-list-row-right">
+              <span className="mora-list-meta">备份 · PDF 词单 · 更新</span>
               <ChevronRight size={15} strokeWidth={1.65} />
             </span>
           </button>
