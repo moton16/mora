@@ -1,9 +1,11 @@
+import type { WordNoteRecord } from '@mora/core/domain';
 import type { MoraFsrsCard } from '@mora/core/fsrs';
 import { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import type { MobileWordCard, WordStatus } from '../data/starterWords.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
+import type { NoteSaveState } from '../store/useMobileStudyStore.ts';
 import { getCardSurfaceStyle } from '../theme/surfaceStyles.ts';
 import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/ThemeProvider.tsx';
 import { MoraIcon } from './MoraIcon.tsx';
@@ -25,6 +27,9 @@ interface MobileWordAuxCardProps {
   onTabChange: (tab: MobileAuxTabId) => void;
   noteValue: string;
   onNoteChange: (next: string) => void;
+  noteSaveState?: NoteSaveState;
+  agentNotes?: readonly WordNoteRecord[];
+  onAdoptAgentNote?: (contentMd: string) => void;
   cardsById: Record<string, MoraFsrsCard>;
   derivationStatuses: Record<string, WordStatus>;
   onToggleMasterDerivation: (wordId: string) => void;
@@ -63,6 +68,9 @@ export function MobileWordAuxCard({
   onTabChange,
   noteValue,
   onNoteChange,
+  noteSaveState = 'idle',
+  agentNotes = [],
+  onAdoptAgentNote,
   cardsById,
   derivationStatuses,
   onToggleMasterDerivation,
@@ -74,6 +82,8 @@ export function MobileWordAuxCard({
   const fonts = useMoraFonts();
   const motion = useMoraMotion();
   const [infoOpen, setInfoOpen] = useState(false);
+  const [enDefsOpen, setEnDefsOpen] = useState(false);
+  const [agentNotesOpen, setAgentNotesOpen] = useState(false);
 
   const fontRegular = fonts.sansRegular
     ? { fontFamily: fonts.sansRegular }
@@ -284,15 +294,29 @@ export function MobileWordAuxCard({
                     },
                   ]}
                 >
-                  <Text
-                    style={[
-                      styles.confusionWord,
-                      fontSemiBold,
-                      { color: theme.colors.accentPrimary },
-                    ]}
-                  >
-                    {item.word}
-                  </Text>
+                  <View style={styles.deriveTop}>
+                    <Text
+                      style={[
+                        styles.confusionWord,
+                        fontSemiBold,
+                        { color: theme.colors.accentPrimary },
+                      ]}
+                    >
+                      {item.word}
+                    </Text>
+                    {item.meaningZh && (
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.derivePos,
+                          fontRegular,
+                          { color: theme.colors.textMuted, flex: 1 },
+                        ]}
+                      >
+                        {item.meaningZh}
+                      </Text>
+                    )}
+                  </View>
                   <Text
                     style={[
                       styles.confusionDiff,
@@ -330,9 +354,141 @@ export function MobileWordAuxCard({
                 },
               ]}
             />
+            <View style={styles.noteStatusRow}>
+              <Text
+                style={[
+                  styles.noteStatusText,
+                  fontRegular,
+                  {
+                    color:
+                      noteSaveState === 'error'
+                        ? theme.colors.statusAgain
+                        : noteSaveState === 'saved'
+                          ? theme.colors.statusGood
+                          : theme.colors.textMuted,
+                  },
+                ]}
+              >
+                {noteSaveState === 'saving'
+                  ? '保存中…'
+                  : noteSaveState === 'saved'
+                    ? '已保存'
+                    : noteSaveState === 'error'
+                      ? '保存失败，请重试'
+                      : '本地自动保存，切词即刻落盘'}
+              </Text>
+            </View>
+
+            {agentNotes.length > 0 && (
+              <View style={[styles.agentNotesBox, { borderTopColor: semantics.dividerSubtle }]}>
+                <MoraPressable
+                  feedback="tap"
+                  noRipple
+                  onPress={() => setAgentNotesOpen((v) => !v)}
+                  style={styles.collapseHeader}
+                >
+                  <Text
+                    style={[
+                      styles.collapseTitle,
+                      fontMedium,
+                      { color: theme.colors.textSecondary },
+                    ]}
+                  >
+                    AI 助记（{agentNotes.length} 条）
+                  </Text>
+                  <MoraIcon
+                    name={agentNotesOpen ? 'chevron-down' : 'chevron-right'}
+                    size={14}
+                    color={theme.colors.textMuted}
+                  />
+                </MoraPressable>
+                {agentNotesOpen &&
+                  agentNotes.map((an) => (
+                    <View
+                      key={an.id}
+                      style={[
+                        styles.agentNoteCard,
+                        {
+                          backgroundColor: theme.colors.bgCardElevated,
+                          borderRadius: theme.radius.button,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.agentNoteBody,
+                          fontRegular,
+                          { color: theme.colors.textPrimary },
+                        ]}
+                      >
+                        {an.contentMd}
+                      </Text>
+                      {onAdoptAgentNote && (
+                        <MoraPressable
+                          feedback="select"
+                          onPress={() => onAdoptAgentNote(an.contentMd)}
+                          style={styles.adoptBtn}
+                        >
+                          <Text
+                            style={[
+                              styles.adoptBtnText,
+                              fontMedium,
+                              { color: theme.colors.accentPrimary },
+                            ]}
+                          >
+                            采纳到我的笔记
+                          </Text>
+                        </MoraPressable>
+                      )}
+                    </View>
+                  ))}
+              </View>
+            )}
           </View>
         )}
       </Animated.View>
+
+      {word.enDefsSa && word.enDefsSa.length > 0 && (
+        <View style={[styles.enDefsBox, { borderTopColor: semantics.dividerSubtle }]}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            onPress={() => setEnDefsOpen((v) => !v)}
+            style={styles.collapseHeader}
+          >
+            <Text style={[styles.collapseTitle, fontMedium, { color: theme.colors.textSecondary }]}>
+              英英释义（{word.enDefsSa.length}）
+            </Text>
+            <MoraIcon
+              name={enDefsOpen ? 'chevron-down' : 'chevron-right'}
+              size={14}
+              color={theme.colors.textMuted}
+            />
+          </MoraPressable>
+          {enDefsOpen && (
+            <View style={styles.enDefsList}>
+              {word.enDefsSa.map((ed) => (
+                <Text
+                  key={`${ed.pos}-${ed.register ?? ''}-${ed.def}`}
+                  style={[styles.enDefText, fontRegular, { color: theme.colors.textPrimary }]}
+                >
+                  {ed.pos ? (
+                    <Text style={[fontMedium, { color: theme.colors.textMuted }]}>{ed.pos} </Text>
+                  ) : null}
+                  {ed.register ? (
+                    <Text style={{ color: theme.colors.textMuted }}>[{ed.register}] </Text>
+                  ) : null}
+                  {ed.def}
+                </Text>
+              ))}
+              <Text style={[styles.enDefFooter, fontRegular, { color: theme.colors.textMuted }]}>
+                来源：{word.enDefsSa[0]?.source ?? 'Wiktionary'} · 许可：
+                {word.enDefsSa[0]?.license ?? 'CC BY-SA'}
+              </Text>
+            </View>
+          )}
+        </View>
+      )}
 
       {memoryStats && infoOpen && (
         <Animated.View
@@ -524,12 +680,67 @@ const styles = StyleSheet.create({
   },
   noteWrap: {
     width: '100%',
+    gap: 8,
   },
   noteInput: {
     minHeight: 84,
     padding: 12,
     fontSize: 14,
     lineHeight: 21,
+  },
+  noteStatusRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  noteStatusText: {
+    fontSize: 11,
+  },
+  agentNotesBox: {
+    paddingTop: 8,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  collapseHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 4,
+  },
+  collapseTitle: {
+    fontSize: 12,
+  },
+  agentNoteCard: {
+    padding: 12,
+    gap: 8,
+  },
+  agentNoteBody: {
+    fontSize: 13,
+    lineHeight: 20,
+  },
+  adoptBtn: {
+    alignSelf: 'flex-end',
+    paddingVertical: 4,
+    paddingHorizontal: 8,
+  },
+  adoptBtnText: {
+    fontSize: 12,
+  },
+  enDefsBox: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  enDefsList: {
+    gap: 6,
+  },
+  enDefText: {
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  enDefFooter: {
+    fontSize: 11,
+    paddingTop: 4,
   },
   emptyHint: {
     fontSize: 13,

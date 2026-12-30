@@ -1,4 +1,10 @@
-import type { GlobalWordId } from '@mora/core/domain';
+import type {
+  FreqStars,
+  GlobalWordId,
+  WordEnDef,
+  WordEntryType,
+  WordNoteRecord,
+} from '@mora/core/domain';
 
 export type WordStatus = 'mastered' | 'learning' | 'leech' | 'new';
 
@@ -40,8 +46,14 @@ export interface MobileWordCard {
   };
   derivations: MobileDerivationItem[];
   collocations: { phrase: string; zh: string }[];
-  confusions: { word: string; diff: string }[];
+  confusions: { word: string; diff: string; meaningZh?: string }[];
   noteMd: string;
+  userNoteMd?: string;
+  agentNotes?: WordNoteRecord[];
+  entryType?: WordEntryType;
+  freqStars?: FreqStars | null;
+  enDefsSa?: WordEnDef[];
+  isCustomWord?: boolean;
   seedStabilityDays: number;
 }
 

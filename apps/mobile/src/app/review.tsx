@@ -47,6 +47,7 @@ export default function ReviewScreen() {
   const [scratchOpen, setScratchOpen] = useState(false);
   const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
   const [speakPulse, setSpeakPulse] = useState(0);
+  const [showStickySpeak, setShowStickySpeak] = useState(false);
 
   const fontRegular = fonts.sansRegular
     ? { fontFamily: fonts.sansRegular }
@@ -68,21 +69,27 @@ export default function ReviewScreen() {
   const session = study.reviewSession;
   const currentEntry = getCurrentReviewEntry(session);
   const current =
-    (currentEntry ? study.words.find((w) => w.id === currentEntry.wordId) : null) ?? study.words[0];
+    (currentEntry
+      ? (study.wordsById[currentEntry.wordId] ??
+        study.words.find((w) => w.id === currentEntry.wordId))
+      : null) ?? null;
 
   const doneCount = session.committedWordIds.length + session.masteredWordIds.length;
   const cardKey = currentEntry ? `${currentEntry.wordId}-${doneCount}` : 'completed';
 
   useEffect(() => {
     return () => {
+      void study.flushAllPendingNotes();
       study.stopSpeech();
     };
-  }, [study.stopSpeech]);
+  }, [study.stopSpeech, study.flushAllPendingNotes]);
 
   useEffect(() => {
     if (!cardKey) return;
     setAuxTab('colloc');
-  }, [cardKey]);
+    setShowStickySpeak(false);
+    void study.flushAllPendingNotes();
+  }, [cardKey, study.flushAllPendingNotes]);
 
   useEffect(() => {
     if (!study.toast) return;
@@ -129,6 +136,7 @@ export default function ReviewScreen() {
   }, [current, study]);
 
   if (session.status === 'completed' || !currentEntry || !current) {
+    const emptyQueue = session.totalInitialCount === 0;
     return (
       <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
         <Animated.View
@@ -138,10 +146,12 @@ export default function ReviewScreen() {
           style={styles.centerBox}
         >
           <Text style={[styles.summaryTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
-            本组复习已完成
+            {emptyQueue ? '当前没有待复习词条' : '本组复习已完成'}
           </Text>
           <Text style={[styles.summarySub, fontRegular, { color: theme.colors.textSecondary }]}>
-            已完成 {session.committedWordIds.length} 个词的记忆更新
+            {emptyQueue
+              ? '可以先去新学一组词，或打开随身听预习'
+              : `已完成 ${session.committedWordIds.length} 个词的记忆更新`}
           </Text>
         </Animated.View>
         <View style={styles.bottomBar}>
@@ -159,12 +169,16 @@ export default function ReviewScreen() {
             feedback="select"
             onPress={() => {
               autoSpokeKeyRef.current = null;
-              study.startReview();
+              if (emptyQueue) {
+                router.replace('/learn');
+              } else {
+                void study.startReview();
+              }
             }}
             style={[styles.bottomBtn, btnSurface]}
           >
             <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
-              继续复习
+              {emptyQueue ? '去新学' : '继续复习'}
             </Text>
             <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
           </MoraPressable>
@@ -178,6 +192,11 @@ export default function ReviewScreen() {
   const pendingRating = pendingCommit?.effectiveRating ?? null;
   const phonetic = study.accentMode === 'us' ? current.phoneticUs : current.phoneticUk;
   const memStats = selectLiveMemoryStats(study, current);
+  const currentCard = study.cardsById[current.id];
+  const isStarred = currentCard?.is_starred === 1;
+  const isMastered = currentCard?.is_mastered === 1;
+  const agentNotes = study.agentNotesById[current.id] ?? current.agentNotes ?? [];
+  const headwordSize = Math.round(38 * study.wordSizeScale);
 
   let ratingBadge: { tone: OutcomeTone; label: string } | null = null;
   if (revealed && pendingCommit) {
@@ -214,15 +233,51 @@ export default function ReviewScreen() {
           </Text>
         </View>
         <View style={styles.topRight}>
+          {showStickySpeak && (
+            <MoraPressable
+              feedback="tap"
+              noRipple
+              accessibilityLabel="重听发音"
+              onPress={handleSpeakCurrent}
+              style={styles.topIconBtn}
+            >
+              <MoraIcon name="volume-2" size={18} color={theme.colors.accentPrimary} />
+            </MoraPressable>
+          )}
+          <MoraPressable
+            feedback="select"
+            noRipple
+            accessibilityLabel={isStarred ? '取消收藏' : '收藏'}
+            onPress={() => void study.toggleStarWord(current.id)}
+            style={styles.topIconBtn}
+          >
+            <MoraIcon
+              name="star"
+              size={18}
+              color={isStarred ? theme.colors.statusHard : theme.colors.textSecondary}
+            />
+          </MoraPressable>
           <MoraPressable
             feedback="correct"
             noRipple
-            accessibilityLabel="标熟"
-            onPress={() => void study.dispatchReview({ type: 'MARK_MASTERED', nowMs: Date.now() })}
+            accessibilityLabel={isMastered ? '撤熟' : '标熟'}
+            onPress={() => {
+              if (isMastered) {
+                void study.undoMasteredWord(current.id);
+              } else {
+                void study.dispatchReview({ type: 'MARK_MASTERED', nowMs: Date.now() });
+              }
+            }}
             style={styles.topBtn}
           >
-            <Text style={[styles.topBtnText, fontMedium, { color: theme.colors.textSecondary }]}>
-              熟
+            <Text
+              style={[
+                styles.topBtnText,
+                fontMedium,
+                { color: isMastered ? theme.colors.statusGood : theme.colors.textSecondary },
+              ]}
+            >
+              {isMastered ? '撤熟' : '熟'}
             </Text>
           </MoraPressable>
           <MoraPressable
@@ -243,6 +298,8 @@ export default function ReviewScreen() {
 
       <ScrollView
         style={{ flex: 1 }}
+        scrollEventThrottle={32}
+        onScroll={(e) => setShowStickySpeak(e.nativeEvent.contentOffset.y > 120)}
         contentContainerStyle={[styles.canvas, !revealed && styles.canvasFrontCenter]}
       >
         <Animated.View
@@ -255,30 +312,98 @@ export default function ReviewScreen() {
           }
           style={styles.canvasInner}
         >
-          <Text style={[styles.headword, fontSemiBold, { color: theme.colors.textPrimary }]}>
-            {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
-          </Text>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            scaleTo={0.985}
+            accessibilityLabel={`朗读 ${current.word}`}
+            onPress={handleSpeakCurrent}
+            style={styles.headwordWrap}
+          >
+            <Text
+              style={[
+                styles.headword,
+                fontSemiBold,
+                { color: theme.colors.textPrimary, fontSize: headwordSize },
+              ]}
+            >
+              {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
+            </Text>
+          </MoraPressable>
+
+          {(current.entryType === 'phrase' || current.freqStars) && (
+            <View style={styles.metaBadgeRow}>
+              {current.entryType === 'phrase' && (
+                <Text
+                  style={[
+                    styles.phraseBadge,
+                    fontMedium,
+                    {
+                      color: theme.colors.accentPrimary,
+                      backgroundColor: theme.colors.bgCardElevated,
+                    },
+                  ]}
+                >
+                  短语
+                </Text>
+              )}
+              {current.freqStars ? (
+                <View style={styles.starsRow} accessibilityLabel={`频度 ${current.freqStars} 级`}>
+                  {[1, 2, 3, 4, 5].map((dot) => (
+                    <View
+                      key={dot}
+                      style={[
+                        styles.starDot,
+                        {
+                          backgroundColor:
+                            dot <= (current.freqStars ?? 0)
+                              ? theme.colors.accentPrimary
+                              : semantics.trackSubtle,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          )}
 
           <MoraSpeakPulse pulseKey={speakPulse}>
-            <MoraPressable
-              onPress={handleSpeakCurrent}
-              onLongPress={() => {
-                triggerMobileFeedback('toggle');
-                study.toggleAccentMode();
-              }}
-              scaleTo={0.96}
-              style={[styles.phoneticPill, pillSurface]}
-            >
-              <Text style={[styles.accentTag, fontSemiBold, { color: theme.colors.accentPrimary }]}>
-                {study.accentMode === 'us' ? '美' : '英'}
-              </Text>
-              <Text
-                style={[styles.phoneticText, fontRegular, { color: theme.colors.textSecondary }]}
+            <View style={[styles.phoneticPill, pillSurface]}>
+              <MoraPressable
+                feedback="toggle"
+                noRipple
+                scaleTo={0.94}
+                accessibilityLabel="切换美音或英音"
+                onPress={() => {
+                  study.toggleAccentMode();
+                  setSpeakPulse((n) => n + 1);
+                }}
+                style={styles.accentSwitchBtn}
               >
-                {phonetic || '朗读'}
-              </Text>
-              <MoraIcon name="volume-2" size={15} color={theme.colors.textSecondary} />
-            </MoraPressable>
+                <Text
+                  style={[styles.accentTag, fontSemiBold, { color: theme.colors.accentPrimary }]}
+                >
+                  {study.accentMode === 'us' ? '美' : '英'}
+                </Text>
+              </MoraPressable>
+              <View style={[styles.pillDivider, { backgroundColor: semantics.dividerSubtle }]} />
+              <MoraPressable
+                feedback="tap"
+                noRipple
+                scaleTo={0.96}
+                accessibilityLabel="播放发音"
+                onPress={handleSpeakCurrent}
+                style={styles.phoneticPlayBtn}
+              >
+                <Text
+                  style={[styles.phoneticText, fontRegular, { color: theme.colors.textSecondary }]}
+                >
+                  {phonetic || '朗读'}
+                </Text>
+                <MoraIcon name="volume-2" size={15} color={theme.colors.accentPrimary} />
+              </MoraPressable>
+            </View>
           </MoraSpeakPulse>
 
           {!revealed && (
@@ -382,6 +507,9 @@ export default function ReviewScreen() {
                 onTabChange={setAuxTab}
                 noteValue={study.notesById[current.id] ?? current.noteMd}
                 onNoteChange={(next) => study.setWordNote(current.id, next)}
+                noteSaveState={study.noteSaveStatus[current.id] ?? 'idle'}
+                agentNotes={agentNotes}
+                onAdoptAgentNote={(txt) => void study.adoptAgentNote(current.id, txt)}
                 cardsById={study.cardsById}
                 derivationStatuses={study.derivationStatuses}
                 onToggleMasterDerivation={(wid) => void study.toggleMasterDerivation(wid)}
@@ -534,14 +662,55 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
   },
-  headword: { fontSize: 38, letterSpacing: -0.5 },
-  phoneticPill: {
+  headwordWrap: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  headword: { fontSize: 38, letterSpacing: -0.5, textAlign: 'center' },
+  metaBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    marginTop: -8,
+  },
+  phraseBadge: {
+    fontSize: 11,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
     overflow: 'hidden',
+  },
+  starsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  starDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  phoneticPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    overflow: 'hidden',
+  },
+  accentSwitchBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  pillDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+  },
+  phoneticPlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   accentTag: { fontSize: 12 },
   phoneticText: { fontSize: 14 },

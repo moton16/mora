@@ -130,6 +130,7 @@ export class MobileSyncService {
   private readonly deviceId: DeviceId;
   private readonly storeAdapter: DbSyncStoreAdapter;
   private readonly onRemoteDataPulled: () => Promise<void>;
+  private readonly getDesiredRetention: () => number;
   private config: MobileSyncConfig = {
     enabled: false,
     baseUrl: DEFAULT_MOBILE_WEBDAV_URL,
@@ -144,11 +145,13 @@ export class MobileSyncService {
     userDb: DbExecutor;
     deviceId: DeviceId;
     onRemoteDataPulled: () => Promise<void>;
+    getDesiredRetention?: () => number;
   }) {
     this.userDb = options.userDb;
     this.deviceId = options.deviceId;
     this.storeAdapter = new DbSyncStoreAdapter(options.userDb);
     this.onRemoteDataPulled = options.onRemoteDataPulled;
+    this.getDesiredRetention = options.getDesiredRetention ?? (() => 0.87);
   }
 
   async loadConfig(): Promise<MobileSyncConfig> {
@@ -275,6 +278,7 @@ export class MobileSyncService {
       gzip: new MobileGzipCodec(),
       store: this.storeAdapter,
       enabled: ready,
+      desiredRetention: this.getDesiredRetention(),
     });
   }
 

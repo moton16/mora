@@ -68,12 +68,19 @@ export default function StatsScreen() {
         days: 14,
         includeNewCards,
         settings: {
-          dailyNewGoal: 20,
-          dailyReviewCap: 80,
+          dailyNewGoal: study.dailyNewGoal,
+          dailyReviewCap: study.dailyReviewCap,
           desiredRetention: paceToDesiredRetention(study.memoryPace),
         },
       }),
-    [study.cardsById, nowMs, includeNewCards, study.memoryPace],
+    [
+      study.cardsById,
+      nowMs,
+      includeNewCards,
+      study.memoryPace,
+      study.dailyNewGoal,
+      study.dailyReviewCap,
+    ],
   );
 
   const masteredCount = useMemo(

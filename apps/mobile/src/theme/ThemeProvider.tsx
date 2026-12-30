@@ -15,6 +15,40 @@ import { createContext, useContext, useMemo } from 'react';
 import { create } from 'zustand';
 import { findMobileWallpaperPreset, MOBILE_WALLPAPER_PRESETS } from './wallpaperPresets.ts';
 
+export interface PersistedThemePrefs {
+  activeThemeId?: string;
+  wallpaperId?: string;
+  customWallpaperUri?: string | null;
+  customWallpaperSample?: WallpaperLumaSample | null;
+  manualGlassAlpha?: number | null;
+  customThemesJson?: string[];
+}
+
+type ThemePersistListener = (snapshot: {
+  activeThemeId: string;
+  wallpaperId: string;
+  customWallpaperUri: string | null;
+  customWallpaperSample: WallpaperLumaSample | null;
+  manualGlassAlpha: number | null;
+  customThemesJson: string[];
+}) => void;
+
+let themePersistListener: ThemePersistListener | null = null;
+
+export function registerThemePersistListener(listener: ThemePersistListener | null): void {
+  themePersistListener = listener;
+}
+
+const PRESET_THEME_IDS = new Set(PRESET_THEMES.map((t) => t.id));
+
+function normalizeThemeId(id: string): string {
+  if (id === 'xuanzhi') return 'paper-light';
+  if (id === 'songyan') return 'dark-focus';
+  if (id === 'nuanwu') return 'glass-warm';
+  if (id === 'muse') return 'glass-dusk';
+  return id;
+}
+
 interface MobileThemeStoreState {
   themes: MoraThemeTokensV1[];
   activeThemeId: string;
@@ -28,7 +62,24 @@ interface MobileThemeStoreState {
   setCustomWallpaperSample: (sample: WallpaperLumaSample) => void;
   clearCustomWallpaper: () => void;
   setManualGlassAlpha: (alpha: number | null) => void;
+  hydrateThemePrefs: (prefs: PersistedThemePrefs) => void;
   importCustomTheme: (rawJson: string) => { ok: boolean; errors?: string[]; warnings?: string[] };
+  removeCustomTheme: (id: string) => void;
+}
+
+function emitThemePersist(state: MobileThemeStoreState): void {
+  if (!themePersistListener) return;
+  const customThemesJson = state.themes
+    .filter((t) => !PRESET_THEME_IDS.has(t.id))
+    .map((t) => JSON.stringify(t));
+  themePersistListener({
+    activeThemeId: state.activeThemeId,
+    wallpaperId: state.wallpaperId,
+    customWallpaperUri: state.customWallpaperUri,
+    customWallpaperSample: state.customWallpaperSample,
+    manualGlassAlpha: state.manualGlassAlpha,
+    customThemesJson,
+  });
 }
 
 export const useMobileThemeStore = create<MobileThemeStoreState>((set, get) => ({
@@ -40,7 +91,8 @@ export const useMobileThemeStore = create<MobileThemeStoreState>((set, get) => (
   manualGlassAlpha: null,
 
   setThemeById: (id) => {
-    const found = get().themes.find((t) => t.id === id);
+    const normalized = normalizeThemeId(id);
+    const found = get().themes.find((t) => t.id === normalized);
     if (!found) return;
     const nextWallpaper =
       found.id === 'glass-dusk'
@@ -53,32 +105,83 @@ export const useMobileThemeStore = create<MobileThemeStoreState>((set, get) => (
       wallpaperId: nextWallpaper,
       manualGlassAlpha: null,
     });
+    emitThemePersist(get());
   },
 
-  setWallpaperId: (id) =>
+  setWallpaperId: (id) => {
     set({
       wallpaperId: id,
       customWallpaperUri: null,
       customWallpaperSample: null,
       manualGlassAlpha: null,
-    }),
+    });
+    emitThemePersist(get());
+  },
 
-  setCustomWallpaper: (uri) =>
+  setCustomWallpaper: (uri) => {
     set({
       customWallpaperUri: uri,
       manualGlassAlpha: null,
-    }),
+    });
+    emitThemePersist(get());
+  },
 
-  setCustomWallpaperSample: (sample) => set({ customWallpaperSample: sample }),
+  setCustomWallpaperSample: (sample) => {
+    set({ customWallpaperSample: sample });
+    emitThemePersist(get());
+  },
 
-  clearCustomWallpaper: () =>
+  clearCustomWallpaper: () => {
     set({
       customWallpaperUri: null,
       customWallpaperSample: null,
       manualGlassAlpha: null,
-    }),
+    });
+    emitThemePersist(get());
+  },
 
-  setManualGlassAlpha: (alpha) => set({ manualGlassAlpha: alpha }),
+  setManualGlassAlpha: (alpha) => {
+    set({ manualGlassAlpha: alpha });
+    emitThemePersist(get());
+  },
+
+  hydrateThemePrefs: (prefs) => {
+    const loadedCustom: MoraThemeTokensV1[] = [];
+    if (Array.isArray(prefs.customThemesJson)) {
+      for (const raw of prefs.customThemesJson) {
+        const parsed = parseThemeJson(raw);
+        if (parsed.ok && !PRESET_THEME_IDS.has(parsed.theme.id)) {
+          loadedCustom.push(parsed.theme);
+        }
+      }
+    }
+    const nextThemes = [...PRESET_THEMES, ...loadedCustom];
+    const targetId = prefs.activeThemeId
+      ? normalizeThemeId(prefs.activeThemeId)
+      : get().activeThemeId;
+    const resolvedId = nextThemes.some((t) => t.id === targetId) ? targetId : DEFAULT_THEME_ID;
+    const nextWallpaper =
+      typeof prefs.wallpaperId === 'string' &&
+      prefs.wallpaperId.length > 0 &&
+      prefs.wallpaperId !== 'none'
+        ? prefs.wallpaperId
+        : get().wallpaperId;
+
+    set({
+      themes: nextThemes,
+      activeThemeId: resolvedId,
+      wallpaperId: nextWallpaper,
+      customWallpaperUri:
+        typeof prefs.customWallpaperUri === 'string' && prefs.customWallpaperUri.length > 0
+          ? prefs.customWallpaperUri
+          : null,
+      customWallpaperSample: prefs.customWallpaperSample ?? null,
+      manualGlassAlpha:
+        typeof prefs.manualGlassAlpha === 'number' && Number.isFinite(prefs.manualGlassAlpha)
+          ? prefs.manualGlassAlpha
+          : null,
+    });
+  },
 
   importCustomTheme: (rawJson) => {
     const parsed = parseThemeJson(rawJson);
@@ -91,10 +194,23 @@ export const useMobileThemeStore = create<MobileThemeStoreState>((set, get) => (
       activeThemeId: parsed.theme.id,
       manualGlassAlpha: null,
     });
+    emitThemePersist(get());
     return {
       ok: true,
       warnings: parsed.audit.warnings,
     };
+  },
+
+  removeCustomTheme: (id) => {
+    if (PRESET_THEME_IDS.has(id)) return;
+    const nextThemes = get().themes.filter((t) => t.id !== id);
+    const nextActive = get().activeThemeId === id ? DEFAULT_THEME_ID : get().activeThemeId;
+    set({
+      themes: nextThemes,
+      activeThemeId: nextActive,
+      manualGlassAlpha: null,
+    });
+    emitThemePersist(get());
   },
 }));
 

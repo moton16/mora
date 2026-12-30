@@ -23,7 +23,23 @@ export type MoraIconName =
   | 'plus'
   | 'trash-2'
   | 'download'
-  | 'image';
+  | 'image'
+  | 'search'
+  | 'star'
+  | 'keyboard'
+  | 'play'
+  | 'pause'
+  | 'skip-back'
+  | 'skip-forward'
+  | 'copy'
+  | 'file-text'
+  | 'folder-plus'
+  | 'share'
+  | 'refresh-cw'
+  | 'undo-2'
+  | 'sliders-horizontal'
+  | 'upload'
+  | 'list-plus';
 
 export interface MoraIconProps {
   name: MoraIconName;
@@ -55,6 +71,22 @@ export const MORA_ICON_GLYPHS: Record<MoraIconName, number> = {
   'trash-2': 0xe18e,
   download: 0xe0b2,
   image: 0xe0f6,
+  search: 0xe151,
+  star: 0xe176,
+  keyboard: 0xe284,
+  play: 0xe13c,
+  pause: 0xe12e,
+  'skip-back': 0xe15f,
+  'skip-forward': 0xe160,
+  copy: 0xe09e,
+  'file-text': 0xe0cc,
+  'folder-plus': 0xe0d9,
+  share: 0xe155,
+  'refresh-cw': 0xe145,
+  'undo-2': 0xe2a1,
+  'sliders-horizontal': 0xe29a,
+  upload: 0xe19e,
+  'list-plus': 0xe23f,
 };
 
 /**

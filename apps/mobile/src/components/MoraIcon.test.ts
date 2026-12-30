@@ -16,7 +16,7 @@ describe('MoraIcon glyph mapping', () => {
   it('matches every codepoint in lucide-static/font/codepoints.json exactly', () => {
     const table = codepoints as Record<string, number>;
     const names = Object.keys(MORA_ICON_GLYPHS) as MoraIconName[];
-    expect(names.length).toBe(21);
+    expect(names.length).toBe(37);
 
     for (const name of names) {
       expect(table[name], `missing codepoint for ${name}`).toBeTypeOf('number');

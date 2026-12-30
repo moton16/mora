@@ -43,6 +43,7 @@ export default function LearnScreen() {
   const [auxTab, setAuxTab] = useState<MobileAuxTabId>('colloc');
   const [pendingChoiceId, setPendingChoiceId] = useState<string | null>(null);
   const [speakPulse, setSpeakPulse] = useState(0);
+  const [showStickySpeak, setShowStickySpeak] = useState(false);
 
   const fontRegular = fonts.sansRegular
     ? { fontFamily: fonts.sansRegular }
@@ -65,7 +66,10 @@ export default function LearnScreen() {
   const session = study.learnSession;
   const currentItem = getCurrentLearnWord(session);
   const current =
-    (currentItem ? study.words.find((w) => w.id === currentItem.wordId) : null) ?? study.words[0];
+    (currentItem
+      ? (study.wordsById[currentItem.wordId] ??
+        study.words.find((w) => w.id === currentItem.wordId))
+      : null) ?? study.words[0];
 
   const cardKey = currentItem
     ? `${currentItem.wordId}-${currentItem.stage}-${currentItem.attempts}`
@@ -81,16 +85,19 @@ export default function LearnScreen() {
   useEffect(() => {
     return () => {
       clearPendingChoiceTimer();
+      void study.flushAllPendingNotes();
       study.stopSpeech();
     };
-  }, [clearPendingChoiceTimer, study.stopSpeech]);
+  }, [clearPendingChoiceTimer, study.stopSpeech, study.flushAllPendingNotes]);
 
   useEffect(() => {
     if (!cardKey) return;
     clearPendingChoiceTimer();
     setPendingChoiceId(null);
     setAuxTab('colloc');
-  }, [cardKey, clearPendingChoiceTimer]);
+    setShowStickySpeak(false);
+    void study.flushAllPendingNotes();
+  }, [cardKey, clearPendingChoiceTimer, study.flushAllPendingNotes]);
 
   useEffect(() => {
     if (!study.toast) return;
@@ -177,10 +184,12 @@ export default function LearnScreen() {
           style={styles.centerBox}
         >
           <Text style={[styles.summaryTitle, fontSemiBold, { color: theme.colors.textPrimary }]}>
-            本组新学已完成
+            {session.totalCount === 0 ? '暂无可学词条' : '本组新学已完成'}
           </Text>
           <Text style={[styles.summarySub, fontRegular, { color: theme.colors.textSecondary }]}>
-            学会 {session.graduatedCount} 个，标熟 {session.masteredCount} 个
+            {session.totalCount === 0
+              ? '请先在设置中下载或选择词书后再开始新学'
+              : `学会 ${session.graduatedCount} 个，标熟 ${session.masteredCount} 个`}
           </Text>
         </Animated.View>
         <View style={styles.bottomBar}>
@@ -218,6 +227,11 @@ export default function LearnScreen() {
   const stageDotsFilled = revealed && passed ? stage : stage - 1;
   const completedCount = session.graduatedCount + session.masteredCount;
   const phonetic = study.accentMode === 'us' ? current.phoneticUs : current.phoneticUk;
+  const currentCard = study.cardsById[current.id];
+  const isStarred = currentCard?.is_starred === 1;
+  const isMastered = currentCard?.is_mastered === 1;
+  const agentNotes = study.agentNotesById[current.id] ?? current.agentNotes ?? [];
+  const headwordSize = Math.round(38 * study.wordSizeScale);
 
   // Build concise, calm reveal outcome badge
   let outcomeBadge: { tone: OutcomeTone; label: string } | null = null;
@@ -266,19 +280,53 @@ export default function LearnScreen() {
           </Text>
         </View>
         <View style={styles.topRight}>
+          {showStickySpeak && (
+            <MoraPressable
+              feedback="tap"
+              noRipple
+              accessibilityLabel="重听发音"
+              onPress={handleSpeakCurrent}
+              style={styles.topIconBtn}
+            >
+              <MoraIcon name="volume-2" size={18} color={theme.colors.accentPrimary} />
+            </MoraPressable>
+          )}
+          <MoraPressable
+            feedback="select"
+            noRipple
+            accessibilityLabel={isStarred ? '取消收藏' : '收藏'}
+            onPress={() => void study.toggleStarWord(current.id)}
+            style={styles.topIconBtn}
+          >
+            <MoraIcon
+              name="star"
+              size={18}
+              color={isStarred ? theme.colors.statusHard : theme.colors.textSecondary}
+            />
+          </MoraPressable>
           <MoraPressable
             feedback="correct"
             noRipple
-            accessibilityLabel="标熟"
+            accessibilityLabel={isMastered ? '撤熟' : '标熟'}
             onPress={() => {
               clearPendingChoiceTimer();
               setPendingChoiceId(null);
-              void study.dispatchLearn({ type: 'MARK_MASTERED' });
+              if (isMastered) {
+                void study.undoMasteredWord(current.id);
+              } else {
+                void study.dispatchLearn({ type: 'MARK_MASTERED' });
+              }
             }}
             style={styles.topBtn}
           >
-            <Text style={[styles.topBtnText, fontMedium, { color: theme.colors.textSecondary }]}>
-              熟
+            <Text
+              style={[
+                styles.topBtnText,
+                fontMedium,
+                { color: isMastered ? theme.colors.statusGood : theme.colors.textSecondary },
+              ]}
+            >
+              {isMastered ? '撤熟' : '熟'}
             </Text>
           </MoraPressable>
           <MoraPressable
@@ -299,6 +347,8 @@ export default function LearnScreen() {
 
       <ScrollView
         style={{ flex: 1 }}
+        scrollEventThrottle={32}
+        onScroll={(e) => setShowStickySpeak(e.nativeEvent.contentOffset.y > 120)}
         contentContainerStyle={[styles.canvas, !revealed && styles.canvasFrontCenter]}
       >
         <Animated.View
@@ -313,30 +363,98 @@ export default function LearnScreen() {
         >
           <MoraStageDots filled={stageDotsFilled} />
 
-          <Text style={[styles.headword, fontSemiBold, { color: theme.colors.textPrimary }]}>
-            {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
-          </Text>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            scaleTo={0.985}
+            accessibilityLabel={`朗读 ${current.word}`}
+            onPress={handleSpeakCurrent}
+            style={styles.headwordWrap}
+          >
+            <Text
+              style={[
+                styles.headword,
+                fontSemiBold,
+                { color: theme.colors.textPrimary, fontSize: headwordSize },
+              ]}
+            >
+              {revealed && study.showSyllablesOnReveal ? current.syllables : current.word}
+            </Text>
+          </MoraPressable>
+
+          {(current.entryType === 'phrase' || current.freqStars) && (
+            <View style={styles.metaBadgeRow}>
+              {current.entryType === 'phrase' && (
+                <Text
+                  style={[
+                    styles.phraseBadge,
+                    fontMedium,
+                    {
+                      color: theme.colors.accentPrimary,
+                      backgroundColor: theme.colors.bgCardElevated,
+                    },
+                  ]}
+                >
+                  短语
+                </Text>
+              )}
+              {current.freqStars ? (
+                <View style={styles.starsRow} accessibilityLabel={`频度 ${current.freqStars} 级`}>
+                  {[1, 2, 3, 4, 5].map((dot) => (
+                    <View
+                      key={dot}
+                      style={[
+                        styles.starDot,
+                        {
+                          backgroundColor:
+                            dot <= (current.freqStars ?? 0)
+                              ? theme.colors.accentPrimary
+                              : semantics.trackSubtle,
+                        },
+                      ]}
+                    />
+                  ))}
+                </View>
+              ) : null}
+            </View>
+          )}
 
           <MoraSpeakPulse pulseKey={speakPulse}>
-            <MoraPressable
-              onPress={handleSpeakCurrent}
-              onLongPress={() => {
-                triggerMobileFeedback('toggle');
-                study.toggleAccentMode();
-              }}
-              scaleTo={0.96}
-              style={[styles.phoneticPill, pillSurface]}
-            >
-              <Text style={[styles.accentTag, fontSemiBold, { color: theme.colors.accentPrimary }]}>
-                {study.accentMode === 'us' ? '美' : '英'}
-              </Text>
-              <Text
-                style={[styles.phoneticText, fontRegular, { color: theme.colors.textSecondary }]}
+            <View style={[styles.phoneticPill, pillSurface]}>
+              <MoraPressable
+                feedback="toggle"
+                noRipple
+                scaleTo={0.94}
+                accessibilityLabel="切换美音或英音"
+                onPress={() => {
+                  study.toggleAccentMode();
+                  setSpeakPulse((n) => n + 1);
+                }}
+                style={styles.accentSwitchBtn}
               >
-                {phonetic || '朗读'}
-              </Text>
-              <MoraIcon name="volume-2" size={15} color={theme.colors.textSecondary} />
-            </MoraPressable>
+                <Text
+                  style={[styles.accentTag, fontSemiBold, { color: theme.colors.accentPrimary }]}
+                >
+                  {study.accentMode === 'us' ? '美' : '英'}
+                </Text>
+              </MoraPressable>
+              <View style={[styles.pillDivider, { backgroundColor: semantics.dividerSubtle }]} />
+              <MoraPressable
+                feedback="tap"
+                noRipple
+                scaleTo={0.96}
+                accessibilityLabel="播放发音"
+                onPress={handleSpeakCurrent}
+                style={styles.phoneticPlayBtn}
+              >
+                <Text
+                  style={[styles.phoneticText, fontRegular, { color: theme.colors.textSecondary }]}
+                >
+                  {phonetic || '朗读'}
+                </Text>
+                <MoraIcon name="volume-2" size={15} color={theme.colors.accentPrimary} />
+              </MoraPressable>
+            </View>
           </MoraSpeakPulse>
 
           {!revealed && stage === 1 && (
@@ -488,6 +606,9 @@ export default function LearnScreen() {
                 onTabChange={setAuxTab}
                 noteValue={study.notesById[current.id] ?? current.noteMd}
                 onNoteChange={(next) => study.setWordNote(current.id, next)}
+                noteSaveState={study.noteSaveStatus[current.id] ?? 'idle'}
+                agentNotes={agentNotes}
+                onAdoptAgentNote={(txt) => void study.adoptAgentNote(current.id, txt)}
                 cardsById={study.cardsById}
                 derivationStatuses={study.derivationStatuses}
                 onToggleMasterDerivation={(wid) => void study.toggleMasterDerivation(wid)}
@@ -620,14 +741,55 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 16,
   },
-  headword: { fontSize: 38, letterSpacing: -0.5 },
-  phoneticPill: {
+  headwordWrap: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  headword: { fontSize: 38, letterSpacing: -0.5, textAlign: 'center' },
+  metaBadgeRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
+    marginTop: -8,
+  },
+  phraseBadge: {
+    fontSize: 11,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
     overflow: 'hidden',
+  },
+  starsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  starDot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  phoneticPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 4,
+    paddingHorizontal: 6,
+    overflow: 'hidden',
+  },
+  accentSwitchBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  pillDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+  },
+  phoneticPlayBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
   },
   accentTag: { fontSize: 12 },
   phoneticText: { fontSize: 14 },

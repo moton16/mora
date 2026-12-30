@@ -17,11 +17,7 @@ import {
   MoraChoiceFeedbackBox,
 } from '../components/MoraMotionParts.tsx';
 import { MoraPressable } from '../components/MoraPressable.tsx';
-import {
-  type MobileArticleItem,
-  type MobileWordCard,
-  SAMPLE_MOBILE_ARTICLE,
-} from '../data/starterWords.ts';
+import type { MobileArticleItem, MobileWordCard } from '../data/starterWords.ts';
 import { triggerMobileFeedback } from '../feedback/mobileFeedback.ts';
 import { useBreakpoint } from '../layout/useBreakpoint.ts';
 import { useMoraMotion } from '../motion/useMoraMotion.ts';
@@ -80,36 +76,41 @@ export default function ArticleReaderScreen() {
     elevated: true,
   });
 
-  const article: MobileArticleItem = useMemo(() => {
+  const article: MobileArticleItem | null = useMemo(() => {
     const requestedId = typeof params.id === 'string' ? params.id : null;
     if (requestedId) {
       const hit = study.articles.find((a) => a.id === requestedId);
       if (hit) return hit;
     }
-    return study.articles[0] ?? SAMPLE_MOBILE_ARTICLE;
+    return study.articles[0] ?? null;
   }, [params.id, study.articles]);
 
-  const parsed = useMemo(() => parseArticleMarkdown(article.contentMd), [article.contentMd]);
+  const parsed = useMemo(
+    () =>
+      article ? parseArticleMarkdown(article.contentMd) : { blocks: [], annotatedWordIds: [] },
+    [article],
+  );
   const [selectedWordId, setSelectedWordId] = useState<string | null>(null);
   const [lookupWord, setLookupWord] = useState<MobileWordCard | null>(null);
   const [lookupMissingLabel, setLookupMissingLabel] = useState<string | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, number>>({});
 
   useEffect(() => {
-    if (!article.isSample && !article.isRead) {
+    if (article && !article.isSample && !article.isRead) {
       void study.markArticleRead(article.id);
     }
-  }, [article.id, article.isRead, article.isSample, study.markArticleRead]);
+  }, [article, study.markArticleRead]);
 
   // Pre-hydrate target words for tablet right sidebar list
   useEffect(() => {
+    if (!article) return;
     const ids = new Set([...article.targetWordIds, ...parsed.annotatedWordIds]);
     for (const wid of ids) {
       if (!study.wordsById[wid]) {
         void study.ensureWordHydrated(wid);
       }
     }
-  }, [article.targetWordIds, parsed.annotatedWordIds, study.wordsById, study.ensureWordHydrated]);
+  }, [article, parsed.annotatedWordIds, study.wordsById, study.ensureWordHydrated]);
 
   const handleTapWord = async (wordId: GlobalWordId | string, surface?: string) => {
     triggerMobileFeedback('tap');
@@ -405,6 +406,7 @@ export default function ArticleReaderScreen() {
 
   const renderLookupDetailBody = (word: MobileWordCard) => {
     const card = study.cardsById[word.id];
+    const isStarred = card?.is_starred === 1;
     const isMastered = card?.is_mastered === 1;
     const phonetic = study.accentMode === 'us' ? word.phoneticUs : word.phoneticUk;
 
@@ -438,6 +440,22 @@ export default function ArticleReaderScreen() {
               >
                 朗读
               </Text>
+            </MoraPressable>
+            <MoraPressable
+              feedback="select"
+              accessibilityLabel={isStarred ? '取消收藏' : '收藏'}
+              onPress={() => void study.toggleStarWord(word.id)}
+              style={[
+                styles.lookupPillBtn,
+                styles.inlineIconRow,
+                { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.pill },
+              ]}
+            >
+              <MoraIcon
+                name="star"
+                size={14}
+                color={isStarred ? theme.colors.statusHard : theme.colors.textSecondary}
+              />
             </MoraPressable>
             <MoraPressable
               feedback="select"
@@ -516,10 +534,63 @@ export default function ArticleReaderScreen() {
   };
 
   const targetIds = useMemo(
-    () => Array.from(new Set([...article.targetWordIds, ...parsed.annotatedWordIds])),
-    [article.targetWordIds, parsed.annotatedWordIds],
+    () =>
+      article ? Array.from(new Set([...article.targetWordIds, ...parsed.annotatedWordIds])) : [],
+    [article, parsed.annotatedWordIds],
   );
   const isTabletSplit = layout.tier === 'expanded';
+
+  if (!article) {
+    return (
+      <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
+        <View style={styles.topBar}>
+          <MoraPressable
+            feedback="tap"
+            noRipple
+            accessibilityLabel="返回"
+            onPress={() => router.back()}
+            style={styles.topIconBtn}
+          >
+            <MoraIcon name="arrow-left" size={20} color={theme.colors.textSecondary} />
+          </MoraPressable>
+          <Text style={[styles.topTitle, fontMedium, { color: theme.colors.textSecondary }]}>
+            巩固短文
+          </Text>
+          <View style={styles.topIconBtn} />
+        </View>
+        <View
+          style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 28, gap: 12 }}
+        >
+          <Text style={[styles.h2, fontSemiBold, { color: theme.colors.textPrimary }]}>
+            暂无巩固短文
+          </Text>
+          <Text
+            style={[
+              styles.emptyHint,
+              fontRegular,
+              { color: theme.colors.textMuted, textAlign: 'center' },
+            ]}
+          >
+            请在「内容」页粘贴导入短文，或通过云同步接收电脑端生成的短文。
+          </Text>
+          <MoraPressable
+            feedback="select"
+            onPress={() => router.replace('/(tabs)/content')}
+            style={[
+              styles.lookupPillBtn,
+              { backgroundColor: theme.colors.bgCardElevated, borderRadius: theme.radius.pill },
+            ]}
+          >
+            <Text
+              style={[styles.lookupPillText, fontMedium, { color: theme.colors.accentPrimary }]}
+            >
+              前往我的内容
+            </Text>
+          </MoraPressable>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.root, { backgroundColor: theme.colors.bgCanvas }]}>
