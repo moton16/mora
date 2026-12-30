@@ -42,7 +42,7 @@ async function runSafe<T extends Record<string, unknown>>(
 export function createMoraMcpServer(runtime: MoraBridgeRuntime): McpServer {
   const server = new McpServer({
     name: 'mora-agent-bridge',
-    version: '0.1.0-alpha.0',
+    version: '0.1.0-alpha.1',
   });
 
   // 1. mora_get_overview

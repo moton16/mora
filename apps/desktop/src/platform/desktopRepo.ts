@@ -177,8 +177,8 @@ export async function bootstrapDesktopDatabases(): Promise<DesktopRuntimeHandles
 
   await userDb.execute(
     `INSERT INTO device_registry (device_id, platform, display_name, app_version, last_sync_at, is_self, status)
-     VALUES (?, 'desktop_win', 'Mora Windows Desktop', '0.1.0-alpha.0', ?, 1, 'active')
-     ON CONFLICT(device_id) DO UPDATE SET is_self = 1, status = 'active';`,
+     VALUES (?, 'desktop_win', 'Mora Windows Desktop', '0.1.0-alpha.1', ?, 1, 'active')
+     ON CONFLICT(device_id) DO UPDATE SET app_version = excluded.app_version, is_self = 1, status = 'active';`,
     [deviceId, Date.now()],
   );
 

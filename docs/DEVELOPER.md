@@ -47,7 +47,8 @@ E:\coding\mora\
     ├── reference/
     │   └── design-system.md         # 视觉设计语言、色板语义、WCAG 算法与 Theme Token v1 规格
     └── dev_changelog/
-        ├── v0.1.md                  # v0.1.x 归档技术变更流水（含 v0.1.0-alpha.0）
+        ├── v0.1.0 alpha.0.md        # v0.1.0-alpha.0 归档技术变更流水（C1–C12）
+        ├── v0.1.0 alpha.1.md        # v0.1.0-alpha.1 归档技术变更流水（C13–C23）
         └── unreleased.md            # 未发版技术变更流水
 ```
 
@@ -111,7 +112,7 @@ E:\coding\mora\
   - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`gradle`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`）。
   - 运行数据：`D:\MoraData\`（`words.db`、`audio/packs/*.mpack`、`enrich-queue/`、`tts-cache/`、`logs/`、`state/`；后续落 `user.db`）。
 - **外部主题包边界**：导入任意第三方 JSON 主题前必须经过 `parseThemeJson()` 的 Zod 白名单校验（严禁注入任意 CSS 字符串或脚本），颜色仅允许标准 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`，并执行 WCAG 对比度合规检测给出可读性提醒。
-- **版本一致性约定**：开发期保持 `0.1.0-alpha.0` 预发布版本，不提前升正式版号；发版时再统一同步 `package.json`、`CHANGELOG.md` 与 `README.md`。
+- **版本一致性约定**：当前处于 `0.1.0-alpha.1` 预发布版本，不提前升正式版号；每次发版统一同步各包 `package.json`、`tauri.conf.json`、`Cargo.toml`、`apps/mobile/app.json`（含递增 `android.versionCode`）、`CHANGELOG.md`、`README.md` 与 `docs/dev_changelog/` 归档。
 
 ---
 
