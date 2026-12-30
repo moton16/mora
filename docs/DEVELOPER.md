@@ -33,6 +33,7 @@ E:\coding\mora\
 │   └── android-build.yml            # GitHub Actions 云端 Android Dev Client / Release APK 构建（ubuntu-latest）
 ├── scripts/
 │   ├── setup-env.ps1                # Windows PowerShell 7 零 C 盘环境变量初始化脚本
+│   ├── build-android-local.ps1      # 本地 Android Release/Debug APK 增量构建、apksigner 指纹核验与可选发布脚本（SDK/Gradle 走 D:\dependency\ NVMe SSD）
 │   └── build-dict/                  # Python 3.12 离线词典 words.db、mora-enrich-v1 质控与 RTX 5060 Ti GPU .mpack 打包管线
 ├── assets/
 │   └── brand/                       # B2 静谧词拍（L2 极净亮白底 + 青松绿标）矢量母版 SVG、单色印记与明暗 README 横版文字组合标
@@ -109,7 +110,8 @@ E:\coding\mora\
 ## 5. 数据布局与安全边界
 
 - **本地数据与缓存根目录**：
-  - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`gradle`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`）。
+  - 缓存：`F:\mora-cache\`（`pnpm-store`、`pnpm-cache`、`npm-cache`、`turbo-cache`、`expo`、`vite-cache`、`cargo-home`、`cargo-target`、`uv-cache`、`pip-cache`、`artifacts`、`signing`）。
+  - Android 本地构建热缓存（NVMe SSD）：`D:\dependency\`（`android-sdk` 含 `android-35/36`、`build-tools 34/35/36`、`ndk/27.1.12297006`、`cmake/3.22.1`，以及 `android-user`、`gradle`、`temp`；避免 `F:` 机械盘拖慢 Gradle 随机小文件读写，同时保持零 C 盘写入）。
   - 运行数据：`D:\MoraData\`（`words.db`、`audio/packs/*.mpack`、`enrich-queue/`、`tts-cache/`、`logs/`、`state/`；后续落 `user.db`）。
 - **外部主题包边界**：导入任意第三方 JSON 主题前必须经过 `parseThemeJson()` 的 Zod 白名单校验（严禁注入任意 CSS 字符串或脚本），颜色仅允许标准 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`，并执行 WCAG 对比度合规检测给出可读性提醒。
 - **版本一致性约定**：当前处于 `0.1.0-alpha.1` 预发布版本，不提前升正式版号；每次发版统一同步各包 `package.json`、`tauri.conf.json`、`Cargo.toml`、`apps/mobile/app.json`（含递增 `android.versionCode`）、`CHANGELOG.md`、`README.md` 与 `docs/dev_changelog/` 归档。
@@ -144,6 +146,11 @@ cargo build --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 # 启动移动端 Metro（配合 GitHub Actions 云端产出的 Dev Client APK 真机热重载）
 pnpm dev:mobile
+
+# 本地增量构建 Android Release APK（arm64-v8a，自动加载签名并用 apksigner 核验指纹，产物落 F:\mora-cache\artifacts\）
+pwsh -NoProfile -File .\scripts\build-android-local.ps1
+# 升级原生依赖后全量重建并真机安装：
+# pwsh -NoProfile -File .\scripts\build-android-local.ps1 -Clean -Install
 
 # 桌面前端与无头 Agent Bridge 生产构建校验
 pnpm --filter @mora/desktop build
