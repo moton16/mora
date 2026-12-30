@@ -123,3 +123,12 @@
   - 新增零外部依赖的 `apps/mobile/src/components/BrandMark.tsx`（以纯原生 `View` 在同款 `24×24` 光学网格上与桌面端 1:1 对齐），替换 `apps/mobile/src/app/(tabs)/_layout.tsx` 旧版单竖点占位。
 - **验证**：
   - 全部光栅图标与横版文字标均经实图核验（修正 SVG `<feDropShadow>` 缩放坐标系偏差与文字标中点间距）；全量通过 Biome（177 文件 0 错误）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` Vite 构建、Expo 公开配置解析校验及 Rust `cargo test --lib`（7/7 通过）。
+
+### C21 — moton16,2026-12-29,antigravity — 切换 B2 应用图标与 README 组合标至「极净亮白底 + 青松绿标（L2）」
+
+- **品牌母版与 README 组合标（`assets/brand/`）**：
+  - 将 `mora-icon.svg`、`mora-icon-square.svg` 与四套横版文字组合标由深青松底对调为 `L2 · 极净亮白` 方案：底面采用 `#FFFFFF → #FAF9F6 → #F0EFEA` 微光渐变配细轮廓边（确保在纯白 GitHub / 浅色任务栏不融边），三竖拍改为青松绿垂直渐变（`#2E6556 → #245144`），基线休止圆点采用浅松绿（`#73AC9A`）。
+- **双端与网页图标刷新（`apps/desktop` & `apps/mobile`）**：
+  - 重新栅格化并替换 Windows Tauri 全套图标（`apps/desktop/src-tauri/icons/*`）、网页 Favicon（`apps/desktop/public/*`）与 Android 1024px 图标（`apps/mobile/assets/icon.png`、`adaptive-background.png`、`adaptive-foreground.png`）；同步更新 `apps/mobile/app.json` 的 `android.adaptiveIcon.backgroundColor` 为 `#FAF9F6`（`adaptive-monochrome.png` 与双端侧栏单色 `BrandMark` 保持不变）。
+- **验证**：
+  - 实图抽检全部更新 PNG 及纯白/暗色双底 README 组合标；全量通过 Biome（177 文件 0 错误）、四包 `tsc --noEmit`、Vitest（20 文件 / 75 测试全过）、`@mora/desktop` Vite 构建、Expo 配置校验及 Rust `cargo test --lib`（7/7 通过）。

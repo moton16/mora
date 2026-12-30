@@ -2,33 +2,31 @@
   <title>Mora · 词拍</title>
   <defs>
     <linearGradient id="mora-wl-bg" x1="16" y1="6" x2="84" y2="96" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#326E5D" />
-      <stop offset="48%" stop-color="#2A5C4E" />
-      <stop offset="100%" stop-color="#1E4539" />
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="50%" stop-color="#FAF9F6" />
+      <stop offset="100%" stop-color="#F0EFEA" />
     </linearGradient>
-    <radialGradient id="mora-wl-glow" cx="36%" cy="16%" r="66%">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.11" />
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
-    </radialGradient>
+    <linearGradient id="mora-wl-bar" x1="12" y1="4.5" x2="12" y2="19.5" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2E6556" />
+      <stop offset="100%" stop-color="#245144" />
+    </linearGradient>
     <linearGradient id="mora-wl-rim" x1="50" y1="1" x2="50" y2="99" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.24" />
-      <stop offset="32%" stop-color="#FFFFFF" stop-opacity="0.04" />
-      <stop offset="100%" stop-color="#0A1E18" stop-opacity="0.28" />
+      <stop offset="0%" stop-color="#181818" stop-opacity="0.08" />
+      <stop offset="100%" stop-color="#181818" stop-opacity="0.16" />
     </linearGradient>
     <filter id="mora-wl-sh" x="0" y="0" width="100" height="100" filterUnits="userSpaceOnUse">
-      <feDropShadow dx="0" dy="1.6" stdDeviation="2.0" flood-color="#0A1E18" flood-opacity="0.28" />
+      <feDropShadow dx="0" dy="0.9" stdDeviation="0.9" flood-color="#1E3A31" flood-opacity="0.10" />
     </filter>
   </defs>
   <g transform="translate(4 8) scale(0.48)">
     <rect x="0.5" y="0.5" width="99" height="99" rx="22.5" fill="url(#mora-wl-bg)" />
-    <rect x="0.5" y="0.5" width="99" height="99" rx="22.5" fill="url(#mora-wl-glow)" />
-    <rect x="1" y="1" width="98" height="98" rx="22" stroke="url(#mora-wl-rim)" stroke-width="1.2" />
+    <rect x="1" y="1" width="98" height="98" rx="22" stroke="url(#mora-wl-rim)" stroke-width="1.6" />
     <g filter="url(#mora-wl-sh)">
       <g transform="translate(6 6) scale(3.6667)">
-        <rect x="4.3" y="4.5" width="3.6" height="15" rx="1.8" fill="#FCFBF8" />
-        <rect x="10.2" y="4.5" width="3.6" height="9.4" rx="1.8" fill="#FCFBF8" />
-        <circle cx="12" cy="17.65" r="1.85" fill="#A6D3C3" />
-        <rect x="16.1" y="4.5" width="3.6" height="15" rx="1.8" fill="#FCFBF8" />
+        <rect x="4.3" y="4.5" width="3.6" height="15" rx="1.8" fill="url(#mora-wl-bar)" />
+        <rect x="10.2" y="4.5" width="3.6" height="9.4" rx="1.8" fill="url(#mora-wl-bar)" />
+        <circle cx="12" cy="17.65" r="1.85" fill="#73AC9A" />
+        <rect x="16.1" y="4.5" width="3.6" height="15" rx="1.8" fill="url(#mora-wl-bar)" />
       </g>
     </g>
   </g>
