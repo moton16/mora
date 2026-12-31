@@ -33,7 +33,7 @@ import { useMoraFonts, useMoraTheme, useMoraThemeSemantics } from '../theme/Them
  * - Zero spoilers while `isReviewSpoilerAllowed(session) === false`
  * - Example hint automatically downgrades Good -> Hard in `@mora/core/machine`
  * - Equal-width, equal-weight 3-button rating bar (18x3 accent dash only, no solid green CTA)
- * - Delayed commit with symmetric `下一词 | 记错了` regret channel
+ * - Delayed commit with symmetric `记错了 | 下一词` regret channel
  * - Differentiated tactile/audio feedback + post-reveal rating pill so choices feel unmistakable
  */
 export default function ReviewScreen() {
@@ -582,18 +582,6 @@ export default function ReviewScreen() {
           </>
         ) : (
           <>
-            <MoraPressable
-              feedback="tap"
-              onPress={() => {
-                void study.dispatchReview({ type: 'CONFIRM_NEXT', nowMs: Date.now() });
-              }}
-              style={[styles.bottomBtn, btnSurface]}
-            >
-              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
-                下一词
-              </Text>
-              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </MoraPressable>
             {pendingRating !== REVIEW_RATING.Again && (
               <MoraPressable
                 feedback="wrong"
@@ -610,6 +598,18 @@ export default function ReviewScreen() {
                 <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
               </MoraPressable>
             )}
+            <MoraPressable
+              feedback="tap"
+              onPress={() => {
+                void study.dispatchReview({ type: 'CONFIRM_NEXT', nowMs: Date.now() });
+              }}
+              style={[styles.bottomBtn, btnSurface]}
+            >
+              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
+                下一词
+              </Text>
+              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
+            </MoraPressable>
           </>
         )}
       </View>

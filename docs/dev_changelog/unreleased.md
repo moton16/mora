@@ -15,3 +15,7 @@
 ---
 
 ## [Unreleased]
+
+- **C33 — moton16,2026-12-31,antigravity — 统一双端新学与复习揭晓态底栏按钮左右极性（`记错了` 在左、`下一词` 在右）**
+  - 修复 `apps/desktop/src/views/{LearnView,ReviewView}.tsx` 与 `apps/mobile/src/app/{learn,review}.tsx` 揭晓态按钮方向与评定行相反的问题：统一为左 `记错了`（红杠）、右 `下一词`（绿杠），与评定行左「不认识/忘记了」右「认识」保持同一侧肌肉记忆。
+  - 桌面端揭晓态同步绑定数字键 `1`（记错了）/ `3`（下一词）及对应键帽提示（`Space`/`Enter` 仍为下一词），并更新 `apps/desktop/src/App.tsx` 快捷键说明与 `docs/reference/design-system.md`。

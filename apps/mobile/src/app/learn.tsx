@@ -665,16 +665,6 @@ export default function LearnScreen() {
 
         {revealed && (
           <>
-            <MoraPressable
-              feedback="tap"
-              onPress={() => void study.dispatchLearn({ type: 'NEXT' })}
-              style={[styles.bottomBtn, btnSurface]}
-            >
-              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
-                下一词
-              </Text>
-              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
-            </MoraPressable>
             {passed && (
               <MoraPressable
                 feedback="wrong"
@@ -689,6 +679,16 @@ export default function LearnScreen() {
                 <View style={[styles.accentDash, { backgroundColor: theme.colors.statusAgain }]} />
               </MoraPressable>
             )}
+            <MoraPressable
+              feedback="tap"
+              onPress={() => void study.dispatchLearn({ type: 'NEXT' })}
+              style={[styles.bottomBtn, btnSurface]}
+            >
+              <Text style={[styles.bottomBtnText, fontMedium, { color: theme.colors.textPrimary }]}>
+                下一词
+              </Text>
+              <View style={[styles.accentDash, { backgroundColor: theme.colors.statusGood }]} />
+            </MoraPressable>
           </>
         )}
       </View>

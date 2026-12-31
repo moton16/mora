@@ -261,6 +261,11 @@ export function LearnView({ isCompact }: LearnViewProps) {
         if (stage >= 2 && !revealed) {
           if (digit === 1) handleStageJudgment(false);
           else if (digit === 3) handleStageJudgment(true);
+          return;
+        }
+        if (revealed) {
+          if (digit === 1 && lastOutcome === 'pass') handleMarkWrong();
+          else if (digit === 3) handleContinue();
         }
       },
       onSpace: () => {
@@ -318,6 +323,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
       learnSession.status,
       stage,
       revealed,
+      lastOutcome,
       stageChoices,
       current,
       soundEffectsEnabled,
@@ -325,6 +331,7 @@ export function LearnView({ isCompact }: LearnViewProps) {
       flushWordNote,
       handlePickOption,
       handleStageJudgment,
+      handleMarkWrong,
       handleContinue,
       handleShowAnswer,
       dispatchLearn,
@@ -730,16 +737,18 @@ export function LearnView({ isCompact }: LearnViewProps) {
 
         {revealed && (
           <div className={`mora-bottom-actions ${lastOutcome === 'pass' ? 'is-two' : 'is-single'}`}>
-            <button type="button" className="mora-bar-action" onClick={handleContinue}>
-              <span>下一词</span>
-              <span className="mora-bar-accent is-good" aria-hidden="true" />
-            </button>
             {lastOutcome === 'pass' && (
               <button type="button" className="mora-bar-action" onClick={handleMarkWrong}>
                 <span>记错了</span>
                 <span className="mora-bar-accent is-again" aria-hidden="true" />
+                {!isCompact && <span className="mora-bar-key">1</span>}
               </button>
             )}
+            <button type="button" className="mora-bar-action" onClick={handleContinue}>
+              <span>下一词</span>
+              <span className="mora-bar-accent is-good" aria-hidden="true" />
+              {!isCompact && <span className="mora-bar-key">3</span>}
+            </button>
           </div>
         )}
       </footer>

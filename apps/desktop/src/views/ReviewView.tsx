@@ -167,10 +167,15 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
   const hotkeys = useMemo(
     () => ({
       onDigit: (digit: 1 | 2 | 3 | 4) => {
-        if (revealed || reviewSession.status !== 'active') return;
-        if (digit === 1) handleChoose(REVIEW_RATING.Again);
-        else if (digit === 2) handleChoose(REVIEW_RATING.Hard);
-        else if (digit === 3) handleChoose(REVIEW_RATING.Good);
+        if (reviewSession.status !== 'active') return;
+        if (!revealed) {
+          if (digit === 1) handleChoose(REVIEW_RATING.Again);
+          else if (digit === 2) handleChoose(REVIEW_RATING.Hard);
+          else if (digit === 3) handleChoose(REVIEW_RATING.Good);
+          return;
+        }
+        if (digit === 1 && pendingRating !== REVIEW_RATING.Again) handleRegret();
+        else if (digit === 3) handleAdvance();
       },
       onSpace: () => {
         if (reviewSession.status === 'active' && revealed) handleAdvance();
@@ -213,11 +218,13 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
     }),
     [
       revealed,
+      pendingRating,
       reviewSession.status,
       current,
       soundEffectsEnabled,
       flushWordNote,
       handleChoose,
+      handleRegret,
       handleAdvance,
       dispatchReview,
       cycleAuxTab,
@@ -573,16 +580,18 @@ export function ReviewView({ isCompact }: ReviewViewProps) {
           <div
             className={`mora-bottom-actions ${pendingRating === REVIEW_RATING.Again ? 'is-single' : 'is-two'}`}
           >
-            <button type="button" className="mora-bar-action" onClick={handleAdvance}>
-              <span>下一词</span>
-              <span className="mora-bar-accent is-good" aria-hidden="true" />
-            </button>
             {pendingRating !== REVIEW_RATING.Again && (
               <button type="button" className="mora-bar-action" onClick={handleRegret}>
                 <span>记错了</span>
                 <span className="mora-bar-accent is-again" aria-hidden="true" />
+                {!isCompact && <span className="mora-bar-key">1</span>}
               </button>
             )}
+            <button type="button" className="mora-bar-action" onClick={handleAdvance}>
+              <span>下一词</span>
+              <span className="mora-bar-accent is-good" aria-hidden="true" />
+              {!isCompact && <span className="mora-bar-key">3</span>}
+            </button>
           </div>
         )}
       </footer>
