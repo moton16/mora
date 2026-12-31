@@ -74,7 +74,7 @@ import {
 import { MOBILE_WALLPAPER_PRESETS } from '../../theme/wallpaperPresets.ts';
 
 const PRESET_THEME_IDS = new Set(PRESET_THEMES.map((t) => t.id));
-const APP_VERSION = Constants.expoConfig?.version ?? '0.1.0-alpha.1';
+const APP_VERSION = Constants.expoConfig?.version ?? '0.1.0-alpha.3';
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/moton16/mora/releases?per_page=5';
 
 const PACE_OPTIONS: readonly { value: MemoryPace; label: string }[] = [
@@ -1407,7 +1407,7 @@ export default function SettingsScreen() {
                 onChangeText={(v) => updateCatalogSource({ ...catalogSource, customBaseUrl: v })}
                 autoCapitalize="none"
                 autoCorrect={false}
-                placeholder="自定义镜像或下载地址，例如 https://cdn.example.com/mora/data-v1"
+                placeholder="自定义镜像或下载地址，例如 https://cdn.example.com/mora/data-v2"
                 placeholderTextColor={theme.colors.textMuted}
                 style={[
                   styles.singleInput,

@@ -163,7 +163,7 @@ export class UserRepo {
     const now = Date.now();
     await this.db.execute(
       `INSERT INTO device_registry (device_id, platform, display_name, app_version, last_sync_at, is_self, status)
-       VALUES (?, 'agent_cli', ?, '0.1.0-alpha.1', ?, 1, 'active')
+       VALUES (?, 'agent_cli', ?, '0.1.0-alpha.3', ?, 1, 'active')
        ON CONFLICT(device_id) DO UPDATE SET app_version = excluded.app_version, is_self = 1, status = 'active';`,
       [this.deviceId, displayName, now],
     );

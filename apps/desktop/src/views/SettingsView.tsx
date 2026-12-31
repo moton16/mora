@@ -682,7 +682,7 @@ export function SettingsView() {
                   onChange={(e) =>
                     updateCatalogSource({ ...catalogSource, customBaseUrl: e.target.value })
                   }
-                  placeholder="例如 https://your-cdn.example.com/mora/data-v1"
+                  placeholder="例如 https://your-cdn.example.com/mora/data-v2"
                 />
               </label>
             )}

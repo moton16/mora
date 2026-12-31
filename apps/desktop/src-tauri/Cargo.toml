@@ -1,6 +1,6 @@
 [package]
 name = "mora-desktop"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.3"
 description = "Mora (词拍) offline-first vocabulary desktop app"
 authors = ["Mora Team"]
 edition = "2021"

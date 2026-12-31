@@ -18,7 +18,8 @@ import {
 describe('@mora/core/catalog', () => {
   it('validates the built-in default catalog and resolves paired audio packs', () => {
     const parsed = parseResourceCatalog(DEFAULT_RESOURCE_CATALOG);
-    expect(parsed.wordbooks).toHaveLength(3);
+    expect(parsed.releaseTag).toBe('data-v2');
+    expect(parsed.wordbooks).toHaveLength(11);
 
     const ky = resolveWordbookPackages(parsed, 'ky');
     expect(ky).not.toBeNull();
@@ -29,12 +30,12 @@ describe('@mora/core/catalog', () => {
 
   it('builds direct, mirror, and custom URLs safely while rejecting path traversal', () => {
     expect(resolveCatalogAssetUrl(DEFAULT_CATALOG_SOURCE, 'catalog.json')).toBe(
-      'https://github.com/moton16/mora/releases/download/data-v1/catalog.json',
+      'https://github.com/moton16/mora/releases/download/data-v2/catalog.json',
     );
     expect(
       resolveCatalogAssetUrl({ sourceId: 'mirror_ghfast', customBaseUrl: '' }, 'ky-cet6-v1.mpack'),
     ).toBe(
-      'https://ghfast.top/https://github.com/moton16/mora/releases/download/data-v1/ky-cet6-v1.mpack',
+      'https://ghfast.top/https://github.com/moton16/mora/releases/download/data-v2/ky-cet6-v1.mpack',
     );
     expect(
       resolveCatalogAssetUrl(

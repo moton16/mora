@@ -114,7 +114,7 @@ export function AboutMaintenanceSubPage({ onBack }: { onBack: () => void }) {
     setUpdateFeedback(null);
     setUpdateResult(null);
     try {
-      const current = appVer?.version ?? '0.1.0-alpha.1';
+      const current = appVer?.version ?? '0.1.0-alpha.3';
       if (!isTauriRuntime()) {
         setUpdateFeedback({ kind: 'ok', text: `当前为网页预览模式（版本 ${current}）` });
         return;
@@ -324,7 +324,7 @@ export function AboutMaintenanceSubPage({ onBack }: { onBack: () => void }) {
           <div className="mora-tool-section-head">
             <div>
               <h2 className="mora-tool-section-title">
-                {appVer?.productName ?? 'Mora（词拍）'} · v{appVer?.version ?? '0.1.0-alpha.1'}
+                {appVer?.productName ?? 'Mora（词拍）'} · v{appVer?.version ?? '0.1.0-alpha.3'}
               </h2>
               <p className="mora-tool-hint">
                 {appVer ? `${appVer.platform} / ${appVer.arch}` : '桌面预览环境'} · 离线优先学习软件

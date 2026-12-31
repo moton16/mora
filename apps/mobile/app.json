@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mora",
     "slug": "mora",
-    "version": "0.1.0-alpha.1",
+    "version": "0.1.0-alpha.3",
     "scheme": "mora",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
@@ -10,7 +10,7 @@
     "icon": "./assets/icon.png",
     "android": {
       "package": "com.mora.app",
-      "versionCode": 2,
+      "versionCode": 3,
       "edgeToEdgeEnabled": true,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-foreground.png",

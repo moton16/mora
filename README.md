@@ -10,7 +10,7 @@
 
 > 离线优先、零商业噪音、原生适配手机 / 安卓平板手写笔 / Windows 桌面与 AI 协作的个人背单词应用。
 
-当前版本为 **`v0.1.0-alpha.1` 公开测试版**：已提供 Windows 独立桌面安装包与固定签名 Android 安装包，覆盖核心记忆调度引擎、跨端一致的四套主题与光影毛玻璃体验、在线词书与全量离线语音包下载、三阶新词学习/零剧透复习/听写/随身听/巩固短文测验、12 周学习统计与 14 天复习负荷预测、坚果云跨设备同步，以及个人学习助手命令行/连接服务与 Obsidian/Anki 互导。
+当前版本为 **`v0.1.0-alpha.3` 公开测试版**：已提供 Windows 独立桌面安装包与固定签名 Android 安装包，升级至 11 本透明溯源词书（16,336 词与短语、13,586 条中文词源脉络），提供首次空白引导与自由学计划、自建词本导入、全局查词、词头点击发音与英美音切换、键盘/手写听写、手机独立随身听、自定义外部词典、数据备份还原与更新检测、A4 词单导出，以及桌面端 AI 助手协作专页与坚果云跨设备同步。
 
 ---
 
@@ -47,5 +47,5 @@ pnpm dev:desktop
 - **版本更新日志**：[CHANGELOG.md](CHANGELOG.md)
 - **开发者文档**：[docs/DEVELOPER.md](docs/DEVELOPER.md)
 - **视觉与主题设计语言规范**：[docs/reference/design-system.md](docs/reference/design-system.md)
-- **历史开发技术流水**：[v0.1.0-alpha.1](docs/dev_changelog/v0.1.0%20alpha.1.md) · [v0.1.0-alpha.0](docs/dev_changelog/v0.1.0%20alpha.0.md)
+- **历史开发技术流水**：[v0.1.0-alpha.3](docs/dev_changelog/v0.1.0%20alpha.3.md) · [v0.1.0-alpha.1](docs/dev_changelog/v0.1.0%20alpha.1.md) · [v0.1.0-alpha.0](docs/dev_changelog/v0.1.0%20alpha.0.md)
 
