@@ -74,7 +74,7 @@ import {
 import { MOBILE_WALLPAPER_PRESETS } from '../../theme/wallpaperPresets.ts';
 
 const PRESET_THEME_IDS = new Set(PRESET_THEMES.map((t) => t.id));
-const APP_VERSION = Constants.expoConfig?.version ?? '0.1.0-alpha.3';
+const APP_VERSION = Constants.expoConfig?.version ?? '0.1.0-alpha.4';
 const GITHUB_RELEASES_API = 'https://api.github.com/repos/moton16/mora/releases?per_page=5';
 
 const PACE_OPTIONS: readonly { value: MemoryPace; label: string }[] = [

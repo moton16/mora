@@ -51,6 +51,7 @@ E:\coding\mora\
         ├── v0.1.0 alpha.0.md        # v0.1.0-alpha.0 归档技术变更流水（C1–C12）
         ├── v0.1.0 alpha.1.md        # v0.1.0-alpha.1 归档技术变更流水（C13–C23）
         ├── v0.1.0 alpha.3.md        # v0.1.0-alpha.3 归档技术变更流水（C24–C32）
+        ├── v0.1.0 alpha.4.md        # v0.1.0-alpha.4 归档技术变更流水（C33–C34）
         └── unreleased.md            # 未发版技术变更流水
 ```
 
@@ -118,7 +119,7 @@ E:\coding\mora\
   - Android 本地构建热缓存（NVMe SSD）：`D:\dependency\`（`android-sdk` 含 `android-35/36`、`build-tools 34/35/36`、`ndk/27.1.12297006`、`cmake/3.22.1`，以及 `android-user`、`gradle`、`temp`；避免 `F:` 机械盘拖慢 Gradle 随机小文件读写，同时保持零 C 盘写入）。
   - 运行数据：`D:\MoraData\`（`words.db`、`audio/packs/*.mpack`、`enrich-queue/`、`tts-cache/`、`logs/`、`state/`；后续落 `user.db`）。
 - **外部主题包边界**：导入任意第三方 JSON 主题前必须经过 `parseThemeJson()` 的 Zod 白名单校验（严禁注入任意 CSS 字符串或脚本），颜色仅允许标准 `#RRGGBB` / `#RRGGBBAA` / `rgb()` / `rgba()`，并执行 WCAG 对比度合规检测给出可读性提醒。
-- **版本一致性约定**：当前处于 `0.1.0-alpha.3` 预发布版本（`data-v2` 离线词库目录），不提前升正式版号；每次发版统一同步各包 `package.json`、`tauri.conf.json`、`Cargo.toml`、`apps/mobile/app.json`（含递增 `android.versionCode`）、`CHANGELOG.md`、`README.md` 与 `docs/dev_changelog/` 归档。
+- **版本一致性约定**：当前处于 `0.1.0-alpha.4` 预发布版本（`data-v2` 离线词库目录），不提前升正式版号；每次发版统一同步各包 `package.json`、`tauri.conf.json`、`Cargo.toml`、`apps/mobile/app.json`（含递增 `android.versionCode`）、`CHANGELOG.md`、`README.md` 与 `docs/dev_changelog/` 归档。
 
 ---
 
